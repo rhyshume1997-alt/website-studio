@@ -34,6 +34,7 @@ const SCHEMAS: Record<string, (m: Record<string, unknown>) => boolean> = {
   ready: (m) => isStr(m.path, 500) && isStr(m.title, 500),
   selected: (m) => isStrOrNull(m.id, 600) && ['element', 'island', 'unmapped'].includes(m.kind as string) && isStr(m.tag, 60) && isNum(m.count) && isStr(m.text, 600) && isObj(m.computed) && Object.values(m.computed).every((v) => isStr(v, 500)) && isObj(m.rect) && isStr(m.outerHTML, 1600) && (m.islandProps === null || isObj(m.islandProps)) && Array.isArray(m.domPath) && m.domPath.length <= 60,
   'browser-error': (m) => isStr(m.message, 600) && isStr(m.source, 300) && isNum(m.line),
+  'blocked-request': (m) => isStr(m.url, 300) && isStr(m.directive, 60),
   'overrides-applied': reqId,
   'verify-result': (m) => reqId(m) && Array.isArray(m.results) && m.results.length <= 50,
   'token-users-result': (m) => reqId(m) && isStr(m.token, 80) && Array.isArray(m.users) && m.users.length <= 5000 && Array.isArray(m.relatedTokens),
@@ -51,6 +52,7 @@ export class PreviewClient {
   onReady: (m: { path: string; title: string }) => void = () => {};
   onSelected: (s: Selected) => void = () => {};
   onBrowserError: (e: { message: string; source: string; line: number }) => void = () => {};
+  onBlockedRequest: (b: { url: string; directive: string }) => void = () => {};
   onRejected: (reason: string, detail: string) => void = () => {};
   private readonly listener: (e: MessageEvent) => void;
 
@@ -91,6 +93,7 @@ export class PreviewClient {
     if (type === 'ready') this.onReady(m as unknown as { path: string; title: string });
     else if (type === 'selected') this.onSelected(m as unknown as Selected);
     else if (type === 'browser-error') this.onBrowserError(m as unknown as { message: string; source: string; line: number });
+    else if (type === 'blocked-request') this.onBlockedRequest(m as unknown as { url: string; directive: string });
   }
 
   send(type: string, payload: Record<string, unknown> = {}) {

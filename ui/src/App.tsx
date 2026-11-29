@@ -69,7 +69,7 @@ export function App() {
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const [verify, setVerify] = useState<VerifyResult[] | null>(null);
   const [changes, setChanges] = useState<ChangeView[]>([]);
-  const [errors, setErrors] = useState<{ time: string; text: string; kind: 'browser' | 'security' }[]>([]);
+  const [errors, setErrors] = useState<{ time: string; text: string; kind: 'browser' | 'security' | 'blocked' }[]>([]);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [tab, setTab] = useState<Tab>('changes');
   const [handoff, setHandoff] = useState<{ open: boolean; request: string; markdown: string; busy: boolean }>({ open: false, request: '', markdown: '', busy: false });
@@ -82,6 +82,7 @@ export function App() {
   const selectedPathRef = useRef<number[] | null>(null);
   const readyCount = useRef(0);
   const logCount = useRef(0);
+  const blockedCount = useRef(0);
   const project = projects.find((p) => p.id === projectId) ?? null;
   const edits = editsRef.current;
   const pending = useMemo(() => edits.effective(), [editsVersion]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -128,6 +129,14 @@ export function App() {
         const r = await api.get<{ total: number; logs: LogLine[] }>(`/api/projects/${projectId}/dev/logs?after=${logCount.current}`);
         if (r.total < logCount.current) { logCount.current = 0; setLogs([]); return; }
         if (r.logs.length) { logCount.current = r.total; setLogs((l) => [...l, ...r.logs].slice(-1000)); }
+        // Outside requests the preview's browser refused (reported by the browser, including ones
+        // made while the page was still loading).
+        const b = await api.get<{ blocked: { time: string; url: string; directive: string }[] }>(`/api/projects/${projectId}/blocked-requests`);
+        for (const x of b.blocked.slice(blockedCount.current)) {
+          const text = `Blocked outside request (${x.directive}): ${x.url || '(inline)'}`;
+          setErrors((e) => (e.some((y) => y.text === text) ? e : [...e.slice(-199), { time: new Date(x.time).toLocaleTimeString(), text, kind: 'blocked' }]));
+        }
+        blockedCount.current = b.blocked.length;
       } catch { /* service gone; header shows it */ }
     }, 1500);
     return () => clearInterval(t);
@@ -169,6 +178,7 @@ export function App() {
     };
     c.onSelected = (s) => { selectedPathRef.current = s.domPath; setSelected(s); setMedia(null); void inspectSelection(s); };
     c.onBrowserError = (e) => setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `${e.message}${e.source ? ` (${e.source}${e.line ? `:${e.line}` : ''})` : ''}`, kind: 'browser' }]);
+    c.onBlockedRequest = (b) => { const text = `Blocked outside request (${b.directive}): ${b.url || '(inline)'}`; setErrors((x) => (x.some((y) => y.text === text) ? x : [...x.slice(-199), { time: new Date().toLocaleTimeString(), text, kind: 'blocked' }])); };
     c.onRejected = (reason, detail) => {
       setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `Ignored a message: ${reason}`, kind: 'security' }]);
       void api.post('/api/security-event', { event: 'preview-message-rejected', detail: `${reason}: ${detail}` }).catch(() => undefined);
@@ -414,7 +424,7 @@ export function App() {
         </div>
         <div className="stage">
           {dev.status === 'running'
-            ? <iframe ref={iframeRef} title="Live site preview" style={{ width }} />
+            ? <iframe ref={iframeRef} title="Live site preview" style={{ width }} sandbox="allow-scripts allow-same-origin allow-forms allow-modals" />
             : <div className="empty">{project ? <>The dev server is not running.<br />Studio will run this approved command (no shell, on 127.0.0.1 only):<pre>{project.approvedCommand}</pre><button type="button" className="primary" onClick={startDev} disabled={devBusy}>Start dev server</button></> : 'Add a project to begin.'}</div>}
         </div>
       </main>
@@ -590,7 +600,7 @@ export function App() {
               </table>
             )
           )}
-          {tab === 'errors' && (errors.length === 0 ? <p className="hint">No browser errors reported by the preview.</p> : <ul className="mono">{errors.map((e, i) => <li key={i} className={e.kind === 'security' ? 'warn-text' : 'error-text'}>{e.time} {e.text}</li>)}</ul>)}
+          {tab === 'errors' && (errors.length === 0 ? <p className="hint">No browser errors reported by the preview.</p> : <>{errors.some((e) => e.kind === 'blocked') && <p className="hint">The preview may only load from this computer. Outside requests are blocked on purpose while you edit an isolated copy.</p>}<ul className="mono">{errors.map((e, i) => <li key={i} className={e.kind === 'browser' ? 'error-text' : 'warn-text'}>{e.time} {e.text}</li>)}</ul></>)}
           {tab === 'dev' && (
             <pre className="mono logs">{(dev.command ? `Command: ${dev.command}\n\n` : '') + logs.map((l) => `${l.time.slice(11, 19)} ${l.stream === 'err' ? '!' : ' '} ${l.text}`).join('\n')}</pre>
           )}
@@ -647,16 +657,17 @@ function TextEditor({ initial, onCommit }: { initial: string; onCommit: (v: stri
 
 function AddProject({ onClose, onAdded, canClose }: { onClose: () => void; onAdded: (p: Project) => void; canClose: boolean }) {
   const [path, setPath] = useState('');
-  const [check, setCheck] = useState<null | { ok: boolean; root: string; reason?: string; name?: string; astroVersion?: string; proposedCommand?: string; notes?: string[] }>(null);
+  const [check, setCheck] = useState<null | { ok: boolean; root: string; reason?: string; name?: string; astroVersion?: string; proposedCommand?: string; notes?: string[]; safety?: { findings: { severity: string; kind: string; file: string; line: number | null; detail: string }[]; blocking: number; warnings: number; scannedFiles: number; warningsHash: string; limits: string } }>(null);
+  const [ack, setAck] = useState(false);
   const [error, setError] = useState('');
   const [name, setName] = useState('');
   const inspectFolder = async () => {
-    setError(''); setCheck(null);
+    setError(''); setCheck(null); setAck(false);
     try { const r = await api.post<typeof check & object>('/api/projects/inspect', { path }); setCheck(r); setName(r.name ?? ''); } catch (e) { setError((e as Error).message); }
   };
   const approve = async () => {
     if (!check?.proposedCommand) return;
-    try { const r = await api.post<{ project: Project }>('/api/projects/approve', { path, command: check.proposedCommand, name }); onAdded(r.project); } catch (e) { setError((e as Error).message); }
+    try { const r = await api.post<{ project: Project }>('/api/projects/approve', { path, command: check.proposedCommand, name, acknowledgedWarnings: check.safety?.warnings ? check.safety.warningsHash : undefined }); onAdded(r.project); } catch (e) { setError((e as Error).message); }
   };
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="add-title">
@@ -679,7 +690,15 @@ function AddProject({ onClose, onAdded, canClose }: { onClose: () => void; onAdd
             <p><strong>Command Studio will run when you start the dev server:</strong></p>
             <pre className="code">{check.proposedCommand}</pre>
             <ul>{check.notes?.map((n) => <li key={n}>{n}</li>)}</ul>
-            <button type="button" className="primary" onClick={() => void approve()}>Approve this folder and command</button>
+            {check.safety && (
+              <div className="safety">
+                <p><strong>Safety check</strong> ({check.safety.scannedFiles} files read): {check.safety.blocking ? <span className="error-text">{check.safety.blocking} problem(s) must be removed from this copy before it can be used</span> : <span className="ok-text">nothing blocking</span>}{check.safety.warnings ? <span className="warn-text">, {check.safety.warnings} warning(s) to review</span> : ''}.</p>
+                {check.safety.findings.length > 0 && <ul>{check.safety.findings.map((f, i) => <li key={i} className={f.severity === 'block' ? 'error-text' : 'warn-text'}>{f.severity === 'block' ? 'Must fix' : 'Warning'}: <code>{f.file}{f.line ? `:${f.line}` : ''}</code> {f.detail}</li>)}</ul>}
+                <p className="hint">{check.safety.limits}</p>
+                {check.safety.warnings > 0 && !check.safety.blocking && <label className="ack"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /> I have reviewed these warnings for this isolated copy.</label>}
+              </div>
+            )}
+            <button type="button" className="primary" onClick={() => void approve()} disabled={!!check.safety?.blocking || (!!check.safety?.warnings && !ack)}>Approve this folder and command</button>
           </div>
         )}
       </div>

@@ -14,7 +14,8 @@
     "test": "node --test --test-concurrency=1 tests/unit/*.test.ts",
     "test:phase0": "node --test --test-concurrency=1 tests/phase0/phase0.test.ts",
     "test:e2e": "node --test --test-concurrency=1 tests/e2e/ui.test.ts",
-    "licences": "node scripts/check-licences.ts"
+    "licences": "node scripts/check-licences.ts",
+    "test:isolation": "node --test --test-concurrency=1 tests/isolation/isolation.test.ts"
   },
   "dependencies": {
     "@astrojs/compiler-rs": "0.5.3",

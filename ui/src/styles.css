@@ -119,3 +119,5 @@ pre.logs { margin: 0; white-space: pre-wrap; }
 .impact ul { margin: 2px 0; padding-left: 18px; }
 .impact-partial { background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .ack { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0 8px; color: var(--warn); }
+.safety { border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; margin: 8px 0; }
+.safety ul { margin: 4px 0; padding-left: 18px; }

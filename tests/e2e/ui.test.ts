@@ -69,6 +69,12 @@ test('vertical slice: open fixture, click the button, change colour and padding,
   const command = await page.locator('.approve pre').textContent();
   evidence.commandShownBeforeApproval = command;
   assert.match(command ?? '', /astro\.mjs dev --config .* --host 127\.0\.0\.1/);
+  // Safety check: the test copy is inside the Studio repository (git remote) and nothing else.
+  const safetyText = await page.locator('.safety').textContent();
+  evidence.safetyCheckShown = safetyText;
+  assert.match(safetyText ?? '', /nothing blocking.*1 warning/);
+  assert.equal(await page.getByRole('button', { name: 'Approve this folder and command' }).isDisabled(), true, 'approval waits for the warnings tick');
+  await page.getByLabel('I have reviewed these warnings for this isolated copy.').check();
   await page.getByRole('button', { name: 'Approve this folder and command' }).click();
 
   // 2. Start the approved dev server.

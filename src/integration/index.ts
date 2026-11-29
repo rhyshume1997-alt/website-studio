@@ -1,7 +1,7 @@
 // Dev-only Astro integration. It is never added to the client's own astro.config: Studio
 // generates a wrapper config outside the client repo and runs `astro dev --config <wrapper>`.
 // In `astro build` the client's normal config is used, so none of this is present.
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { tagAstroSource } from '../core/astro-source.ts';
 import { isInside, toRel } from '../core/paths.ts';
@@ -10,7 +10,11 @@ export interface StudioIntegrationOptions {
   projectRoot: string;
   studioOrigin: string;
   nonce: string;
+  /** JSON-lines file where the browser's blocked-request reports are recorded for Studio. */
+  reportFile?: string;
 }
+
+export const CSP_REPORT_PATH = '/__website_studio/csp-report';
 
 interface VitePluginLike {
   name: string;
@@ -45,6 +49,60 @@ export function tagSourcePlugin(projectRoot: string): VitePluginLike {
   };
 }
 
+// Browser-side isolation for the preview: only this machine's addresses can be loaded or called.
+// Outside scripts, fonts, images, API calls and form posts are refused by the browser and reported
+// to Studio. 'unsafe-inline'/'unsafe-eval' are needed by Astro and Vite in dev; they don't widen
+// where requests can go.
+export const PREVIEW_CSP = [
+  "default-src 'self' data: blob:",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "media-src 'self' data: blob:",
+  "connect-src 'self' ws://127.0.0.1:* ws://localhost:*",
+  "frame-src 'self' http://127.0.0.1:* http://localhost:*",
+  "worker-src 'self' blob:",
+  "form-action 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  // Violations are reported back to this dev server, including ones that happen while the page is
+  // still loading, before Studio's bridge script runs.
+  `report-uri ${CSP_REPORT_PATH}`,
+].join('; ');
+
+interface Req { method?: string; url?: string; on(ev: 'data', cb: (c: Buffer) => void): void; on(ev: 'end', cb: () => void): void }
+interface Res { setHeader(n: string, v: string): void; statusCode: number; end(): void }
+interface MiddlewareServer { middlewares: { use(fn: (req: Req, res: Res, next: () => void) => void): void } }
+
+export function previewIsolationPlugin(reportFile?: string) {
+  return {
+    name: 'website-studio:preview-isolation',
+    apply: 'serve' as const,
+    configureServer(server: MiddlewareServer) {
+      server.middlewares.use((req, res, next) => {
+        if (req.method === 'POST' && req.url === CSP_REPORT_PATH) {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          req.on('data', (c) => { size += c.length; if (size <= 64_000) chunks.push(c); });
+          req.on('end', () => {
+            try {
+              const r = JSON.parse(Buffer.concat(chunks).toString('utf8'))['csp-report'] ?? {};
+              const line = { time: new Date().toISOString(), url: String(r['blocked-uri'] ?? '').slice(0, 300), directive: String(r['effective-directive'] ?? r['violated-directive'] ?? '').slice(0, 60), page: String(r['document-uri'] ?? '').slice(0, 300) };
+              if (reportFile) appendFileSync(reportFile, JSON.stringify(line) + '\n');
+            } catch { /* malformed report: ignore */ }
+            res.statusCode = 204;
+            res.end();
+          });
+          return;
+        }
+        res.setHeader('Content-Security-Policy', PREVIEW_CSP);
+        next();
+      });
+    },
+  };
+}
+
 function bridgeScript(opts: StudioIntegrationOptions): string {
   const bridge = readFileSync(new URL('./bridge.js', import.meta.url), 'utf8');
   const config = JSON.stringify({ studioOrigin: opts.studioOrigin, nonce: opts.nonce });
@@ -61,7 +119,7 @@ export function studioIntegration(opts: StudioIntegrationOptions) {
         updateConfig: (c: unknown) => void;
       }) => {
         if (params.command !== 'dev') return; // never in build or preview
-        params.updateConfig({ vite: { plugins: [tagSourcePlugin(opts.projectRoot)] } });
+        params.updateConfig({ vite: { plugins: [tagSourcePlugin(opts.projectRoot), previewIsolationPlugin(opts.reportFile)] } });
         params.injectScript('page', bridgeScript(opts));
       },
     },

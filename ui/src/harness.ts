@@ -16,6 +16,7 @@ const state = {
   lastReady: null as null | { path: string; title: string },
   browserErrors: [] as unknown[],
   rejected: [] as { reason: string; detail: string }[],
+  blocked: [] as { url: string; directive: string }[],
 };
 let client: PreviewClient | null = null;
 // The bridge starts in browse mode on every page load, so the current mode is re-sent on ready.
@@ -32,6 +33,7 @@ async function connect() {
   client.onReady = (m) => { state.readyCount++; state.lastReady = m; statusEl.textContent = `ready ${m.path}`; client!.setMode(mode); void client!.applyOverrides(edits.overrides()); };
   client.onSelected = (s) => { state.selected = s; };
   client.onBrowserError = (e) => { state.browserErrors.push(e); };
+  client.onBlockedRequest = (b) => { state.blocked.push(b); };
   client.onRejected = (reason, detail) => {
     state.rejected.push({ reason, detail });
     void api.post('/api/security-event', { event: 'preview-message-rejected', detail: `${reason}: ${detail}` });

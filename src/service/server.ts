@@ -13,6 +13,7 @@ import { ChangeStore, StaleWrite, FileLocked, HistoryIncomplete, type Proposal }
 import { buildHandoff } from '../core/handoff.ts';
 import { AdapterRegistry, PromptStore, GateRefused, SANDBOX_STATUS } from '../core/gates.ts';
 import { DevServer, commandFor } from './devserver.ts';
+import { scanProject } from '../core/safety-scan.ts';
 
 export interface StudioOptions { port: number; dataDir: string; uiDir: string; testAdapters?: boolean }
 
@@ -26,6 +27,8 @@ interface ProjectRecord {
   astroBin: string;
   approvedCommand: string;
   approvedAt: string;
+  /** Hash of the exact set of safety warnings the owner acknowledged at approval. */
+  acknowledgedWarningsHash: string | null;
 }
 
 class HttpError extends Error {
@@ -151,7 +154,7 @@ export async function startStudio(opts: StudioOptions) {
     const det = detectAstroProject(root);
     if (!det.ok) return { ok: false, root, reason: det.reason };
     const cmd = commandFor(root, det.astroBin, '<Studio wrapper config, outside your repo>', null);
-    return { ok: true, root, name: root.split(sep).pop(), astroVersion: det.astroVersion, configFile: det.configFile, proposedCommand: cmd.display,
+    return { ok: true, root, name: root.split(sep).pop(), astroVersion: det.astroVersion, configFile: det.configFile, proposedCommand: cmd.display, safety: scanProject(root),
       notes: ['Runs only on 127.0.0.1.', 'Environment is built from scratch: no secrets, no proxy settings, Astro telemetry and update checks off.', 'Network guard blocks non-local connections from the dev server.', 'Nothing Studio-related is written into the project.'] };
   });
 
@@ -162,10 +165,13 @@ export async function startStudio(opts: StudioOptions) {
     if (!det.ok) throw new HttpError(400, 'not_supported', det.reason);
     const cmd = commandFor(root, det.astroBin, '<Studio wrapper config, outside your repo>', null);
     if (body.command !== cmd.display) throw new HttpError(400, 'command_mismatch', 'Approve the exact command shown by inspect');
+    const safety = scanProject(root);
+    if (safety.blocking) throw new HttpError(400, 'unsafe_project', `Not approved: the safety check found ${safety.blocking} problem(s) that must be removed from the copy first: ${safety.findings.filter((f) => f.severity === 'block').map((f) => `${f.file}${f.line ? ':' + f.line : ''} (${f.detail})`).join('; ')}`);
+    if (safety.warnings && body.acknowledgedWarnings !== safety.warningsHash) throw new HttpError(400, 'warnings_not_acknowledged', `The safety check found ${safety.warnings} warning(s). Review them and acknowledge this exact list to approve.`);
     if (isInside(dataDir, root) || isInside(root, dataDir)) throw new HttpError(400, 'bad_path', 'Cannot approve a folder that contains, or is inside, Studio\'s data folder');
     const id = createHash('sha256').update(root).digest('hex').slice(0, 12);
     const list = loadProjects().filter((p) => p.id !== id);
-    const rec: ProjectRecord = { id, name: typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : root.split(sep).pop()!, root, framework: 'astro', astroVersion: det.astroVersion, configFile: det.configFile, astroBin: det.astroBin, approvedCommand: cmd.display, approvedAt: new Date().toISOString() };
+    const rec: ProjectRecord = { id, name: typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : root.split(sep).pop()!, root, framework: 'astro', astroVersion: det.astroVersion, configFile: det.configFile, astroBin: det.astroBin, approvedCommand: cmd.display, approvedAt: new Date().toISOString(), acknowledgedWarningsHash: safety.warnings ? safety.warningsHash : null };
     list.push(rec);
     saveProjects(list);
     const { astroBin: _b, ...pub } = rec;
@@ -179,10 +185,21 @@ export async function startStudio(opts: StudioOptions) {
     return d ? { status: d.status, previewOrigin: d.status === 'running' ? d.origin : null, nonce: d.status === 'running' ? d.nonce : null, command: d.command?.display ?? null, exitCode: d.exitCode } : { status: 'stopped', previewOrigin: null, nonce: null, command: null, exitCode: null };
   };
 
+  route('GET', '/api/projects/:id/safety', ({ params }) => scanProject(project(params[0]).root));
+
   route('POST', '/api/projects/:id/dev/start', async ({ params }) => {
     const p = project(params[0]);
     const d = devFor(p.id);
     if (d.status === 'running') return devState(p.id);
+    // Re-check the copy before anything runs: files may have been added since approval.
+    const safety = scanProject(p.root);
+    if (safety.blocking) {
+      security('service', 'start-refused-unsafe', { project: p.id, blocking: safety.blocking });
+      throw new HttpError(409, 'unsafe_project', `Not started: the safety check found ${safety.blocking} problem(s): ${safety.findings.filter((f) => f.severity === 'block').map((f) => `${f.file}${f.line ? ':' + f.line : ''} (${f.detail})`).join('; ')}`);
+    }
+    if ((safety.warnings ? safety.warningsHash : null) !== (p.acknowledgedWarningsHash ?? null)) {
+      throw new HttpError(409, 'safety_changed', 'Not started: the safety warnings changed since you approved this project. Use Add project on the same folder to review and approve them again.');
+    }
     await d.start({ root: p.root, astroBin: p.astroBin, configFile: p.configFile, runDir: join(dataDir, 'run', p.id), studioOrigin: origins[0] });
     return devState(p.id);
   });
@@ -193,6 +210,13 @@ export async function startStudio(opts: StudioOptions) {
     const after = Number(url.searchParams.get('after') ?? 0) || 0;
     const logs = d ? d.logs : [];
     return { total: logs.length, logs: logs.slice(after).map((l) => ({ ...l, text: redact(l.text, [token, csrf]) })) };
+  });
+
+  // Outside requests the preview's browser refused, as reported by the browser itself.
+  route('GET', '/api/projects/:id/blocked-requests', ({ params }) => {
+    const d = devServers.get(project(params[0]).id);
+    const lines = d?.reportFile && existsSync(d.reportFile) ? readFileSync(d.reportFile, 'utf8').split('\n').filter(Boolean).slice(-500) : [];
+    return { blocked: lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) };
   });
 
   route('POST', '/api/projects/:id/inspect', ({ params, body }) => {

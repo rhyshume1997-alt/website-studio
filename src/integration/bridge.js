@@ -339,6 +339,31 @@
     }
   });
 
+  // ---------------------------------------------------------------- outside navigation in Browse mode
+  // Form posts and links to other sites are cancelled here and reported, so the preview stays on
+  // the page. (The browser policy would refuse them anyway, but would leave an error page.)
+  const outside = (u) => { try { return new URL(u, location.href).origin !== location.origin; } catch { return false; } };
+  addEventListener('submit', (e) => {
+    const form = e.target;
+    const action = (e.submitter && e.submitter.getAttribute('formaction')) || (form && form.getAttribute('action')) || '';
+    if (action && outside(action)) { e.preventDefault(); post('blocked-request', { url: new URL(action, location.href).href.slice(0, 300), directive: 'form-action' }); }
+  }, true);
+  addEventListener('click', (e) => {
+    const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+    if (mode === 'browse' && a && outside(a.getAttribute('href'))) { e.preventDefault(); post('blocked-request', { url: a.href.slice(0, 300), directive: 'navigation' }); }
+  }, true);
+
+  // ---------------------------------------------------------------- blocked outside requests
+  // The preview's Content-Security-Policy refuses anything not on this machine. Each refusal is
+  // reported to Studio so you can see what the site tried to load or send.
+  const reported = new Set();
+  document.addEventListener('securitypolicyviolation', (e) => {
+    const key = e.effectiveDirective + ' ' + e.blockedURI;
+    if (reported.has(key) || reported.size > 200) return;
+    reported.add(key);
+    post('blocked-request', { url: String(e.blockedURI || '').slice(0, 300), directive: String(e.effectiveDirective || '').slice(0, 60) });
+  });
+
   // ---------------------------------------------------------------- browser errors
   addEventListener('error', (e) => post('browser-error', { message: String(e.message || 'Error').slice(0, 500), source: String(e.filename || '').slice(0, 200), line: e.lineno || 0 }));
   addEventListener('unhandledrejection', (e) => post('browser-error', { message: ('Unhandled promise rejection: ' + String(e.reason && e.reason.message || e.reason)).slice(0, 500), source: '', line: 0 }));

@@ -134,9 +134,12 @@ before(async () => {
   studio = await startStudio({ port: 0, dataDir: DATA, uiDir: join(REPO, 'ui/dist'), testAdapters: true });
   writeFileSync(join(DATA, 'netguard.log'), '');
   csrf = (await ok<{ csrf: string }>('GET', '/api/session')).csrf;
-  const insp = await ok<{ ok: boolean; proposedCommand: string }>('POST', '/api/projects/inspect', { path: WORK });
+  const insp = await ok<{ ok: boolean; proposedCommand: string; safety: { blocking: number; warnings: number; warningsHash: string; findings: { kind: string }[] } }>('POST', '/api/projects/inspect', { path: WORK });
   assert.ok(insp.ok, JSON.stringify(insp));
-  projectId = (await ok<{ project: { id: string } }>('POST', '/api/projects/approve', { path: WORK, command: insp.proposedCommand, name: 'Phase 0 fixture copy' })).project.id;
+  // The only expected safety warning: the test copy sits inside the Studio repository, which has a git remote.
+  assert.equal(insp.safety.blocking, 0);
+  assert.deepEqual(insp.safety.findings.map((f) => f.kind), ['git-remote']);
+  projectId = (await ok<{ project: { id: string } }>('POST', '/api/projects/approve', { path: WORK, command: insp.proposedCommand, name: 'Phase 0 fixture copy', acknowledgedWarnings: insp.safety.warningsHash })).project.id;
   await ok('POST', `/api/projects/${projectId}/dev/start`);
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1700, height: 1000 } });

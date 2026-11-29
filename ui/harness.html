@@ -12,7 +12,7 @@
   </head>
   <body>
     <header>Phase 0 test harness. Driven by automated tests; the real interface is index.html. <span id="status"></span></header>
-    <div id="frame-wrap"><iframe id="preview" title="Site preview"></iframe></div>
+    <div id="frame-wrap"><iframe id="preview" title="Site preview" sandbox="allow-scripts allow-same-origin allow-forms allow-modals"></iframe></div>
     <script type="module" src="/src/harness.ts"></script>
   </body>
 </html>

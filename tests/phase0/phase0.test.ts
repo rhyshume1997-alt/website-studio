@@ -99,7 +99,7 @@ function walkFiles(dir: string): string[] {
   return out;
 }
 function srcHashes() {
-  return Object.fromEntries(walkFiles(join(WORK, 'src')).filter((f) => !f.includes('linkdir')).map((f) => [f.slice(WORK.length + 1), sha(f)]));
+  return Object.fromEntries(walkFiles(join(WORK, 'src')).filter((f) => !f.includes('linkdir') && !f.includes('escape')).map((f) => [f.slice(WORK.length + 1), sha(f)]));
 }
 
 function cleanEnv() {
@@ -152,8 +152,8 @@ before(async () => {
 after(async () => {
   const meta = {
     run: RUN.slice(REPO.length + 1),
-    commit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout.trim(),
-    dirtyFiles: spawnSync('git', ['status', '--porcelain'], { cwd: REPO, encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean).length,
+    commit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() ?? 'git not available',
+    dirtyFiles: spawnSync('git', ['status', '--porcelain'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() ?? 'git not available'.split('\n').filter(Boolean).length,
     node: process.version,
     platform: `${process.platform} ${process.arch}`,
     astro: JSON.parse(readFileSync(join(WORK, 'node_modules/astro/package.json'), 'utf8')).version,
@@ -494,10 +494,12 @@ test('T15 security boundaries', async () => {
   const unapproved = await apiCall('GET', '/api/projects/0123456789ab/pages');
   ev.outsideRoot = { tokenEdit: outside.status, tokenError: outside.data.error, elementId: outsideId.status, unapprovedProject: unapproved.status };
   // Symlink escape.
-  writeFileSync(join(RUN, 'outside.css'), ':root {\n  --x: red;\n}\n');
-  symlinkSync(join(RUN, 'outside.css'), join(WORK, 'src/styles/escape.css'));
-  const sym = await propose([{ kind: 'token', file: 'src/styles/escape.css', name: '--x', value: 'blue' }]);
-  ev.symlinkEscape = { status: sym.status, error: sym.data.error, outsideUntouched: readFileSync(join(RUN, 'outside.css'), 'utf8').includes('red') };
+  // A directory link (a junction on Windows, which needs no admin rights) pointing outside the project.
+  mkdirSync(join(RUN, 'outside'), { recursive: true });
+  writeFileSync(join(RUN, 'outside', 'outside.css'), ':root {\n  --x: red;\n}\n');
+  symlinkSync(join(RUN, 'outside'), join(WORK, 'src/styles/escape'), process.platform === 'win32' ? 'junction' : 'dir');
+  const sym = await propose([{ kind: 'token', file: 'src/styles/escape/outside.css', name: '--x', value: 'blue' }]);
+  ev.symlinkEscape = { status: sym.status, error: sym.data.error, outsideUntouched: readFileSync(join(RUN, 'outside', 'outside.css'), 'utf8').includes('red') };
   // Service request checks.
   const noToken = await fetch(`${studio.origin}/api/projects`);
   const badOrigin = await apiCall('GET', '/api/projects', undefined, { Origin: 'https://evil.example' });

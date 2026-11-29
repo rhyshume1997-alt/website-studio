@@ -114,7 +114,7 @@ test('refusals: unsupported text, bad values, outside paths, symlink escape', ()
   assert.throws(() => resolveInside(root, '../outside.txt'), PathRefused);
   assert.throws(() => resolveInside(root, '/etc/passwd'), PathRefused);
   mkdirSync(join(root, 'src', 'linkdir'), { recursive: true });
-  symlinkSync(tmpdir(), join(root, 'src', 'linkdir', 'escape'));
+  symlinkSync(tmpdir(), join(root, 'src', 'linkdir', 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
   assert.throws(() => resolveInside(root, 'src/linkdir/escape/x.astro'), PathRefused);
   assert.throws(() => inspect(files, 'src/../../etc/x.astro:1:abcdef12'));
 });

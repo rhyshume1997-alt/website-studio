@@ -38,6 +38,12 @@ export function resolveInside(root: string, rel: unknown, opts: { forWrite?: boo
   if (isAbsolute(rel) || /^[a-zA-Z]:/.test(rel) || rel.startsWith('\\\\') || rel.startsWith('/')) throw new PathRefused(`Absolute paths are refused: ${rel}`);
   const segments = rel.split(/[\\/]+/);
   if (segments.some((s) => s === '..')) throw new PathRefused(`Paths with ".." are refused: ${rel}`);
+  // Windows specifics, refused on every platform so behaviour is the same everywhere:
+  // "name:stream" (alternate data streams), reserved device names, and trailing dots or spaces
+  // (Windows strips them, so two different names could reach the same file).
+  if (rel.includes(':')) throw new PathRefused(`Paths containing ":" are refused: ${rel}`);
+  if (segments.some((s) => /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i.test(s))) throw new PathRefused(`Reserved Windows device name in path: ${rel}`);
+  if (segments.some((s) => s !== '.' && s !== '' && /[. ]$/.test(s))) throw new PathRefused(`Path segments ending in a dot or space are refused: ${rel}`);
   if (opts.forWrite && segments.some((s) => BLOCKED_SEGMENTS.has(s))) throw new PathRefused(`Studio does not write inside ${segments.find((s) => BLOCKED_SEGMENTS.has(s))}: ${rel}`);
   const joined = join(root, ...segments.filter((s) => s && s !== '.'));
   if (!isInside(root, joined)) throw new PathRefused(`Outside the approved project folder: ${rel}`);

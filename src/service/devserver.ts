@@ -38,6 +38,15 @@ export function commandFor(root: string, astroBin: string, wrapperPath: string, 
   return { program: process.execPath, args, cwd: root, display: `(in ${root})\n${[process.execPath, ...args].map(q).join(' ')}` };
 }
 
+/**
+ * Astro joins --config onto the project root, so the wrapper must be given as a relative path.
+ * Returns null when no relative path exists (Windows: Studio's data folder on another drive).
+ */
+export function configArgFor(root: string, wrapperPath: string, p: { relative: typeof relative; isAbsolute: typeof isAbsolute } = { relative, isAbsolute }): string | null {
+  const rel = p.relative(root, wrapperPath);
+  return p.isAbsolute(rel) || /^[a-zA-Z]:/.test(rel) ? null : rel;
+}
+
 export async function freePort(from = 4321, to = 4420): Promise<number> {
   for (let p = from; p <= to; p++) {
     const ok = await new Promise<boolean>((res) => {
@@ -107,8 +116,8 @@ export class DevServer {
     mkdirSync(opts.runDir, { recursive: true });
     writeFileSync(this.reportFile, '');
     let wrapper = writeWrapper(opts.runDir, opts.root, opts.configFile, opts.studioOrigin, this.nonce, this.reportFile);
-    let configArg = relative(opts.root, wrapper);
-    if (isAbsolute(configArg)) {
+    let configArg = configArgFor(opts.root, wrapper);
+    if (configArg === null) {
       wrapper = writeWrapper(join(opts.root, '.astro', 'website-studio'), opts.root, opts.configFile, opts.studioOrigin, this.nonce, this.reportFile);
       configArg = relative(opts.root, wrapper);
       this.log('studio', 'Studio data folder is on a different drive; wrapper config placed in .astro/website-studio (Astro\'s generated folder)');
@@ -153,8 +162,8 @@ export class DevServer {
     const exited = new Promise<void>((r) => child.once('exit', () => r()));
     try {
       if (process.platform === 'win32') {
-        // Fixed program and arguments: end the whole process tree.
-        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
+        // Fixed program and arguments: end the whole process tree. Absolute path, not PATH lookup.
+        spawn(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
       } else {
         process.kill(-child.pid, 'SIGTERM');
       }

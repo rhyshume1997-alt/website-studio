@@ -52,7 +52,7 @@ test('warnings: forms, remote scripts and fonts, analytics, outside fetch, priva
 test('symbolic links are reported and never followed', () => {
   const outside = site({ '.env': 'SECRET=1' });
   const root = site({ 'src/pages/index.astro': '<h1>x</h1>' });
-  symlinkSync(outside, join(root, 'linked'));
+  symlinkSync(outside, join(root, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
   const r = scanProject(root);
   assert.deepEqual(r.findings.map((f) => `${f.severity}:${f.kind}:${f.file}`), ['warn:symlink:linked']);
 });

@@ -92,11 +92,21 @@ export function makeId(relPath: string, offset: number, hash8: string): string {
 
 export interface ParsedId { relPath: string; offset: number; hash8: string }
 
+/**
+ * Characters allowed in a project-relative path inside an element ID: letters and digits in any
+ * script (e.g. "café"), space and a few safe punctuation marks. Excludes quotes, < > & and ":" so
+ * an ID can never break the HTML attribute it sits in, or the ID format.
+ */
+const ID_PATH = /^[\p{L}\p{N}_\-./@ ()+,~]+$/u;
+export function isIdSafePath(rel: string): boolean {
+  return rel.length <= 400 && ID_PATH.test(rel) && rel.endsWith('.astro');
+}
+
 /** Parses an element ID. Returns null for anything malformed. Path safety is checked separately. */
 export function parseId(id: unknown): ParsedId | null {
   if (typeof id !== 'string' || id.length > 600) return null;
-  const m = /^([A-Za-z0-9_\-./@ ]+\.astro):(\d{1,9}):([0-9a-f]{8})$/.exec(id);
-  if (!m) return null;
+  const m = /^(.+\.astro):(\d{1,9}):([0-9a-f]{8})$/u.exec(id);
+  if (!m || !isIdSafePath(m[1])) return null;
   return { relPath: m[1], offset: Number(m[2]), hash8: m[3] };
 }
 
@@ -308,6 +318,8 @@ function textStatus(source: string, node: AstNode, imports: Map<string, string>)
  * island usage. Offsets in the IDs refer to the ORIGINAL source, so the service can find them.
  */
 export function tagAstroSource(source: string, relPath: string): { code: string; map: ReturnType<MagicString['generateMap']>; count: number; index: AstroIndex } {
+  // Fail closed: a file whose path can't be written safely into an ID stays untagged (not selectable).
+  if (!isIdSafePath(relPath)) throw new AstroParseError(`File path has characters Studio does not put in element IDs: ${relPath}`);
   const index = indexAstro(source);
   const s = new MagicString(source);
   let count = 0;

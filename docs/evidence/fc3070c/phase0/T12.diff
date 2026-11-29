@@ -1,0 +1,12 @@
+===================================================================
+--- a/src/pages/index.astro
++++ b/src/pages/index.astro
+@@ -13,7 +13,7 @@
+ ---
+ <Base title="Fixture home">
+   <section class="hero">
+-    <h1>Welcome to the Studio café</h1>
++    <h1>Welcome to the fixture café</h1>
+     <p class="lede">A synthetic page for testing Website Studio.</p>
+     <a class="btn" href="/contact">Book a visit</a>
+     <p class="tagline">{site.tagline}</p>

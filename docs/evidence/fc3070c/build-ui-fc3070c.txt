@@ -1,0 +1,17 @@
+
+> website-studio@0.1.0 build:ui
+> vite build --config ui/vite.config.ts
+
+vite v8.4.0 building client environment for production...
+transforming...
+✓ 22 modules transformed.
+rendering chunks...
+computing gzip size...
+ui/dist/index.html                         0.48 kB │ gzip:  0.29 kB
+ui/dist/harness.html                       0.84 kB │ gzip:  0.52 kB
+ui/dist/assets/index-BQEPy8s6.css          7.00 kB │ gzip:  2.24 kB
+ui/dist/assets/harness-DY7kgo_-.js         1.78 kB │ gzip:  0.85 kB
+ui/dist/assets/edit-session-CaJR-jpH.js    5.80 kB │ gzip:  2.50 kB
+ui/dist/assets/index-BVs43sqO.js         246.27 kB │ gzip: 76.56 kB
+
+✓ built in 124ms

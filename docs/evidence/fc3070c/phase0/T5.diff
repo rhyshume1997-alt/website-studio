@@ -1,0 +1,12 @@
+===================================================================
+--- a/src/styles/tokens.css
++++ b/src/styles/tokens.css
+@@ -6,7 +6,7 @@
+ }
+ 
+ :root {
+-  --color-brand: #1d4ed8;
++  --color-brand: #0f766e;
+   --color-brand-ink: #ffffff;
+   --color-text: #1f2933;
+   --color-surface: #f7f5f0;

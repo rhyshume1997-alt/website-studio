@@ -1,0 +1,12 @@
+===================================================================
+--- a/src/pages/index.astro
++++ b/src/pages/index.astro
+@@ -42,7 +42,7 @@
+ 
+   .btn {
+     display: inline-block;
+-    padding: 0.75rem 1.25rem;
++    padding: 1rem 2rem;
+     background: var(--color-brand);
+     color: var(--color-brand-ink);
+     border-radius: 6px;

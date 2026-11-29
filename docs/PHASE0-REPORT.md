@@ -1,6 +1,6 @@
 # Website Studio: Phase 0 research and architecture report (approved for build, 29 Nov 2026)
 
-Full version with sources: https://claude.ai/artifact/DBw5ZDGxGJQXUkVji2Bh5Q
+The full version with sources is kept privately by the owner.
 This file holds the parts the build needs. MASTER-PROMPT.md in this folder is the source of truth; this report narrows it.
 
 ## Recommendation

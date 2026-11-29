@@ -173,9 +173,8 @@ Removing `allow-same-origin` would give the preview an opaque origin, which brea
 - `91858ce` has whole fake key-shaped strings in a test file (made up, but repository secret scanners may flag them).
 - Commits up to `d02783f` contain the earlier synthetic price text "GBP 10.00 per month + VAT" in a test-only adapter.
 
-Removing them from history would mean rewriting it, which needs the owner's explicit approval.
+Owner's decision (29 Nov 2026, repository now public): **leave git history as it is.**
 
-**Owner's own files**, left unchanged pending the owner's decision:
-- `docs/MASTER-PROMPT.md` names four client projects.
-- `docs/PHASE0-REPORT.md` links a private claude.ai artifact.
-- The two initial commits carry the owner's personal email address as author.
+**Owner's own files:**
+- The private claude.ai artifact link was removed from `docs/PHASE0-REPORT.md` at the owner's request. It remains in earlier commits, since history is left as is.
+- Owner's decision: keep the client business names in `docs/MASTER-PROMPT.md` and the author email on the two initial commits as they are.

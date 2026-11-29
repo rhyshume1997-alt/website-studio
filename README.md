@@ -1,2 +1,147 @@
-# website-studio
-Local visual website editor for Astro sites (private)
+# Website Studio
+
+A local visual editor for Astro websites. Open a real Astro site, click an element in the running page, change it, review the exact source diff, approve it, and see the change verified in the browser after a reload. No AI model is involved in routine edits, and nothing costs money.
+
+Client sites stay ordinary repositories. Studio writes nothing of its own into them: its dev-only tagging is added through a wrapper config kept outside the project, and the production build contains no trace of Studio.
+
+**Status:** Phase 0 (feasibility proof) and Phase 1 (minimal UI shell) are built and tested on a synthetic Astro 7.4.13 site. See [docs/TESTING.md](docs/TESTING.md) for results. The master spec is [docs/MASTER-PROMPT.md](docs/MASTER-PROMPT.md); the approved plan is [docs/PHASE0-REPORT.md](docs/PHASE0-REPORT.md).
+
+## What works now
+
+- Add a local Astro 7 project. Studio checks the folder and shows the exact command it will run before anything runs.
+- Start the project's dev server (127.0.0.1 only, clean environment, outbound network blocked).
+- Click an element (Edit mode, key **E**) to see its source file and line, its label (editable text, style only, shared, read only, island) and where each style value comes from.
+- Four kinds of edit:
+  - static text in `.astro`
+  - a CSS token value
+  - one CSS declaration on a known rule, for all sizes or "only up to N px"
+  - a plain string prop on a React island
+- Style edits go to the token first, then the component's `<style>` block, then a named CSS file. Never inline styles.
+- Temporary edits show in the preview only. You get undo, redo and a before/after view.
+- **Review diff**, then **Approve and write**. Studio refuses the write if the file changed underneath, writes atomically, reloads the preview and checks the computed values.
+- A change log that survives restarts, with **Revert** that removes only Studio's own change.
+- For anything Studio can't edit safely (loops, data-driven text, unmapped elements), a structured **handoff** you copy to an agent yourself.
+- Device presets 320 to 1920 plus a custom width. Light and dark themes. Emergency stop.
+
+## Requirements
+
+- **Node.js 22.23.4 or newer** (Astro 7.4 requires it). Check with `node -v`.
+- Git, to get the code.
+- Chromium for the automated tests (installed by Playwright, see below). Studio itself runs in any modern browser.
+
+## Quick start (macOS or Linux)
+
+```bash
+npm ci --ignore-scripts
+```
+
+```bash
+npm run build:ui
+```
+
+```bash
+npm start
+```
+
+Open the address it prints, which ends with `#token=...`. That part is your session key for this run. Then use **Add project** and give it a folder containing an Astro 7 site with its dependencies installed. To try the included synthetic site:
+
+```bash
+cd fixtures/astro-basic && npm ci --ignore-scripts && cd ../..
+```
+
+Then add the full path to `fixtures/astro-basic`. Work on a copy if you want to keep the fixture pristine; the tests always use a copy.
+
+## Windows setup
+
+Tested status: **not yet run on Windows** (no Windows machine was available while building). The code handles Windows specifically: no shell use, `taskkill` for stopping the process tree, retries when Windows briefly locks a file during save, CRLF line endings (unit-tested), case-insensitive path checks, and a fallback when Studio and the project are on different drives. Please treat the first run as a test and send me anything odd.
+
+1. Install Node.js 22 LTS (22.23.4 or newer) from nodejs.org, using the Windows Installer (.msi). Accept the defaults. You don't need the "Tools for Native Modules" option.
+2. Install Git for Windows from git-scm.com, if you don't have it.
+3. Open **PowerShell** (not as Administrator) and run these one at a time:
+
+```powershell
+git clone https://github.com/rhyshume1997-alt/website-studio.git
+```
+
+```powershell
+cd website-studio
+```
+
+```powershell
+git checkout claude/hopeful-knuth-i24tzf
+```
+
+```powershell
+npm ci --ignore-scripts
+```
+
+```powershell
+npm run build:ui
+```
+
+```powershell
+npm start
+```
+
+4. Copy the printed `http://127.0.0.1:4317/#token=...` address into Edge or Chrome.
+5. To use the synthetic site, install its dependencies once:
+
+```powershell
+cd fixtures\astro-basic; npm ci --ignore-scripts; cd ..\..
+```
+
+Then in Studio choose **Add project** and paste the full path, for example `C:\Users\you\website-studio\fixtures\astro-basic`.
+
+To run the automated tests on Windows you also need Playwright's Chromium, a one-off download of about 150 MB:
+
+```powershell
+npx playwright install chromium
+```
+
+```powershell
+npm test; npm run test:phase0; npm run test:e2e
+```
+
+### Windows troubleshooting
+
+| Symptom | Likely cause and fix |
+| --- | --- |
+| `Unsupported engine` or Astro refuses to start | Node is older than 22.23.4. Install the current Node 22 LTS. |
+| Windows Defender Firewall prompt when starting | Studio and the dev server listen on 127.0.0.1 only. You can choose **Cancel** or allow private networks only; Studio doesn't need public network access. |
+| "Port 4317 in use" | Another Studio is running. Close it, or run `npm start -- --port 4400`. |
+| Save fails with EPERM or EBUSY | Something (antivirus, an editor, OneDrive) is holding the file. Studio retries briefly; if it still fails, nothing is written. Close the other program and approve again. Avoid keeping projects inside OneDrive-synced folders. |
+| Project on a different drive from Studio | Supported. Studio then puts its temporary wrapper config in the project's `.astro\website-studio\` folder, which is Astro's own generated folder and normally ignored by git. |
+| Blank preview or "dev server exited" | Open the **Dev server output** tab. Usually the project's dependencies aren't installed: run `npm ci` in the project. |
+| "Session key out of date" | Studio was restarted. Use the new address it printed. |
+
+## Stopping
+
+Press **Ctrl+C** in the terminal running Studio. This also stops any dev server it started. The **Emergency stop** button stops dev servers without closing Studio.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `npm start` | Starts Studio on 127.0.0.1:4317. Options: `--port`, `--data-dir`. |
+| `npm run build:ui` | Builds the interface into `ui/dist`. |
+| `npm test` | Engine unit tests. |
+| `npm run test:phase0` | Phase 0 acceptance tests T1 to T16, against a fresh copy of the fixture. |
+| `npm run test:e2e` | The Phase 1 workflow through the real interface. |
+| `npm run typecheck` | TypeScript check. |
+| `npm run licences` | Checks every installed package's licence and that direct dependencies are pinned. |
+
+## Where things are
+
+| Path | Contents |
+| --- | --- |
+| `src/core/` | Source engine: parsing, value tracing, edits, diffs, change log, path safety, handoff, gates |
+| `src/service/` | Local service, dev server runner, network guard |
+| `src/integration/` | Dev-only Astro integration and the preview bridge script |
+| `ui/` | Studio interface (React) and the Phase 0 test harness |
+| `fixtures/astro-basic/` | Synthetic Astro 7 site |
+| `tests/` | Unit, Phase 0 acceptance and end-to-end tests |
+| `.studio-data/` | Created at runtime: approved projects, change log, screenshots, logs. Not committed. |
+
+## More documentation
+
+[Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md) · [Decisions](docs/DECISIONS.md) · [Changelog](CHANGELOG.md) · [Notes for coding agents](CLAUDE.md)

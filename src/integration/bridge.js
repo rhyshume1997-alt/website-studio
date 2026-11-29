@@ -11,7 +11,7 @@
   const NONCE = CFG.nonce;
   const ID_ATTR = 'data-ws-id';
   const MARK = 'ws-island:';
-  const COMPUTED = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'margin', 'gap', 'border-radius', 'display', 'width', 'height'];
+  const COMPUTED = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'margin', 'gap', 'border-radius', 'display', 'width', 'max-width', 'height'];
   const SAFE_VALUE = /^[^;{}<>\\]{1,200}$/;
   const SAFE_PROP = /^(--[a-zA-Z0-9-]{1,60}|[a-z-]{1,40})$/;
   const SAFE_MEDIA = /^\((max|min)-width: \d{3,4}px\)$/;
@@ -90,11 +90,25 @@
       try { islandProps = JSON.parse(t.el.getAttribute('props') || '{}'); } catch { islandProps = null; }
     }
     return {
-      id: t.id, kind: t.kind, tag: t.el.tagName.toLowerCase(), count: t.id ? elementsFor(t.id).length : 1,
-      text: (t.el.textContent || '').trim().slice(0, 500), computed, islandProps,
+      id: t.id, kind: t.kind, tag: t.el.tagName.toLowerCase(), count: t.id ? elementsFor(t.id).length : 1, domPath: domPath(t.el),
+      text: textOf(t.el).slice(0, 500), computed, islandProps,
       rect: { x: r.x, y: r.y, width: r.width, height: r.height },
       outerHTML: t.el.outerHTML.slice(0, 1500),
     };
+  }
+
+  // Position of an element in the page structure (child indexes from <body>). Text, style and
+  // prop edits never change it, so it finds the same element again after a reload.
+  function domPath(el) {
+    const path = [];
+    for (let n = el; n && n !== document.body && n.parentElement; n = n.parentElement) path.unshift(Array.prototype.indexOf.call(n.parentElement.children, n));
+    return path.length > 60 ? [] : path;
+  }
+
+  function byPath(path) {
+    let n = document.body;
+    for (const i of path) { n = n && n.children[i]; if (!n) return null; }
+    return n === document.body ? null : n;
   }
 
   function select(t) {
@@ -252,6 +266,19 @@
     return { token, relatedTokens: [...names], users };
   }
 
+  // Visible-ish text for labels: skips <style>/<script> (Astro injects some) and separates blocks.
+  function textOf(el) {
+    const parts = [];
+    const walk = (n) => {
+      for (const c of n.childNodes) {
+        if (c.nodeType === Node.TEXT_NODE) parts.push(c.data);
+        else if (c.nodeType === Node.ELEMENT_NODE && c.tagName !== 'STYLE' && c.tagName !== 'SCRIPT' && c !== host) { parts.push(' '); walk(c); parts.push(' '); }
+      }
+    };
+    walk(el);
+    return parts.join('').replace(/\s+/g, ' ').trim();
+  }
+
   function tree() {
     const out = [];
     const walk = (el, depth) => {
@@ -259,7 +286,7 @@
         if (child === host || child.tagName === 'SCRIPT' || child.tagName === 'STYLE') continue;
         const t = child.tagName === 'ASTRO-ISLAND' ? { id: islandMarker(child), kind: 'island' } : child.hasAttribute(ID_ATTR) ? { id: child.getAttribute(ID_ATTR), kind: 'element' } : null;
         if (t && t.id) {
-          out.push({ id: t.id, kind: t.kind, tag: child.tagName.toLowerCase(), depth, text: (child.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40), cls: child.getAttribute('class') || '' });
+          out.push({ id: t.id, kind: t.kind, tag: child.tagName.toLowerCase(), depth, text: textOf(child).slice(0, 40), cls: child.getAttribute('class') || '' });
           if (t.kind !== 'island') walk(child, depth + 1);
         } else walk(child, depth);
         if (out.length > 1500) return;
@@ -270,7 +297,7 @@
   }
 
   // ---------------------------------------------------------------- incoming messages
-  const TYPES = new Set(['mode', 'overrides', 'select', 'verify', 'token-users', 'tree', 'query']);
+  const TYPES = new Set(['mode', 'overrides', 'select', 'verify', 'token-users', 'tree', 'query', 'find']);
   addEventListener('message', async (e) => {
     if (e.source !== window.parent || e.origin !== ORIGIN) return;
     const m = e.data;
@@ -297,6 +324,13 @@
       case 'tree':
         reply('tree-result', { items: tree() });
         break;
+      case 'find': {
+        const ok = Array.isArray(m.domPath) && m.domPath.length <= 60 && m.domPath.every((x) => Number.isInteger(x) && x >= 0 && x < 10000);
+        const el = ok ? byPath(m.domPath) : null;
+        const t = el ? targetOf(el) : null;
+        reply('find-result', { item: t && t.el === el && t.id ? describe(t) : null });
+        break;
+      }
       case 'query': {
         const el = typeof m.id === 'string' ? elementsFor(m.id)[0] : null;
         reply('query-result', { item: el ? describe({ id: m.id, el, kind: el.tagName === 'ASTRO-ISLAND' ? 'island' : 'element' }) : null });

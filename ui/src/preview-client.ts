@@ -11,6 +11,7 @@ export interface Selected {
   islandProps: Record<string, unknown> | null;
   rect: { x: number; y: number; width: number; height: number };
   outerHTML: string;
+  domPath: number[];
 }
 
 export interface Overrides {
@@ -31,13 +32,14 @@ const reqId = (m: Record<string, unknown>) => isStrOrNull(m.requestId, 64);
 
 const SCHEMAS: Record<string, (m: Record<string, unknown>) => boolean> = {
   ready: (m) => isStr(m.path, 500) && isStr(m.title, 500),
-  selected: (m) => isStrOrNull(m.id, 600) && ['element', 'island', 'unmapped'].includes(m.kind as string) && isStr(m.tag, 60) && isNum(m.count) && isStr(m.text, 600) && isObj(m.computed) && Object.values(m.computed).every((v) => isStr(v, 500)) && isObj(m.rect) && isStr(m.outerHTML, 1600) && (m.islandProps === null || isObj(m.islandProps)),
+  selected: (m) => isStrOrNull(m.id, 600) && ['element', 'island', 'unmapped'].includes(m.kind as string) && isStr(m.tag, 60) && isNum(m.count) && isStr(m.text, 600) && isObj(m.computed) && Object.values(m.computed).every((v) => isStr(v, 500)) && isObj(m.rect) && isStr(m.outerHTML, 1600) && (m.islandProps === null || isObj(m.islandProps)) && Array.isArray(m.domPath) && m.domPath.length <= 60,
   'browser-error': (m) => isStr(m.message, 600) && isStr(m.source, 300) && isNum(m.line),
   'overrides-applied': reqId,
   'verify-result': (m) => reqId(m) && Array.isArray(m.results) && m.results.length <= 50,
   'token-users-result': (m) => reqId(m) && isStr(m.token, 80) && Array.isArray(m.users) && m.users.length <= 5000 && Array.isArray(m.relatedTokens),
   'tree-result': (m) => reqId(m) && Array.isArray(m.items) && m.items.length <= 2000,
   'query-result': (m) => reqId(m) && (m.item === null || isObj(m.item)),
+  'find-result': (m) => reqId(m) && (m.item === null || isObj(m.item)),
 };
 
 export class PreviewClient {
@@ -110,5 +112,7 @@ export class PreviewClient {
   verify(checks: Check[]) { return this.request<{ results: VerifyResult[] }>('verify', { checks }, 15000).then((r) => r.results); }
   tokenUsers(token: string) { return this.request<{ token: string; relatedTokens: string[]; users: { selector: string; tag: string; id: string | null; text: string }[] }>('token-users', { token }); }
   tree() { return this.request<{ items: { id: string; kind: string; tag: string; depth: number; text: string; cls: string }[] }>('tree').then((r) => r.items); }
+  /** Finds the element at the same place in the page structure, e.g. after a reload. */
+  find(domPath: number[]) { return this.request<{ item: Selected | null }>('find', { domPath }).then((r) => r.item); }
   query(id: string) { return this.request<{ item: Selected | null }>('query', { id }).then((r) => r.item); }
 }

@@ -1,0 +1,180 @@
+// Phase 1 end-to-end test through the real Studio interface (ui/index.html), on a fresh copy of
+// the fixture: add project -> start dev server -> click the button -> change colour and padding
+// -> review diff -> approve -> verified after reload -> log survives a Studio page reload.
+//
+//   npm run build:ui && npm run test:e2e
+import '../../src/service/netguard.mjs';
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chromium, type Browser, type Page } from 'playwright';
+import { startStudio } from '../../src/service/server.ts';
+
+const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const RUN = join(REPO, 'test-artifacts', `e2e-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+const WORK = join(RUN, 'astro-basic');
+const FIX = join(REPO, 'fixtures/astro-basic');
+process.env.WS_NETGUARD_LOG = join(RUN, 'netguard-service.log');
+const sha = (f: string) => createHash('sha256').update(readFileSync(f)).digest('hex');
+
+let studio: Awaited<ReturnType<typeof startStudio>>;
+let browser: Browser;
+let page: Page;
+const consoleProblems: string[] = [];
+const evidence: Record<string, unknown> = {};
+
+before(async () => {
+  mkdirSync(RUN, { recursive: true });
+  cpSync(FIX, WORK, { recursive: true, filter: (s) => !/^[\\/](dist|\.astro)([\\/]|$)/.test(s.slice(FIX.length)) });
+  writeFileSync(join(RUN, 'netguard-service.log'), '');
+  studio = await startStudio({ port: 0, dataDir: join(RUN, 'studio-data'), uiDir: join(REPO, 'ui/dist') });
+  browser = await chromium.launch();
+  page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') consoleProblems.push(`${m.type()}: ${m.text()}`); });
+  page.on('pageerror', (e) => consoleProblems.push(`pageerror: ${e.message}`));
+});
+
+after(async () => {
+  writeFileSync(join(RUN, 'e2e-results.json'), JSON.stringify({
+    meta: {
+      commit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout.trim(),
+      dirtyFiles: spawnSync('git', ['status', '--porcelain'], { cwd: REPO, encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean).length,
+      node: process.version, platform: `${process.platform} ${process.arch}`, chromium: browser?.version(), viewport: '1600x1000 @2x, preview 1440 wide', command: 'npm run test:e2e',
+    },
+    evidence,
+  }, null, 2));
+  await browser?.close();
+  await studio?.close();
+  console.log(`Evidence: ${RUN}`);
+});
+
+test('vertical slice: open fixture, click the button, change colour and padding, approve, verified after reload', async () => {
+  const tokens = join(WORK, 'src/styles/tokens.css');
+  const pageFile = join(WORK, 'src/pages/index.astro');
+  const tokensBefore = readFileSync(tokens, 'utf8');
+  const pageBefore = readFileSync(pageFile, 'utf8');
+
+  await page.goto(`${studio.origin}/#token=${studio.token}`);
+  // The session key is removed from the address bar straight away.
+  await page.waitForFunction(() => !location.hash.includes('token='));
+  evidence.tokenStrippedFromUrl = !page.url().includes('token=');
+
+  // 1. Add the project: Studio shows the exact command before anything runs.
+  await page.getByLabel('Project folder (full path)').fill(WORK);
+  await page.getByRole('button', { name: 'Check folder' }).click();
+  const command = await page.locator('.approve pre').textContent();
+  evidence.commandShownBeforeApproval = command;
+  assert.match(command ?? '', /astro\.mjs dev --config .* --host 127\.0\.0\.1/);
+  await page.getByRole('button', { name: 'Approve this folder and command' }).click();
+
+  // 2. Start the approved dev server.
+  await page.getByRole('button', { name: 'Start dev server' }).first().click();
+  await page.waitForSelector('.status-running', { timeout: 60_000 });
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  await frame.locator('a.btn').waitFor();
+  await page.waitForSelector('.tree li');
+  await page.screenshot({ path: join(RUN, '01-opened.png') });
+
+  // 3. Edit mode is on: click the real button in the real page.
+  await frame.locator('a.btn').click();
+  await page.waitForSelector('.insp-head .tag');
+  assert.equal(await page.locator('.insp-head .tag').textContent(), '<a>');
+  const where = await page.locator('.where code').textContent();
+  evidence.selectedSource = where;
+  assert.equal(where, 'src/pages/index.astro:18');
+  const bgSource = await page.locator('.prop-block', { has: page.getByLabel('background-color', { exact: true }) }).locator('.src').textContent();
+  evidence.colourSource = bgSource;
+  assert.match(bgSource ?? '', /token --color-brand = #1d4ed8 · src\/styles\/tokens\.css:9/);
+
+  // 4. Change colour and padding: temporary only.
+  await page.getByLabel('background-color', { exact: true }).fill('#0f766e');
+  await page.getByLabel('background-color', { exact: true }).press('Enter');
+  await page.getByLabel('padding', { exact: true }).fill('1rem 2rem');
+  await page.getByLabel('padding', { exact: true }).press('Enter');
+  const preview = await frame.locator('a.btn').evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, padding: getComputedStyle(el).padding }));
+  evidence.temporaryPreview = preview;
+  assert.deepEqual(preview, { bg: 'rgb(15, 118, 110)', padding: '16px 32px' });
+  assert.equal(readFileSync(tokens, 'utf8'), tokensBefore, 'files untouched by temporary edits');
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore);
+  await page.screenshot({ path: join(RUN, '02-temporary.png') });
+
+  // Before/after toggle shows the saved source without the temporary edits.
+  await page.getByRole('button', { name: 'Showing: after' }).click();
+  await page.waitForFunction(() => true);
+  await page.waitForTimeout(200);
+  const beforeView = await frame.locator('a.btn').evaluate((el) => getComputedStyle(el).backgroundColor);
+  await page.getByRole('button', { name: 'Showing: before' }).click();
+  await page.waitForTimeout(200);
+  evidence.beforeAfterToggle = { before: beforeView };
+  assert.equal(beforeView, 'rgb(29, 78, 216)');
+
+  // 5. Review the exact diff.
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForSelector('.diff-file');
+  const diffs = await page.locator('.diff-file').allTextContents();
+  evidence.diffs = diffs;
+  assert.equal(diffs.length, 2);
+  assert.ok(diffs.some((d) => d.includes('src/styles/tokens.css') && d.includes('-  --color-brand: #1d4ed8;') && d.includes('+  --color-brand: #0f766e;')));
+  assert.ok(diffs.some((d) => d.includes('src/pages/index.astro') && d.includes('-    padding: 0.75rem 1.25rem;') && d.includes('+    padding: 1rem 2rem;')));
+  await page.screenshot({ path: join(RUN, '03-diff.png') });
+
+  // 6. Approve: written, reloaded, verified in the browser.
+  await page.getByRole('button', { name: 'Approve and write' }).click();
+  await page.waitForSelector('.notice-ok', { timeout: 60_000 });
+  evidence.notice = await page.locator('.notice').textContent();
+  assert.match(String(evidence.notice), /verified in the browser after reload/);
+  const checks = await page.locator('.verify li').allTextContents();
+  evidence.checks = checks;
+  assert.equal(checks.length, 2);
+  assert.ok(checks.every((c) => c.startsWith('Verified')));
+  const after = await frame.locator('a.btn').evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, padding: getComputedStyle(el).padding }));
+  assert.deepEqual(after, { bg: 'rgb(15, 118, 110)', padding: '16px 32px' });
+  // The inspector shows the new source values after the reload (regression: stale inputs).
+  await page.waitForFunction(() => (document.querySelector('input[aria-label="background-color"]') as HTMLInputElement | null)?.value === '#0f766e');
+  assert.equal(await page.getByLabel('padding', { exact: true }).inputValue(), '1rem 2rem');
+  const treeTexts = await page.locator('.tree li').allTextContents();
+  evidence.elementTreeSample = treeTexts.slice(0, 12);
+  assert.ok(!treeTexts.some((t) => t.includes('astro-island,')), 'no injected style text in the element list');
+  await page.screenshot({ path: join(RUN, '04-verified.png') });
+
+  // Exactly the intended lines changed on disk.
+  const tokensAfter = readFileSync(tokens, 'utf8');
+  const pageAfter = readFileSync(pageFile, 'utf8');
+  assert.equal(tokensAfter, tokensBefore.replace('--color-brand: #1d4ed8;', '--color-brand: #0f766e;'));
+  assert.equal(pageAfter, pageBefore.replace('padding: 0.75rem 1.25rem;', 'padding: 1rem 2rem;'));
+  evidence.fileHashes = { tokens: sha(tokens), page: sha(pageFile) };
+
+  // 7. Change log survives a reload of Studio itself.
+  await page.reload();
+  await page.getByRole('tab', { name: 'Change log' }).click();
+  const rows = await page.locator('table.log tbody tr').allTextContents();
+  evidence.changeLogAfterStudioReload = rows;
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((r) => r.includes('verified')));
+  await page.screenshot({ path: join(RUN, '05-log.png') });
+});
+
+test('device presets, breakpoint option, E key, dark theme and no console errors', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  await page.getByRole('button', { name: '390', exact: true }).click();
+  const iframeWidth = await page.locator('iframe[title="Live site preview"]').evaluate((el) => (el as HTMLIFrameElement).clientWidth);
+  await frame.locator('a.btn').click();
+  await page.waitForSelector('.insp-head .tag');
+  const options = await page.getByLabel('Which screen sizes the style change applies to').locator('option').allTextContents();
+  await page.keyboard.press('e');
+  const browsePressed = await page.getByRole('button', { name: 'Browse' }).getAttribute('aria-pressed');
+  await page.keyboard.press('e');
+  await page.getByRole('button', { name: 'Switch light or dark theme' }).click();
+  const theme = await page.evaluate(() => document.documentElement.dataset.theme);
+  await page.screenshot({ path: join(RUN, '06-mobile-dark.png') });
+  evidence.responsive = { iframeWidth, options, browsePressedAfterE: browsePressed, theme, consoleProblems };
+  assert.equal(iframeWidth, 390);
+  assert.deepEqual(options, ['All screen sizes', 'Only up to 390px wide']);
+  assert.equal(browsePressed, 'true');
+  assert.ok(theme === 'dark' || theme === 'light');
+  assert.deepEqual(consoleProblems, []);
+});

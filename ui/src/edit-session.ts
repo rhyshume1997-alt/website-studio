@@ -2,10 +2,11 @@
 // preview) until you approve a source diff. Undo and redo move edits between two stacks.
 import type { Overrides } from './preview-client.ts';
 
+// domPath lets Studio find the same element again after a reload, to verify the saved change.
 export type TempEdit =
-  | { kind: 'text'; id: string; text: string; label: string }
-  | { kind: 'style'; id: string; property: string; value: string; media: string | null; token: string | null; label: string }
-  | { kind: 'prop'; id: string; prop: string; value: string; label: string };
+  | { kind: 'text'; id: string; text: string; label: string; domPath?: number[] }
+  | { kind: 'style'; id: string; property: string; value: string; media: string | null; token: string | null; label: string; domPath?: number[] }
+  | { kind: 'prop'; id: string; prop: string; value: string; label: string; domPath?: number[] };
 
 export class EditSession {
   edits: TempEdit[] = [];

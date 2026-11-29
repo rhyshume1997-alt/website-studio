@@ -1,0 +1,650 @@
+// Website Studio Phase 1 shell. One complete workflow: open an approved Astro project, select an
+// element in the real dev site, make temporary edits, review the exact source diff, approve it,
+// and see it verified in the browser after reload. Only panels that work are shown.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, session, hasToken, ApiError } from './api.ts';
+import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult } from './preview-client.ts';
+import { EditSession, type TempEdit } from './edit-session.ts';
+import type { Inspection, ResolvedProp } from '../../src/core/styles.ts';
+
+interface Project { id: string; name: string; root: string; astroVersion: string; approvedCommand: string; approvedAt: string }
+interface DevState { status: string; previewOrigin: string | null; nonce: string | null; command: string | null; exitCode: number | null }
+interface ProposalView { id: string; file: string; diff: string; linesAdded: number; linesRemoved: number; summaries: string[]; kind: 'edit' | 'revert'; revertOf: string | null }
+interface ChangeView { id: string; time: string; kind: string; file: string; summaries: string[]; revertOf: string | null; verification?: { ok: boolean; time: string; detail: string } }
+interface TreeItem { id: string; kind: string; tag: string; depth: number; text: string; cls: string }
+interface LogLine { time: string; stream: string; text: string }
+type Tab = 'changes' | 'log' | 'errors' | 'dev';
+
+const PRESETS = [320, 360, 390, 430, 768, 1024, 1440, 1920];
+const SECTIONS: { title: string; props: string[] }[] = [
+  { title: 'Typography', props: ['font-family', 'font-size', 'font-weight', 'line-height'] },
+  { title: 'Colour', props: ['color', 'background-color'] },
+  { title: 'Spacing', props: ['padding', 'margin', 'gap'] },
+  { title: 'Layout', props: ['display', 'width', 'max-width', 'border-radius'] },
+];
+const LABEL_CLASS: Record<string, string> = { 'editable text': 'ok', 'style only': 'ok', island: 'ok', shared: 'warn', 'read only': 'muted', 'needs agent': 'muted' };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+
+function sourceText(r: ResolvedProp): string {
+  if (r.token) return `token ${r.token.name} = ${r.token.value} · ${r.token.file}:${r.token.line}`;
+  if (r.declared) return `${r.declared.selector}${r.declared.media ? ` @media ${r.declared.media}` : ''} · ${r.declared.file}:${r.declared.line}${r.declared.prop !== r.property ? ` (${r.declared.prop})` : ''}`;
+  if (r.inherited) return 'not set here (inherited)';
+  return 'not set';
+}
+function sourceValue(r: ResolvedProp): string { return r.token?.value ?? r.declared?.value ?? ''; }
+function toHex(rgb: string): string {
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(rgb);
+  return m ? '#' + [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, '0')).join('') : '#000000';
+}
+
+export function App() {
+  const [ready, setReady] = useState<'loading' | 'ok' | string>('loading');
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectId, setProjectId] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [dev, setDev] = useState<DevState>({ status: 'stopped', previewOrigin: null, nonce: null, command: null, exitCode: null });
+  const [devBusy, setDevBusy] = useState(false);
+  const [pages, setPages] = useState<{ route: string; file: string }[]>([]);
+  const [route, setRoute] = useState('/');
+  const [mode, setMode] = useState<'browse' | 'edit'>('edit');
+  const [width, setWidth] = useState(1440);
+  const [showBefore, setShowBefore] = useState(false);
+  const [tree, setTree] = useState<TreeItem[]>([]);
+  const [selected, setSelected] = useState<Selected | null>(null);
+  const [inspection, setInspection] = useState<Inspection | null>(null);
+  const [excerpt, setExcerpt] = useState<{ file: string; startLine: number; lines: string[] } | null>(null);
+  const [inspectError, setInspectError] = useState('');
+  const [media, setMedia] = useState<string | null>(null);
+  const [tokenInfo, setTokenInfo] = useState<{ token: string; users: { tag: string; text: string; selector: string }[]; locations: { file: string; line: number; selector: string; prop: string }[] } | null>(null);
+  const [editsVersion, setEditsVersion] = useState(0);
+  const [proposals, setProposals] = useState<ProposalView[]>([]);
+  const [busy, setBusy] = useState('');
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
+  const [verify, setVerify] = useState<VerifyResult[] | null>(null);
+  const [changes, setChanges] = useState<ChangeView[]>([]);
+  const [errors, setErrors] = useState<{ time: string; text: string; kind: 'browser' | 'security' }[]>([]);
+  const [logs, setLogs] = useState<LogLine[]>([]);
+  const [tab, setTab] = useState<Tab>('changes');
+  const [handoff, setHandoff] = useState<{ open: boolean; request: string; markdown: string; busy: boolean }>({ open: false, request: '', markdown: '', busy: false });
+
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const clientRef = useRef<PreviewClient | null>(null);
+  const editsRef = useRef(new EditSession());
+  const modeRef = useRef(mode);
+  const beforeRef = useRef(showBefore);
+  const selectedPathRef = useRef<number[] | null>(null);
+  const readyCount = useRef(0);
+  const logCount = useRef(0);
+  const project = projects.find((p) => p.id === projectId) ?? null;
+  const edits = editsRef.current;
+  const pending = useMemo(() => edits.effective(), [editsVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  useEffect(() => { modeRef.current = mode; clientRef.current?.setMode(mode); }, [mode]);
+
+  // ---------------------------------------------------------------- session and projects
+  const loadProjects = useCallback(async () => {
+    const r = await api.get<{ projects: Project[] }>('/api/projects');
+    setProjects(r.projects);
+    return r.projects;
+  }, []);
+
+  useEffect(() => {
+    if (!hasToken()) { setReady('No session key in this tab. Open the full address Studio printed when it started (it ends with #token=...).'); return; }
+    session().then(async () => {
+      const list = await loadProjects();
+      if (list.length) setProjectId(list[0].id); else setAdding(true);
+      setReady('ok');
+    }).catch((e) => setReady(e instanceof ApiError && e.status === 401 ? 'The session key is out of date. Studio was restarted: open the new address it printed.' : String(e.message)));
+  }, [loadProjects]);
+
+  useEffect(() => {
+    if (!projectId) return;
+    setSelected(null); setInspection(null); setProposals([]); setTree([]); edits.clear(); setEditsVersion((v) => v + 1);
+    void api.get<DevState>(`/api/projects/${projectId}/dev`).then(setDev);
+    void api.get<{ pages: { route: string; file: string }[] }>(`/api/projects/${projectId}/pages`).then((r) => setPages(r.pages));
+    void refreshChanges();
+    logCount.current = 0; setLogs([]);
+  }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const refreshChanges = useCallback(async () => {
+    if (!projectId) return;
+    const r = await api.get<{ changes: ChangeView[] }>(`/api/projects/${projectId}/changes`);
+    setChanges(r.changes.slice().reverse());
+  }, [projectId]);
+
+  // Dev server output, polled.
+  useEffect(() => {
+    if (!projectId) return;
+    const t = setInterval(async () => {
+      try {
+        const r = await api.get<{ total: number; logs: LogLine[] }>(`/api/projects/${projectId}/dev/logs?after=${logCount.current}`);
+        if (r.total < logCount.current) { logCount.current = 0; setLogs([]); return; }
+        if (r.logs.length) { logCount.current = r.total; setLogs((l) => [...l, ...r.logs].slice(-1000)); }
+      } catch { /* service gone; header shows it */ }
+    }, 1500);
+    return () => clearInterval(t);
+  }, [projectId]);
+
+  // ---------------------------------------------------------------- preview connection
+  const pushOverrides = useCallback(() => {
+    const c = clientRef.current;
+    if (!c) return Promise.resolve();
+    return c.applyOverrides(beforeRef.current ? { tokens: [], rules: [], texts: [] } : edits.overrides()).catch(() => undefined);
+  }, [edits]);
+
+  const inspectSelection = useCallback(async (s: Selected) => {
+    setInspectError(''); setTokenInfo(null);
+    if (!s.id || !projectId) { setInspection(null); setExcerpt(null); return; }
+    try {
+      const r = await api.post<{ inspection: Inspection; excerpt: { file: string; startLine: number; lines: string[] } }>(`/api/projects/${projectId}/inspect`, { id: s.id });
+      setInspection(r.inspection); setExcerpt(r.excerpt);
+    } catch (e) { setInspection(null); setExcerpt(null); setInspectError((e as Error).message); }
+  }, [projectId]);
+
+  useEffect(() => {
+    const iframe = iframeRef.current;
+    clientRef.current?.dispose();
+    clientRef.current = null;
+    if (!iframe || dev.status !== 'running' || !dev.previewOrigin || !dev.nonce) return;
+    const c = new PreviewClient(iframe, dev.previewOrigin, dev.nonce);
+    clientRef.current = c;
+    c.onReady = async () => {
+      readyCount.current++;
+      c.setMode(modeRef.current);
+      await pushOverrides();
+      c.tree().then(setTree).catch(() => setTree([]));
+      // Re-find the selected element after a reload (its ID changes when its file changes).
+      if (selectedPathRef.current) {
+        const item = await c.find(selectedPathRef.current).catch(() => null);
+        if (item) { setSelected(item); void inspectSelection(item); } else { setSelected(null); setInspection(null); }
+      }
+    };
+    c.onSelected = (s) => { selectedPathRef.current = s.domPath; setSelected(s); setMedia(null); void inspectSelection(s); };
+    c.onBrowserError = (e) => setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `${e.message}${e.source ? ` (${e.source}${e.line ? `:${e.line}` : ''})` : ''}`, kind: 'browser' }]);
+    c.onRejected = (reason, detail) => {
+      setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `Ignored a message: ${reason}`, kind: 'security' }]);
+      void api.post('/api/security-event', { event: 'preview-message-rejected', detail: `${reason}: ${detail}` }).catch(() => undefined);
+    };
+    iframe.src = dev.previewOrigin + route;
+    return () => c.dispose();
+  }, [dev.status, dev.previewOrigin, dev.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const waitReady = async (after: number, timeout: number) => {
+    const start = Date.now();
+    while (readyCount.current <= after) { if (Date.now() - start > timeout) return false; await sleep(50); }
+    return true;
+  };
+  const reloadPreview = async () => {
+    const iframe = iframeRef.current;
+    if (!iframe || !dev.previewOrigin) return false;
+    const before = readyCount.current;
+    iframe.src = dev.previewOrigin + route;
+    return waitReady(before, 20000);
+  };
+
+  const goto = (r: string) => {
+    setRoute(r); setSelected(null); setInspection(null); selectedPathRef.current = null;
+    if (iframeRef.current && dev.previewOrigin) iframeRef.current.src = dev.previewOrigin + r;
+  };
+
+  // ---------------------------------------------------------------- dev server
+  const startDev = async () => {
+    if (!project) return;
+    setDevBusy(true); setNotice({ kind: 'info', text: 'Starting the dev server with the approved command...' }); setTab('dev');
+    try { setDev(await api.post<DevState>(`/api/projects/${project.id}/dev/start`)); setNotice(null); }
+    catch (e) { setNotice({ kind: 'error', text: `Dev server did not start: ${(e as Error).message}` }); setDev(await api.get<DevState>(`/api/projects/${project.id}/dev`)); }
+    finally { setDevBusy(false); }
+  };
+  const stopDev = async () => { if (!project) return; setDevBusy(true); try { setDev(await api.post<DevState>(`/api/projects/${project.id}/dev/stop`)); } finally { setDevBusy(false); } };
+  const emergencyStop = async () => {
+    await api.post('/api/stop');
+    if (project) setDev(await api.get<DevState>(`/api/projects/${project.id}/dev`));
+    setNotice({ kind: 'info', text: 'Emergency stop: every dev server Studio started has been stopped.' });
+  };
+
+  // ---------------------------------------------------------------- temporary edits
+  const addEdit = async (e: TempEdit) => {
+    edits.add(e); setEditsVersion((v) => v + 1); setProposals([]); setVerify(null); setTab('changes');
+    if (beforeRef.current) { beforeRef.current = false; setShowBefore(false); }
+    await pushOverrides();
+    setNotice({ kind: 'info', text: e.kind === 'prop' ? 'Prop change noted. Props show in the preview after you approve the diff.' : 'Temporary change shown in the preview. Files are unchanged until you approve a diff.' });
+  };
+  const undo = useCallback(async () => { if (edits.undo()) { setEditsVersion((v) => v + 1); setProposals([]); await pushOverrides(); } }, [edits, pushOverrides]);
+  const redo = useCallback(async () => { if (edits.redo()) { setEditsVersion((v) => v + 1); setProposals([]); await pushOverrides(); } }, [edits, pushOverrides]);
+  const discardAll = async () => { edits.clear(); setEditsVersion((v) => v + 1); setProposals([]); await pushOverrides(); setNotice(null); };
+  const toggleBefore = async () => { beforeRef.current = !beforeRef.current; setShowBefore(beforeRef.current); await pushOverrides(); };
+
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (isTyping(ev.target)) return;
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); void (ev.shiftKey ? redo() : undo()); return; }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'y') { ev.preventDefault(); void redo(); return; }
+      if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.toLowerCase() === 'e') setMode((m) => (m === 'edit' ? 'browse' : 'edit'));
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [undo, redo]);
+
+  // ---------------------------------------------------------------- review, approve, verify
+  const review = async () => {
+    if (!project || !pending.length) return;
+    setBusy('Preparing diff...'); setVerify(null);
+    try {
+      const r = await api.post<{ proposals: ProposalView[] }>(`/api/projects/${project.id}/propose`, { edits: edits.toRequests() });
+      setProposals(r.proposals); setTab('changes'); setNotice(null);
+    } catch (e) { setNotice({ kind: 'error', text: (e as Error).message }); }
+    finally { setBusy(''); }
+  };
+
+  const checksFor = async (list: TempEdit[]): Promise<VerifyCheck[]> => {
+    const c = clientRef.current!;
+    const out: VerifyCheck[] = [];
+    for (const e of list) {
+      const item = e.domPath ? await c.find(e.domPath).catch(() => null) : null;
+      const id = item?.id ?? e.id;
+      if (e.kind === 'text') out.push({ kind: 'text', id, text: e.text });
+      else if (e.kind === 'prop') out.push({ kind: 'island-prop', id, prop: e.prop, value: e.value });
+      else {
+        out.push({ kind: 'style', id, prop: e.property, value: e.value });
+        const fam = e.property === 'font-family' ? /^\s*["']([^"']+)["']/.exec(e.value)?.[1] : null;
+        if (fam) out.push({ kind: 'font', id, family: fam });
+      }
+    }
+    return out;
+  };
+
+  const approve = async () => {
+    if (!project || !proposals.length) return;
+    const appliedEdits = proposals.some((p) => p.kind === 'edit') ? edits.effective() : [];
+    const applied: ChangeView[] = [];
+    setBusy('Writing approved changes...');
+    try {
+      for (const p of proposals) {
+        const r = await api.post<{ change: ChangeView }>(`/api/projects/${project.id}/proposals/${p.id}/apply`);
+        applied.push(r.change);
+      }
+    } catch (e) {
+      const stale = e instanceof ApiError && e.code === 'stale_write';
+      setNotice({ kind: 'error', text: stale ? `${(e as Error).message} Your temporary edits are kept: review the diff again.` : (e as Error).message });
+      setProposals([]); setBusy(''); await refreshChanges();
+      return;
+    }
+    // The edits are in the source now; drop the temporary overrides so the check measures the files.
+    if (appliedEdits.length) { edits.clear(); setEditsVersion((v) => v + 1); }
+    setProposals([]);
+    setBusy('Saved. Reloading the preview to check the result...');
+    let results: VerifyResult[] = [];
+    let ok = appliedEdits.length === 0;
+    for (let attempt = 1; attempt <= 3 && appliedEdits.length; attempt++) {
+      await sleep(700);
+      await reloadPreview();
+      results = await clientRef.current!.verify(await checksFor(appliedEdits)).catch(() => []);
+      ok = results.length > 0 && results.every((r) => r.ok);
+      if (ok) break;
+    }
+    if (!appliedEdits.length) await reloadPreview();
+    setVerify(results);
+    const detail = results.map((r) => `${r.ok ? 'OK' : 'MISMATCH'} ${JSON.stringify(r.check)} actual=${JSON.stringify(r.actual)} expected=${JSON.stringify(r.expected)}`).join('\n') || 'revert: reloaded';
+    for (const c of applied) await api.post(`/api/projects/${project.id}/changes/${c.id}/verification`, { ok: appliedEdits.length ? ok : true, detail }).catch(() => undefined);
+    await refreshChanges();
+    setBusy('');
+    setNotice(ok ? { kind: 'ok', text: appliedEdits.length ? 'Saved to source and verified in the browser after reload.' : 'Revert saved.' } : { kind: 'error', text: 'Saved, but the browser did not show the expected value after reload. See the check results.' });
+  };
+
+  const discardProposals = async () => {
+    if (!project) return;
+    for (const p of proposals) await api.post(`/api/projects/${project.id}/proposals/${p.id}/discard`).catch(() => undefined);
+    setProposals([]);
+  };
+
+  const revert = async (c: ChangeView) => {
+    if (!project) return;
+    try {
+      const r = await api.post<{ proposal: ProposalView }>(`/api/projects/${project.id}/changes/${c.id}/revert`);
+      setProposals([r.proposal]); setTab('changes');
+      setNotice({ kind: 'info', text: 'Review the revert diff below, then approve it.' });
+    } catch (e) { setNotice({ kind: 'error', text: (e as Error).message }); }
+  };
+
+  // ---------------------------------------------------------------- tokens and handoff
+  const showTokenUsers = async (token: string) => {
+    if (!project || !clientRef.current) return;
+    const [inPage, inSource] = await Promise.all([
+      clientRef.current.tokenUsers(token),
+      api.post<{ locations: { file: string; line: number; selector: string; prop: string }[] }>(`/api/projects/${project.id}/token-usage`, { token }),
+    ]);
+    setTokenInfo({ token, users: inPage.users, locations: inSource.locations });
+  };
+
+  const makeHandoff = async () => {
+    if (!project) return;
+    setHandoff((h) => ({ ...h, busy: true }));
+    try {
+      const r = await api.post<{ markdown: string }>(`/api/projects/${project.id}/handoff`, {
+        id: selected?.id ?? undefined, route, viewport: { width, height: iframeRef.current?.clientHeight ?? 900 }, request: handoff.request, screenshot: true,
+        dom: selected ? { tag: selected.tag, text: selected.text, count: selected.count, outerHTML: selected.outerHTML } : undefined,
+      });
+      setHandoff((h) => ({ ...h, markdown: r.markdown, busy: false }));
+    } catch (e) { setHandoff((h) => ({ ...h, busy: false, markdown: `Could not build the handoff: ${(e as Error).message}` })); }
+  };
+
+  // ---------------------------------------------------------------- render
+  if (ready !== 'ok') return <div className="splash">{ready === 'loading' ? 'Connecting to Website Studio...' : ready}</div>;
+
+  const presetWidth = PRESETS.includes(width);
+  const editableStyles = inspection && !inspection.island;
+  return (
+    <div className="app">
+      <header className="top">
+        <strong className="brand">Website Studio</strong>
+        <label className="field-inline">Project
+          <select value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="Project">
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
+        <button type="button" onClick={() => setAdding(true)}>Add project</button>
+        <span className={`status status-${dev.status}`} role="status">Dev server: {dev.status}{dev.previewOrigin ? ` (${dev.previewOrigin})` : ''}</span>
+        {project && (dev.status === 'running'
+          ? <button type="button" onClick={stopDev} disabled={devBusy}>Stop dev server</button>
+          : <button type="button" className="primary" onClick={startDev} disabled={devBusy} title={project.approvedCommand}>Start dev server</button>)}
+        <span className="spacer" />
+        <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Switch light or dark theme">{theme === 'dark' ? 'Light' : 'Dark'}</button>
+        <button type="button" className="danger" onClick={emergencyStop} title="Stops every dev server Studio started">Emergency stop</button>
+      </header>
+
+      {notice && <div className={`notice notice-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.text}<button type="button" className="link" onClick={() => setNotice(null)} aria-label="Dismiss">×</button></div>}
+
+      <aside className="left" aria-label="Pages and elements">
+        <section>
+          <h2>Pages</h2>
+          <ul className="list">
+            {pages.map((p) => <li key={p.route}><button type="button" className={p.route === route ? 'item active' : 'item'} onClick={() => goto(p.route)}>{p.route} <small>{p.file}</small></button></li>)}
+          </ul>
+        </section>
+        <section className="grow">
+          <h2>Elements <small>(with source)</small></h2>
+          {dev.status !== 'running' ? <p className="hint">Start the dev server to see the page.</p> : (
+            <ul className="tree">
+              {tree.map((t, i) => (
+                <li key={`${t.id}-${i}`} style={{ paddingLeft: 6 + t.depth * 10 }}>
+                  <button type="button" className={selected?.id === t.id ? 'item active' : 'item'} onClick={() => clientRef.current?.select(t.id)}>
+                    <code>{t.tag}{t.cls ? `.${t.cls.split(/\s+/)[0]}` : ''}</code> <small>{t.text}</small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </aside>
+
+      <main className="centre">
+        <div className="toolbar" role="toolbar" aria-label="Preview controls">
+          <div className="seg" role="group" aria-label="Mode">
+            <button type="button" aria-pressed={mode === 'browse'} onClick={() => setMode('browse')}>Browse</button>
+            <button type="button" aria-pressed={mode === 'edit'} onClick={() => setMode('edit')}>Edit <kbd>E</kbd></button>
+          </div>
+          <div className="seg" role="group" aria-label="Device width">
+            {PRESETS.map((w) => <button key={w} type="button" aria-pressed={width === w} onClick={() => setWidth(w)}>{w}</button>)}
+          </div>
+          <label className="field-inline">Custom
+            <input type="number" min={200} max={3840} value={presetWidth ? '' : width} placeholder="px" onChange={(e) => { const n = Number(e.target.value); if (n >= 200 && n <= 3840) setWidth(n); }} aria-label="Custom width in pixels" />
+          </label>
+          <button type="button" aria-pressed={showBefore} disabled={!pending.length} onClick={toggleBefore} title="Compare the saved source with your temporary changes">{showBefore ? 'Showing: before' : 'Showing: after'}</button>
+          <button type="button" onClick={() => void reloadPreview()} disabled={dev.status !== 'running'}>Reload</button>
+        </div>
+        <div className="stage">
+          {dev.status === 'running'
+            ? <iframe ref={iframeRef} title="Live site preview" style={{ width }} />
+            : <div className="empty">{project ? <>The dev server is not running.<br />Studio will run this approved command (no shell, on 127.0.0.1 only):<pre>{project.approvedCommand}</pre><button type="button" className="primary" onClick={startDev} disabled={devBusy}>Start dev server</button></> : 'Add a project to begin.'}</div>}
+        </div>
+      </main>
+
+      <aside className="right" aria-label="Inspector">
+        {!selected && <p className="hint">{mode === 'edit' ? 'Click an element in the preview, or pick one from the Elements list.' : 'Browse mode: the site behaves normally. Press E to switch to Edit and select elements.'}</p>}
+        {selected && (
+          <div className="inspector">
+            <div className="insp-head">
+              <code className="tag">&lt;{selected.tag}&gt;</code>
+              {inspection && <span className={`badge badge-${LABEL_CLASS[inspection.label] ?? 'muted'}`}>{inspection.label}</span>}
+              {!selected.id && <span className="badge badge-muted">no source mapping</span>}
+            </div>
+            {inspection && <p className="where"><code>{inspection.file}:{inspection.line}</code>{selected.count > 1 ? ` · ${selected.count} copies on this page` : ''}</p>}
+            {inspection && <p className="reason">{inspection.labelReason}</p>}
+            {inspectError && <p className="error-text">{inspectError}</p>}
+            {(!inspection || inspection.label === 'shared' || inspection.label === 'read only' || inspection.label === 'needs agent') && (
+              <button type="button" onClick={() => setHandoff({ open: true, request: '', markdown: '', busy: false })}>Copy handoff for an agent</button>
+            )}
+
+            {inspection && (
+              <section className="group">
+                <h3>Text</h3>
+                {inspection.text.editable
+                  ? <TextEditor key={`${selected.id}-${editsVersion}-${inspection.text.value}`} initial={(pending.find((e) => e.kind === 'text' && e.id === selected.id) as { text?: string } | undefined)?.text ?? inspection.text.value ?? ''} onCommit={(t) => addEdit({ kind: 'text', id: selected.id!, text: t, label: `Text of <${selected.tag}>`, domPath: selected.domPath })} />
+                  : <p className="hint">{inspection.text.reason}{inspection.label === 'read only' ? '' : '.'}</p>}
+              </section>
+            )}
+
+            {inspection?.island && (
+              <section className="group">
+                <h3>Component props <small>({inspection.island.component}, React island)</small></h3>
+                {inspection.island.props.map((p) => (
+                  <div className="row" key={p.name}>
+                    <span className="prop">{p.name}</span>
+                    {p.editable
+                      ? <ValueInput key={`${selected.id}-${p.name}-${editsVersion}-${p.value}`} initial={p.value ?? ''} label={`Prop ${p.name}`} onCommit={(v) => addEdit({ kind: 'prop', id: selected.id!, prop: p.name, value: v, label: `Prop ${p.name} of ${inspection.island!.component}`, domPath: selected.domPath })} />
+                      : <span className="hint">{p.kind === 'expression' ? `{${p.value}} (expression: needs agent)` : String(p.value)}</span>}
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {editableStyles && (
+              <>
+                <div className="row bp">
+                  <span className="prop">Applies to</span>
+                  <select value={media ?? ''} onChange={(e) => setMedia(e.target.value || null)} aria-label="Which screen sizes the style change applies to">
+                    <option value="">All screen sizes</option>
+                    {width < 1440 && <option value={`(max-width: ${width}px)`}>Only up to {width}px wide</option>}
+                  </select>
+                </div>
+                {SECTIONS.map((sec) => (
+                  <section className="group" key={sec.title}>
+                    <h3>{sec.title}</h3>
+                    {sec.props.map((prop) => {
+                      const r = inspection.styles[prop];
+                      if (!r) return null;
+                      const pendingEdit = pending.find((e) => e.kind === 'style' && e.id === selected.id && e.property === prop && e.media === media) as { value?: string } | undefined;
+                      const usesToken = !!r.token && !media;
+                      const commit = (v: string) => addEdit({ kind: 'style', id: selected.id!, property: prop, value: v, media, token: usesToken ? r.token!.name : null, label: `${prop}${media ? ` @${media}` : ''} on <${selected.tag}>`, domPath: selected.domPath });
+                      return (
+                        <div className="prop-block" key={prop}>
+                          <div className="row">
+                            <span className="prop">{prop}</span>
+                            {r.editable
+                              ? <ValueInput key={`${selected.id}-${prop}-${media}-${editsVersion}-${pendingEdit?.value ?? sourceValue(r)}`} initial={pendingEdit?.value ?? sourceValue(r)} label={prop} onCommit={commit} />
+                              : <span className="hint">{r.reason}</span>}
+                            {r.editable && (prop === 'color' || prop === 'background-color') && <input type="color" aria-label={`Pick ${prop}`} value={toHex(selected.computed[prop] ?? '')} onChange={(e) => commit(e.target.value)} />}
+                          </div>
+                          <div className="src">
+                            <span title={r.target}>{sourceText(r)}</span> <span className="computed">now {selected.computed[prop] || '-'}</span>
+                            {usesToken && <button type="button" className="link" onClick={() => void showTokenUsers(r.token!.name)}>who uses {r.token!.name}?</button>}
+                          </div>
+                          {r.editable && <div className="target">Edits: {media ? `@media ${media} rule in the same stylesheet as the base rule` : r.target}</div>}
+                          {tokenInfo && tokenInfo.token === r.token?.name && !media && (
+                            <div className="token-users">
+                              <strong>{tokenInfo.users.length} element(s) on this page</strong> use {tokenInfo.token}:
+                              <ul>{tokenInfo.users.map((u, i) => <li key={i}><code>{u.tag}</code> {u.text}</li>)}</ul>
+                              <strong>Source rules:</strong>
+                              <ul>{tokenInfo.locations.map((l, i) => <li key={i}><code>{l.selector}</code> {l.prop} · {l.file}:{l.line}</li>)}</ul>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </section>
+                ))}
+              </>
+            )}
+
+            {excerpt && (
+              <section className="group">
+                <h3>Source <small>(read only)</small></h3>
+                <pre className="code">{excerpt.lines.map((l, i) => `${String(excerpt.startLine + i).padStart(4)} | ${l}`).join('\n')}</pre>
+              </section>
+            )}
+          </div>
+        )}
+      </aside>
+
+      <section className="bottom" aria-label="Changes and output">
+        <div className="tabs" role="tablist">
+          {([['changes', `Diff${pending.length ? ` (${pending.length} pending)` : ''}`], ['log', 'Change log'], ['errors', `Browser errors${errors.length ? ` (${errors.length})` : ''}`], ['dev', 'Dev server output']] as [Tab, string][]).map(([k, label]) => (
+            <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>
+          ))}
+          <span className="spacer" />
+          {busy && <span className="busy" role="status">{busy}</span>}
+        </div>
+        <div className="tab-body">
+          {tab === 'changes' && (
+            <div className="changes">
+              <div className="pending">
+                <div className="row-actions">
+                  <strong>Temporary changes</strong>
+                  <button type="button" onClick={() => void undo()} disabled={!edits.edits.length}>Undo</button>
+                  <button type="button" onClick={() => void redo()} disabled={!edits.undone.length}>Redo</button>
+                  <button type="button" onClick={() => void discardAll()} disabled={!pending.length}>Discard all</button>
+                  <button type="button" className="primary" onClick={() => void review()} disabled={!pending.length || !!busy}>Review diff</button>
+                </div>
+                {pending.length ? <ol>{pending.map((e, i) => <li key={i}>{e.label}: <code>{e.kind === 'text' ? e.text : e.value}</code></li>)}</ol> : <p className="hint">No temporary changes. Files are exactly as saved.</p>}
+                {verify && (
+                  <div className="verify">
+                    <strong>Check after reload</strong>
+                    <ul>{verify.map((r, i) => <li key={i} className={r.ok ? 'ok-text' : 'error-text'}>{r.ok ? 'Verified' : 'Mismatch'}: {r.check.kind} {'prop' in r.check ? r.check.prop : ''} expected {JSON.stringify(r.expected)}, browser shows {JSON.stringify(r.actual)}</li>)}</ul>
+                  </div>
+                )}
+              </div>
+              <div className="proposals">
+                {proposals.length === 0 ? <p className="hint">Press Review diff to see exactly what will change in the source files.</p> : (
+                  <>
+                    <div className="row-actions">
+                      <strong>{proposals.length} file(s) will change</strong>
+                      <button type="button" className="primary" onClick={() => void approve()} disabled={!!busy}>Approve and write</button>
+                      <button type="button" onClick={() => void discardProposals()}>Cancel</button>
+                    </div>
+                    {proposals.map((p) => (
+                      <div key={p.id} className="diff-file">
+                        <div className="diff-head"><code>{p.file}</code> <span className="ok-text">+{p.linesAdded}</span> <span className="error-text">-{p.linesRemoved}</span> <small>{p.summaries.join('; ')}</small></div>
+                        <pre className="diff">{p.diff.split('\n').filter((l) => !l.startsWith('===')).map((l, i) => <span key={i} className={l.startsWith('+') && !l.startsWith('+++') ? 'add' : l.startsWith('-') && !l.startsWith('---') ? 'del' : l.startsWith('@@') ? 'hunk' : ''}>{l}{'\n'}</span>)}</pre>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+          {tab === 'log' && (
+            changes.length === 0 ? <p className="hint">No saved changes yet. The log is stored on disk and survives restarts.</p> : (
+              <table className="log">
+                <thead><tr><th>When</th><th>What</th><th>File</th><th>Check</th><th /></tr></thead>
+                <tbody>{changes.map((c) => {
+                  const reverted = changes.some((x) => x.revertOf === c.id);
+                  return (
+                    <tr key={c.id}>
+                      <td>{new Date(c.time).toLocaleString()}</td>
+                      <td>{c.kind === 'revert' ? 'Revert: ' : ''}{c.summaries.join('; ').replace(/^Revert: /, '')}</td>
+                      <td><code>{c.file}</code></td>
+                      <td>{c.verification ? (c.verification.ok ? <span className="ok-text" title={c.verification.detail}>verified</span> : <span className="error-text" title={c.verification.detail}>not verified</span>) : <span className="hint">not checked</span>}</td>
+                      <td>{c.kind === 'edit' && !reverted ? <button type="button" onClick={() => void revert(c)}>Revert</button> : reverted ? <span className="hint">reverted</span> : null}</td>
+                    </tr>
+                  );
+                })}</tbody>
+              </table>
+            )
+          )}
+          {tab === 'errors' && (errors.length === 0 ? <p className="hint">No browser errors reported by the preview.</p> : <ul className="mono">{errors.map((e, i) => <li key={i} className={e.kind === 'security' ? 'warn-text' : 'error-text'}>{e.time} {e.text}</li>)}</ul>)}
+          {tab === 'dev' && (
+            <pre className="mono logs">{(dev.command ? `Command: ${dev.command}\n\n` : '') + logs.map((l) => `${l.time.slice(11, 19)} ${l.stream === 'err' ? '!' : ' '} ${l.text}`).join('\n')}</pre>
+          )}
+        </div>
+      </section>
+
+      {adding && <AddProject onClose={() => setAdding(false)} onAdded={async (p) => { await loadProjects(); setProjectId(p.id); setAdding(false); }} canClose={projects.length > 0} />}
+
+      {handoff.open && (
+        <div className="modal" role="dialog" aria-modal="true" aria-labelledby="handoff-title">
+          <div className="modal-body">
+            <h2 id="handoff-title">Manual handoff</h2>
+            <p className="hint">Studio will not edit this directly. Describe what you want; Studio builds a structured brief with the source location, screenshot and project rules. Nothing is sent anywhere: you copy it yourself.</p>
+            <label className="stack">What should change?
+              <textarea rows={3} value={handoff.request} onChange={(e) => setHandoff((h) => ({ ...h, request: e.target.value }))} />
+            </label>
+            <div className="row-actions">
+              <button type="button" className="primary" onClick={() => void makeHandoff()} disabled={handoff.busy}>{handoff.busy ? 'Building...' : 'Build handoff'}</button>
+              <button type="button" onClick={() => void navigator.clipboard.writeText(handoff.markdown)} disabled={!handoff.markdown}>Copy</button>
+              <button type="button" onClick={() => setHandoff({ open: false, request: '', markdown: '', busy: false })}>Close</button>
+            </div>
+            {handoff.markdown && <textarea className="mono" readOnly rows={16} value={handoff.markdown} aria-label="Handoff Markdown" />}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Keys include the current source value, so inputs refresh when the inspection reloads after a save.
+function ValueInput({ initial, label, onCommit }: { initial: string; label: string; onCommit: (v: string) => void }) {
+  const [v, setV] = useState(initial);
+  const commit = () => { if (v.trim() && v !== initial) onCommit(v.trim()); };
+  return <input className="value" value={v} aria-label={label} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') setV(initial); }} />;
+}
+
+function TextEditor({ initial, onCommit }: { initial: string; onCommit: (v: string) => void }) {
+  const [v, setV] = useState(initial);
+  const commit = () => { if (v.trim() && v !== initial) onCommit(v); };
+  return <textarea className="value" rows={2} value={v} aria-label="Text" onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); } if (e.key === 'Escape') setV(initial); }} />;
+}
+
+function AddProject({ onClose, onAdded, canClose }: { onClose: () => void; onAdded: (p: Project) => void; canClose: boolean }) {
+  const [path, setPath] = useState('');
+  const [check, setCheck] = useState<null | { ok: boolean; root: string; reason?: string; name?: string; astroVersion?: string; proposedCommand?: string; notes?: string[] }>(null);
+  const [error, setError] = useState('');
+  const [name, setName] = useState('');
+  const inspectFolder = async () => {
+    setError(''); setCheck(null);
+    try { const r = await api.post<typeof check & object>('/api/projects/inspect', { path }); setCheck(r); setName(r.name ?? ''); } catch (e) { setError((e as Error).message); }
+  };
+  const approve = async () => {
+    if (!check?.proposedCommand) return;
+    try { const r = await api.post<{ project: Project }>('/api/projects/approve', { path, command: check.proposedCommand, name }); onAdded(r.project); } catch (e) { setError((e as Error).message); }
+  };
+  return (
+    <div className="modal" role="dialog" aria-modal="true" aria-labelledby="add-title">
+      <div className="modal-body">
+        <h2 id="add-title">Add an Astro project</h2>
+        <p className="hint">Only folders you approve here are readable or writable by Studio. Studio checks the folder, then shows the exact command it would run. Nothing runs until you press Start.</p>
+        <label className="stack">Project folder (full path)
+          <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="C:\\Users\\you\\Sites\\my-astro-site" />
+        </label>
+        <div className="row-actions">
+          <button type="button" className="primary" onClick={() => void inspectFolder()} disabled={!path.trim()}>Check folder</button>
+          {canClose && <button type="button" onClick={onClose}>Cancel</button>}
+        </div>
+        {error && <p className="error-text" role="alert">{error}</p>}
+        {check && !check.ok && <p className="error-text" role="alert">Not supported: {check.reason}</p>}
+        {check?.ok && (
+          <div className="approve">
+            <p>Found Astro {check.astroVersion} in <code>{check.root}</code></p>
+            <label className="stack">Name <input value={name} onChange={(e) => setName(e.target.value)} /></label>
+            <p><strong>Command Studio will run when you start the dev server:</strong></p>
+            <pre className="code">{check.proposedCommand}</pre>
+            <ul>{check.notes?.map((n) => <li key={n}>{n}</li>)}</ul>
+            <button type="button" className="primary" onClick={() => void approve()}>Approve this folder and command</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -47,7 +47,11 @@ export interface ChangeEntry {
   hunks: Hunk[];
   revertOf: string | null;
   proposalId: string;
+  /** Latest browser check after reload, if one was recorded. */
+  verification?: VerificationRecord;
 }
+
+export interface VerificationRecord { changeId: string; time: string; ok: boolean; detail: string }
 
 function splitLines(text: string): string[] {
   return text.length ? text.split(/(?<=\n)/) : [];
@@ -198,9 +202,24 @@ export class ChangeStore {
     return entry;
   }
 
+  private get verifyPath(): string { return this.logPath.replace(/changes\.jsonl$/, 'verifications.jsonl'); }
+
   history(projectId: string): ChangeEntry[] {
     if (!existsSync(this.logPath)) return [];
-    return readFileSync(this.logPath, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as ChangeEntry).filter((e) => e.projectId === projectId);
+    const checks = new Map<string, VerificationRecord>();
+    if (existsSync(this.verifyPath)) {
+      for (const l of readFileSync(this.verifyPath, 'utf8').split('\n').filter(Boolean)) { const v = JSON.parse(l) as VerificationRecord; checks.set(v.changeId, v); }
+    }
+    return readFileSync(this.logPath, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as ChangeEntry)
+      .filter((e) => e.projectId === projectId).map((e) => (checks.has(e.id) ? { ...e, verification: checks.get(e.id) } : e));
+  }
+
+  /** Records what the browser measured after reload. Studio never marks a change verified without it. */
+  recordVerification(projectId: string, changeId: string, ok: boolean, detail: string): VerificationRecord {
+    if (!this.history(projectId).some((e) => e.id === changeId)) throw new EditRefused('Unknown change');
+    const v: VerificationRecord = { changeId, time: new Date().toISOString(), ok: ok === true, detail: String(detail).slice(0, 4000) };
+    appendFileSync(this.verifyPath, JSON.stringify(v) + '\n', 'utf8');
+    return v;
   }
 
   proposeRevert(projectId: string, files: ProjectFiles, changeId: string): Proposal {

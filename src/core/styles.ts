@@ -51,7 +51,7 @@ export interface Inspection {
   styles: Record<string, ResolvedProp>;
 }
 
-export const INSPECTED_PROPERTIES = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'margin', 'gap', 'border-radius'];
+export const INSPECTED_PROPERTIES = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'margin', 'gap', 'display', 'width', 'max-width', 'border-radius'];
 
 export function loadElement(files: ProjectFiles, id: unknown): { file: SourceFile; index: AstroIndex; el: ElementInfo } {
   const parsed = parseId(id);

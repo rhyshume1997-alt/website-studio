@@ -219,6 +219,9 @@ export async function startStudio(opts: StudioOptions) {
   });
   route('POST', '/api/projects/:id/proposals/:pid/discard', ({ params }) => ({ discarded: changesFor(project(params[0]).id).discard(params[1]) }));
   route('GET', '/api/projects/:id/changes', ({ params }) => ({ changes: changesFor(project(params[0]).id).history(params[0]) }));
+  route('POST', '/api/projects/:id/changes/:cid/verification', ({ params, body }) => ({
+    verification: changesFor(project(params[0]).id).recordVerification(params[0], params[1], body.ok === true, typeof body.detail === 'string' ? body.detail : ''),
+  }));
   route('POST', '/api/projects/:id/changes/:cid/revert', ({ params }) => {
     const p = project(params[0]);
     return { proposal: publicProposal(changesFor(p.id).proposeRevert(p.id, new ProjectFiles(p.root), params[1])) };

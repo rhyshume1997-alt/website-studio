@@ -1,0 +1,14 @@
+===================================================================
+--- a/src/pages/index.astro
++++ b/src/pages/index.astro
+@@ -66,4 +66,10 @@
+   .island {
+     padding: 0 1.5rem;
+   }
++
++  @media (max-width: 390px) {
++    .btn {
++      padding: 0.5rem 0.75rem;
++    }
++  }
+ </style>

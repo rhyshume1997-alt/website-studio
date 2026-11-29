@@ -1,0 +1,39 @@
+
+> website-studio@0.1.0 test:e2e
+> node --test --test-timeout=300000 --test-concurrency=1 tests/e2e/ui.test.ts
+
+TAP version 13
+# Subtest: vertical slice: open fixture, click the button, change colour and padding, approve, verified after reload
+ok 1 - vertical slice: open fixture, click the button, change colour and padding, approve, verified after reload
+  ---
+  duration_ms: 7536.588422
+  type: 'test'
+  ...
+# Subtest: device presets, breakpoint option, E key, dark theme and no console errors
+ok 2 - device presets, breakpoint option, E key, dark theme and no console errors
+  ---
+  duration_ms: 493.690825
+  type: 'test'
+  ...
+# Subtest: impact is shown before approval; partly unknown impact needs an explicit tick before Approve
+ok 3 - impact is shown before approval; partly unknown impact needs an explicit tick before Approve
+  ---
+  duration_ms: 1448.711062
+  type: 'test'
+  ...
+# Subtest: emergency stop stops the dev server
+ok 4 - emergency stop stops the dev server
+  ---
+  duration_ms: 1343.79734
+  type: 'test'
+  ...
+# Evidence: /home/user/website-studio/test-artifacts/e2e-2026-11-29T21-05-09-738Z
+1..4
+# tests 4
+# suites 0
+# pass 4
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 12409.60262

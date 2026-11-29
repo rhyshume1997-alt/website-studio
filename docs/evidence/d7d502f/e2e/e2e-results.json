@@ -1,0 +1,87 @@
+{
+  "meta": {
+    "commit": "d7d502fa7a647a74cf3f702935a295e82cbe20b8",
+    "dirtyFiles": 0,
+    "node": "v22.23.5",
+    "platform": "linux x64",
+    "chromium": "158.0.8127.36",
+    "viewport": "1600x1000 @2x, preview 1440 wide",
+    "command": "npm run test:e2e"
+  },
+  "evidence": {
+    "tokenStrippedFromUrl": true,
+    "commandShownBeforeApproval": "(in /home/user/website-studio/test-artifacts/e2e-2026-11-29T21-05-09-738Z/astro-basic)\n/opt/node22/bin/node --import file:///home/user/website-studio/src/service/netguard.mjs /home/user/website-studio/test-artifacts/e2e-2026-11-29T21-05-09-738Z/astro-basic/node_modules/astro/bin/astro.mjs dev --config \"<Studio wrapper config, outside your repo>\" --host 127.0.0.1 --port \"<free port chosen at start>\" --ignore-lock",
+    "safetyCheckShown": "Safety check (12 files read): nothing blocking, 1 warning(s) to review.Warning: ../../../.git This folder is inside website-studio, which is a git repository with remote \"origin\". Studio never runs git, but use an isolated copy without remotes so nothing can be pushed by mistake.Pattern-based scan of text files up to 1 MB, skipping node_modules, .git, dist and .astro. It can miss secrets in unusual formats, binary files or dependencies. It does not replace checking the copy yourself. I have reviewed these warnings for this isolated copy.",
+    "selectedSource": "src/pages/index.astro:18",
+    "colourSource": "token --color-brand = #1d4ed8 · src/styles/tokens.css:9 now rgb(29, 78, 216)who uses --color-brand?",
+    "temporaryPreview": {
+      "bg": "rgb(15, 118, 110)",
+      "padding": "16px 32px"
+    },
+    "beforeAfterToggle": {
+      "before": "rgb(29, 78, 216)"
+    },
+    "diffs": [
+      "src/styles/tokens.css +1 -1 Token --color-brand in src/styles/tokens.cssGlobal design token Global design token --color-brand (src/styles/tokens.css:9). Changes every place that uses it: 1 rule(s), 1 known element(s).Source locations: .btn (src/pages/index.astro:46)Known affected elements: <a.btn> src/pages/index.astro:18--- a/src/styles/tokens.css\n+++ b/src/styles/tokens.css\n@@ -6,7 +6,7 @@\n }\n \n :root {\n-  --color-brand: #1d4ed8;\n+  --color-brand: #0f766e;\n   --color-brand-ink: #ffffff;\n   --color-text: #1f2933;\n   --color-surface: #f7f5f0;\n\n",
+      "src/pages/index.astro +1 -1 padding in \".btn\" (src/pages/index.astro:45)Shared CSS rule Shared CSS rule \".btn\" in the component style block of src/pages/index.astro:45. Changes padding from 0.75rem 1.25rem to 1rem 2rem. One known element uses this rule.Source locations: .btn (src/pages/index.astro:45)Known affected elements: <a.btn> src/pages/index.astro:18--- a/src/pages/index.astro\n+++ b/src/pages/index.astro\n@@ -42,7 +42,7 @@\n \n   .btn {\n     display: inline-block;\n-    padding: 0.75rem 1.25rem;\n+    padding: 1rem 2rem;\n     background: var(--color-brand);\n     color: var(--color-brand-ink);\n     border-radius: 6px;\n\n"
+    ],
+    "impactsShown": [
+      "Global design token Global design token --color-brand (src/styles/tokens.css:9). Changes every place that uses it: 1 rule(s), 1 known element(s).Source locations: .btn (src/pages/index.astro:46)Known affected elements: <a.btn> src/pages/index.astro:18",
+      "Shared CSS rule Shared CSS rule \".btn\" in the component style block of src/pages/index.astro:45. Changes padding from 0.75rem 1.25rem to 1rem 2rem. One known element uses this rule.Source locations: .btn (src/pages/index.astro:45)Known affected elements: <a.btn> src/pages/index.astro:18"
+    ],
+    "notice": "Saved to source and verified in the browser after reload.×",
+    "checks": [
+      "Verified: style background-color expected \"rgb(15, 118, 110)\", browser shows \"rgb(15, 118, 110)\"",
+      "Verified: style padding expected \"16px 32px\", browser shows \"16px 32px\""
+    ],
+    "elementTreeSample": [
+      "header.site-header Home Contact",
+      "nav Home Contact",
+      "a Home",
+      "a Contact",
+      "main Welcome to the fixture café A synthetic ",
+      "section.hero Welcome to the fixture café A synthetic ",
+      "h1 Welcome to the fixture café",
+      "p.lede A synthetic page for testing Website Stu",
+      "a.btn Book a visit",
+      "p.tagline Open Monday to Friday, 8am to 6pm.",
+      "section.cards Morning sessions Small groups, early sta",
+      "article.card Morning sessions Small groups, early sta"
+    ],
+    "fileHashes": {
+      "tokens": "b45ff119a76e00a892085907d4727f6beac11107ef10fdc2a3356885ee98771e",
+      "page": "ecc7e2b9667587d06b32c14f76c413d06358a2b3b8705bf4a45921f29114a596"
+    },
+    "changeLogAfterStudioReload": [
+      "11/29/2026, 9:05:16 PMpadding in \".btn\" (src/pages/index.astro:45)src/pages/index.astrosavedverifiedRevert",
+      "11/29/2026, 9:05:16 PMToken --color-brand in src/styles/tokens.csssrc/styles/tokens.csssavedverifiedRevert"
+    ],
+    "responsive": {
+      "iframeWidth": 390,
+      "options": [
+        "All screen sizes",
+        "Only up to 390px wide"
+      ],
+      "browsePressedAfterE": "true",
+      "theme": "dark",
+      "consoleProblems": [
+        "warning: An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute can escape its sandboxing.",
+        "warning: An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute can escape its sandboxing."
+      ],
+      "documentedException": "warning: An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute can escape its sandboxing.",
+      "previewReachingStudioPage": "refused: SecurityError",
+      "previewRemovingItsSandbox": "frameElement hidden"
+    },
+    "partialImpact": {
+      "impactText": "Global design token Global design token --size-h1 (src/styles/tokens.css:16). Changes every place that uses it: 1 rule(s), 2 known element(s).Source locations: h1 (src/styles/global.css:14)Known affected elements: <h1> src/pages/contact.astro:6; <h1> src/pages/index.astro:16Studio cannot determine the full impact:This stylesheet is global, so it can also style elements rendered by 1 component file(s) Studio does not analyse: src/components/Counter.tsx",
+      "approveDisabledBefore": true,
+      "approveDisabledAfter": false,
+      "notice": "Saved to source and verified in the browser after reload.×"
+    },
+    "emergencyStop": {
+      "devPort": 4321,
+      "statusText": "Dev server: stopped",
+      "stillListening": false
+    }
+  }
+}

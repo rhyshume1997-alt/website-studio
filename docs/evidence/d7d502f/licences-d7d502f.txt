@@ -1,0 +1,52 @@
+
+> website-studio@0.1.0 licences
+> node scripts/check-licences.ts
+
+.: checked 95 packages, installed and listed in the lockfile for any platform (13 direct).
+  indirect exception (needs owner approval): lightningcss@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-android-arm64@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-darwin-arm64@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-darwin-x64@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-freebsd-x64@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-linux-arm-gnueabihf@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-linux-arm64-gnu@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-linux-arm64-musl@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-linux-x64-gnu@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-linux-x64-musl@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-win32-arm64-msvc@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-win32-x64-msvc@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): tslib@2.9.1 0BSD
+fixtures/astro-basic: checked 295 packages, installed and listed in the lockfile for any platform (4 direct).
+  indirect exception (needs owner approval): @img/sharp-libvips-darwin-arm64@1.3.5 LGPL-3.0-or-later
+  indirect exception (needs owner approval): @img/sharp-libvips-darwin-x64@1.3.5 LGPL-3.0-or-later
+  indirect exception (needs owner approval): @img/sharp-libvips-linux-arm@1.3.5 LGPL-3.0-or-later
+  indirect exception (needs owner approval): @img/sharp-libvips-linux-arm64@1.3.5 LGPL-3.0-or-later
+  indirect exception (needs owner approval): @img/sharp-libvips-linux-ppc64@1.3.5 LGPL-3.0-or-later
+  indirect exception (needs owner approval): @img/sharp-libvips-linux-riscv64@1.3.5 LGPL-3.0-or-later
+  indirect exception (needs owner approval): @img/sharp-libvips-linux-s390x@1.3.5 LGPL-3.0-or-later
+  indirect exception (needs owner approval): @img/sharp-libvips-linux-x64@1.3.5 LGPL-3.0-or-later
+  indirect exception (needs owner approval): @img/sharp-libvips-linuxmusl-arm64@1.3.5 LGPL-3.0-or-later
+  indirect exception (needs owner approval): @img/sharp-libvips-linuxmusl-x64@1.3.5 LGPL-3.0-or-later
+  indirect exception (needs owner approval): @img/sharp-wasm32@0.35.6 Apache-2.0 AND LGPL-3.0-or-later AND MIT
+  indirect exception (needs owner approval): @img/sharp-win32-arm64@0.35.6 Apache-2.0 AND LGPL-3.0-or-later
+  indirect exception (needs owner approval): @img/sharp-win32-ia32@0.35.6 Apache-2.0 AND LGPL-3.0-or-later
+  indirect exception (needs owner approval): @img/sharp-win32-x64@0.35.6 Apache-2.0 AND LGPL-3.0-or-later
+  indirect exception (needs owner approval): common-ancestor-path@2.0.0 BlueOak-1.0.0
+  indirect exception (needs owner approval): lightningcss@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-android-arm64@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-darwin-arm64@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-darwin-x64@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-freebsd-x64@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-linux-arm-gnueabihf@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-linux-arm64-gnu@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-linux-arm64-musl@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-linux-x64-gnu@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-linux-x64-musl@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-win32-arm64-msvc@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lightningcss-win32-x64-msvc@1.33.0 MPL-2.0
+  indirect exception (needs owner approval): lru-cache@11.5.4 BlueOak-1.0.0
+  indirect exception (needs owner approval): mdn-data@2.0.28 CC0-1.0
+  indirect exception (needs owner approval): mdn-data@2.27.1 CC0-1.0
+  indirect exception (needs owner approval): sax@1.6.1 BlueOak-1.0.0
+  indirect exception (needs owner approval): tslib@2.9.1 0BSD
+Licence check passed: every direct package is pinned and allowed; indirect exceptions listed above.

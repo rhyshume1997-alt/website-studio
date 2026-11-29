@@ -1,0 +1,17 @@
+@font-face {
+  font-family: "Inter Display";
+  src: url("/fonts/InterDisplay-Bold.otf") format("opentype");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  --color-brand: #1d4ed8;
+  --color-brand-ink: #ffffff;
+  --color-text: #1f2933;
+  --color-surface: #f7f5f0;
+  --space-3: 0.75rem;
+  --font-heading: Georgia, "Times New Roman", serif;
+  --font-body: system-ui, sans-serif;
+  --size-h1: 2.5rem;
+}

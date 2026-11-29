@@ -1,0 +1,49 @@
+// Temporary edits. They live only in the browser (as CSS overrides and text swaps in the
+// preview) until you approve a source diff. Undo and redo move edits between two stacks.
+import type { Overrides } from './preview-client.ts';
+
+export type TempEdit =
+  | { kind: 'text'; id: string; text: string; label: string }
+  | { kind: 'style'; id: string; property: string; value: string; media: string | null; token: string | null; label: string }
+  | { kind: 'prop'; id: string; prop: string; value: string; label: string };
+
+export class EditSession {
+  edits: TempEdit[] = [];
+  undone: TempEdit[] = [];
+
+  add(e: TempEdit) { this.edits.push(e); this.undone = []; }
+  undo(): boolean { const e = this.edits.pop(); if (!e) return false; this.undone.push(e); return true; }
+  redo(): boolean { const e = this.undone.pop(); if (!e) return false; this.edits.push(e); return true; }
+  clear() { this.edits = []; this.undone = []; }
+
+  /** Last edit per target wins, matching what Apply would write. */
+  effective(): TempEdit[] {
+    const map = new Map<string, TempEdit>();
+    for (const e of this.edits) {
+      const key = e.kind === 'text' ? `t|${e.id}` : e.kind === 'prop' ? `p|${e.id}|${e.prop}` : e.token && !e.media ? `k|${e.token}` : `s|${e.id}|${e.property}|${e.media ?? ''}`;
+      map.delete(key);
+      map.set(key, e);
+    }
+    return [...map.values()];
+  }
+
+  overrides(): Overrides {
+    const o: Overrides = { tokens: [], rules: [], texts: [] };
+    for (const e of this.effective()) {
+      if (e.kind === 'text') o.texts.push({ id: e.id, text: e.text });
+      else if (e.kind === 'style') {
+        if (e.token && !e.media) o.tokens.push({ name: e.token, value: e.value });
+        else o.rules.push({ id: e.id, prop: e.property, value: e.value, media: e.media });
+      }
+      // Prop edits cannot be previewed without re-rendering the island; they show after Apply.
+    }
+    return o;
+  }
+
+  toRequests(): unknown[] {
+    return this.effective().map((e) =>
+      e.kind === 'text' ? { kind: 'text', id: e.id, text: e.text }
+        : e.kind === 'prop' ? { kind: 'prop', id: e.id, prop: e.prop, value: e.value }
+          : { kind: 'style', id: e.id, property: e.property, value: e.value, media: e.media });
+  }
+}

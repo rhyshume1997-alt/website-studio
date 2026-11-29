@@ -1,0 +1,114 @@
+// Studio-side end of the preview bridge. Accepts a message only if it comes from the preview
+// iframe's window, from the exact preview origin, with this session's nonce, and in a known
+// shape. Anything else is ignored and reported to the security log.
+export interface Selected {
+  id: string | null;
+  kind: 'element' | 'island' | 'unmapped';
+  tag: string;
+  count: number;
+  text: string;
+  computed: Record<string, string>;
+  islandProps: Record<string, unknown> | null;
+  rect: { x: number; y: number; width: number; height: number };
+  outerHTML: string;
+}
+
+export interface Overrides {
+  tokens: { name: string; value: string }[];
+  rules: { id: string; prop: string; value: string; media?: string | null }[];
+  texts: { id: string; text: string }[];
+}
+
+type Check = { kind: 'style'; id: string; prop: string; value: string } | { kind: 'text'; id: string; text: string } | { kind: 'island-prop'; id: string; prop: string; value: string } | { kind: 'font'; id?: string; family: string };
+export type VerifyCheck = Check;
+export interface VerifyResult { check: Check; ok: boolean; actual: unknown; expected: unknown }
+
+const isStr = (v: unknown, max: number) => typeof v === 'string' && v.length <= max;
+const isStrOrNull = (v: unknown, max: number) => v === null || isStr(v, max);
+const isNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const reqId = (m: Record<string, unknown>) => isStrOrNull(m.requestId, 64);
+
+const SCHEMAS: Record<string, (m: Record<string, unknown>) => boolean> = {
+  ready: (m) => isStr(m.path, 500) && isStr(m.title, 500),
+  selected: (m) => isStrOrNull(m.id, 600) && ['element', 'island', 'unmapped'].includes(m.kind as string) && isStr(m.tag, 60) && isNum(m.count) && isStr(m.text, 600) && isObj(m.computed) && Object.values(m.computed).every((v) => isStr(v, 500)) && isObj(m.rect) && isStr(m.outerHTML, 1600) && (m.islandProps === null || isObj(m.islandProps)),
+  'browser-error': (m) => isStr(m.message, 600) && isStr(m.source, 300) && isNum(m.line),
+  'overrides-applied': reqId,
+  'verify-result': (m) => reqId(m) && Array.isArray(m.results) && m.results.length <= 50,
+  'token-users-result': (m) => reqId(m) && isStr(m.token, 80) && Array.isArray(m.users) && m.users.length <= 5000 && Array.isArray(m.relatedTokens),
+  'tree-result': (m) => reqId(m) && Array.isArray(m.items) && m.items.length <= 2000,
+  'query-result': (m) => reqId(m) && (m.item === null || isObj(m.item)),
+};
+
+export class PreviewClient {
+  private iframe: HTMLIFrameElement;
+  readonly previewOrigin: string;
+  private nonce: string;
+  private pending = new Map<string, (m: Record<string, unknown>) => void>();
+  private seq = 0;
+  onReady: (m: { path: string; title: string }) => void = () => {};
+  onSelected: (s: Selected) => void = () => {};
+  onBrowserError: (e: { message: string; source: string; line: number }) => void = () => {};
+  onRejected: (reason: string, detail: string) => void = () => {};
+  private readonly listener: (e: MessageEvent) => void;
+
+  constructor(iframe: HTMLIFrameElement, previewOrigin: string, nonce: string) {
+    this.iframe = iframe;
+    this.previewOrigin = previewOrigin;
+    this.nonce = nonce;
+    this.listener = (e) => this.receive(e);
+    window.addEventListener('message', this.listener);
+  }
+
+  dispose() { window.removeEventListener('message', this.listener); }
+
+  private reject(reason: string, e: MessageEvent) {
+    let detail = '';
+    try { detail = JSON.stringify({ origin: e.origin, data: e.data }).slice(0, 600); } catch { detail = `origin ${e.origin}`; }
+    this.onRejected(reason, detail);
+  }
+
+  private receive(e: MessageEvent) {
+    const m = e.data as Record<string, unknown>;
+    // Only bridge-shaped messages are ours to judge; ignore unrelated traffic (devtools, extensions)
+    // unless it claims to be a Studio message.
+    const claimsStudio = isObj(m) && 'ws' in m;
+    if (e.source !== this.iframe.contentWindow) { if (claimsStudio || e.origin !== location.origin) this.reject('message not from the preview frame', e); return; }
+    if (e.origin !== this.previewOrigin) { this.reject('wrong origin', e); return; }
+    if (!isObj(m) || m.ws !== 1) { this.reject('not a Studio message', e); return; }
+    if (m.nonce !== this.nonce) { this.reject('wrong session nonce', e); return; }
+    const type = m.type as string;
+    const schema = SCHEMAS[type];
+    if (!schema) { this.reject(`unknown message type ${String(type).slice(0, 40)}`, e); return; }
+    if (!schema(m)) { this.reject(`malformed ${type} message`, e); return; }
+    if (typeof m.requestId === 'string' && this.pending.has(m.requestId)) {
+      this.pending.get(m.requestId)!(m);
+      this.pending.delete(m.requestId);
+      return;
+    }
+    if (type === 'ready') this.onReady(m as unknown as { path: string; title: string });
+    else if (type === 'selected') this.onSelected(m as unknown as Selected);
+    else if (type === 'browser-error') this.onBrowserError(m as unknown as { message: string; source: string; line: number });
+  }
+
+  send(type: string, payload: Record<string, unknown> = {}) {
+    this.iframe.contentWindow?.postMessage({ ws: 1, nonce: this.nonce, type, ...payload }, this.previewOrigin);
+  }
+
+  request<T = Record<string, unknown>>(type: string, payload: Record<string, unknown> = {}, timeoutMs = 8000): Promise<T> {
+    const requestId = `r${++this.seq}`;
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => { this.pending.delete(requestId); reject(new Error(`Preview did not answer ${type}`)); }, timeoutMs);
+      this.pending.set(requestId, (m) => { clearTimeout(timer); resolve(m as T); });
+      this.send(type, { ...payload, requestId });
+    });
+  }
+
+  setMode(mode: 'edit' | 'browse') { this.send('mode', { mode }); }
+  select(id: string) { this.send('select', { id }); }
+  applyOverrides(o: Overrides) { return this.request('overrides', { overrides: o }); }
+  verify(checks: Check[]) { return this.request<{ results: VerifyResult[] }>('verify', { checks }, 15000).then((r) => r.results); }
+  tokenUsers(token: string) { return this.request<{ token: string; relatedTokens: string[]; users: { selector: string; tag: string; id: string | null; text: string }[] }>('token-users', { token }); }
+  tree() { return this.request<{ items: { id: string; kind: string; tag: string; depth: number; text: string; cls: string }[] }>('tree').then((r) => r.items); }
+  query(id: string) { return this.request<{ item: Selected | null }>('query', { id }).then((r) => r.item); }
+}

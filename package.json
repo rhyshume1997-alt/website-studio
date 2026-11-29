@@ -1,0 +1,36 @@
+{
+  "name": "website-studio",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Local visual editor for Astro sites. Edits real source files through typed, reviewed changes.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "start": "node --import ./src/service/netguard.mjs src/service/main.ts",
+    "build:ui": "vite build --config ui/vite.config.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test --test-concurrency=1 tests/unit/*.test.ts",
+    "test:phase0": "node --test --test-concurrency=1 tests/phase0/phase0.test.ts",
+    "test:e2e": "node --test --test-concurrency=1 tests/e2e/ui.test.ts",
+    "licences": "node scripts/check-licences.ts"
+  },
+  "dependencies": {
+    "@astrojs/compiler-rs": "0.5.3",
+    "diff": "9.0.0",
+    "magic-string": "1.4.5",
+    "playwright": "1.63.0",
+    "postcss": "8.5.34"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

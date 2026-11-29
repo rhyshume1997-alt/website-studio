@@ -1,0 +1,349 @@
+// Website Studio service. The only part of Studio that reads project files, writes them, or starts
+// processes. Binds to 127.0.0.1 only. Every API call needs the per-start session token; writes also
+// need the CSRF token. Host and Origin are checked; there are no CORS headers, so other websites
+// in your browser cannot read responses or make authenticated calls.
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
+import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync } from 'node:fs';
+import { join, extname, resolve, relative, sep } from 'node:path';
+import { canonicalRoot, isInside, PathRefused } from '../core/paths.ts';
+import { ProjectFiles, detectAstroProject } from '../core/project.ts';
+import { inspect, planEdit, tokenUsage, EditRefused, type EditRequest } from '../core/styles.ts';
+import { ChangeStore, StaleWrite, type Proposal } from '../core/changes.ts';
+import { buildHandoff } from '../core/handoff.ts';
+import { AdapterRegistry, PromptStore, GateRefused, SANDBOX_STATUS } from '../core/gates.ts';
+import { DevServer, commandFor } from './devserver.ts';
+
+export interface StudioOptions { port: number; dataDir: string; uiDir: string; testAdapters?: boolean }
+
+interface ProjectRecord {
+  id: string;
+  name: string;
+  root: string;
+  framework: 'astro';
+  astroVersion: string;
+  configFile: string;
+  astroBin: string;
+  approvedCommand: string;
+  approvedAt: string;
+}
+
+class HttpError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string, message: string) { super(message); this.status = status; this.code = code; }
+}
+
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2' };
+
+export function redact(text: string, secrets: string[]): string {
+  let out = text;
+  for (const s of secrets) if (s) out = out.split(s).join('[redacted]');
+  return out.replace(/((?:token|key|secret|password|authorization)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[redacted]');
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+export async function startStudio(opts: StudioOptions) {
+  const token = randomBytes(32).toString('base64url');
+  const csrf = randomBytes(32).toString('base64url');
+  mkdirSync(opts.dataDir, { recursive: true });
+  const dataDir = canonicalRoot(opts.dataDir);
+  process.env.WS_NETGUARD_LOG ??= join(dataDir, 'netguard.log');
+  const projectsFile = join(dataDir, 'projects.json');
+  const securityLog = join(dataDir, 'security.jsonl');
+  const prompts = new PromptStore(join(dataDir, 'prompts'));
+  const adapters = new AdapterRegistry(!!opts.testAdapters);
+  const devServers = new Map<string, DevServer>();
+  const changeStores = new Map<string, ChangeStore>();
+  let origins: string[] = [];
+
+  const loadProjects = (): ProjectRecord[] => (existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, 'utf8')).projects : []);
+  const saveProjects = (list: ProjectRecord[]) => writeFileSync(projectsFile, JSON.stringify({ projects: list }, null, 2));
+  const project = (id: string): ProjectRecord => {
+    const p = loadProjects().find((x) => x.id === id);
+    if (!p) throw new HttpError(404, 'unknown_project', 'Unknown or unapproved project');
+    // Re-check the approved root still resolves to the same real path (no swapped symlink).
+    let real: string;
+    try { real = canonicalRoot(p.root); } catch { throw new HttpError(409, 'root_missing', 'The approved project folder no longer exists'); }
+    if (real !== p.root) throw new HttpError(409, 'root_changed', 'The approved project folder now resolves somewhere else; re-approve it');
+    return p;
+  };
+  const changesFor = (id: string) => {
+    let s = changeStores.get(id);
+    if (!s) { s = new ChangeStore(join(dataDir, 'projects', id, 'changes.jsonl')); changeStores.set(id, s); }
+    return s;
+  };
+  const devFor = (id: string) => {
+    let d = devServers.get(id);
+    if (!d) { d = new DevServer(join(dataDir, 'netguard.log')); devServers.set(id, d); }
+    return d;
+  };
+
+  const security = (source: string, event: string, detail: unknown) => {
+    const line = redact(JSON.stringify({ time: new Date().toISOString(), source, event, detail }), [token, csrf]);
+    appendFileSync(securityLog, line + '\n');
+  };
+
+  const publicProposal = (p: Proposal) => ({ id: p.id, file: p.file, diff: p.diff, linesAdded: p.linesAdded, linesRemoved: p.linesRemoved, summaries: p.summaries, kind: p.kind, revertOf: p.revertOf, baseHash: p.baseHash, newHash: p.newHash });
+
+  async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+    const type = req.headers['content-type'] ?? '';
+    if (!type.startsWith('application/json')) throw new HttpError(415, 'json_required', 'Content-Type must be application/json');
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const c of req) {
+      size += (c as Buffer).length;
+      if (size > 1_000_000) throw new HttpError(413, 'too_large', 'Request body over 1 MB');
+      chunks.push(c as Buffer);
+    }
+    try {
+      const v = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
+      return v;
+    } catch { throw new HttpError(400, 'bad_json', 'Body must be a JSON object'); }
+  }
+
+  const str = (v: unknown, name: string, max = 2000): string => {
+    if (typeof v !== 'string' || v.length > max) throw new HttpError(400, 'bad_input', `${name} must be text`);
+    return v;
+  };
+
+  function sourceExcerpt(files: ProjectFiles, rel: string, line: number) {
+    const lines = files.read(rel).content.split(/\r?\n/);
+    const start = Math.max(1, line - 3);
+    return { file: rel, startLine: start, lines: lines.slice(start - 1, Math.min(lines.length, line + 4)) };
+  }
+
+  async function screenshot(url: string, viewport: { width: number; height: number }): Promise<{ path: string | null; note: string }> {
+    try {
+      const { chromium } = await import('playwright');
+      const browser = await chromium.launch();
+      try {
+        const page = await browser.newPage({ viewport });
+        await page.goto(url, { waitUntil: 'networkidle', timeout: 20_000 });
+        mkdirSync(join(dataDir, 'screenshots'), { recursive: true });
+        const name = `${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
+        const abs = join(dataDir, 'screenshots', name);
+        await page.screenshot({ path: abs });
+        return { path: relative(resolve(dataDir, '..'), abs).split(sep).join('/'), note: 'captured' };
+      } finally { await browser.close(); }
+    } catch (e) {
+      return { path: null, note: `browser not available: ${(e as Error).message.split('\n')[0].slice(0, 160)}` };
+    }
+  }
+
+  type Handler = (ctx: { req: IncomingMessage; body: Record<string, unknown>; params: string[]; url: URL }) => Promise<unknown> | unknown;
+  const routes: { method: string; re: RegExp; handler: Handler }[] = [];
+  const route = (method: string, path: string, handler: Handler) => routes.push({ method, re: new RegExp(`^${path.replace(/:\w+/g, '([A-Za-z0-9_-]{1,64})')}$`), handler });
+
+  route('GET', '/api/session', () => ({ csrf, version: '0.1.0', node: process.version, platform: process.platform, sandbox: SANDBOX_STATUS }));
+
+  route('GET', '/api/projects', () => ({ projects: loadProjects().map(({ astroBin: _b, ...p }) => p) }));
+
+  route('POST', '/api/projects/inspect', ({ body }) => {
+    let root: string;
+    try { root = canonicalRoot(str(body.path, 'path', 1000)); } catch (e) { throw new HttpError(400, 'bad_path', (e as Error).message); }
+    const det = detectAstroProject(root);
+    if (!det.ok) return { ok: false, root, reason: det.reason };
+    const cmd = commandFor(root, det.astroBin, '<Studio wrapper config, outside your repo>', null);
+    return { ok: true, root, name: root.split(sep).pop(), astroVersion: det.astroVersion, configFile: det.configFile, proposedCommand: cmd.display,
+      notes: ['Runs only on 127.0.0.1.', 'Environment is built from scratch: no secrets, no proxy settings, Astro telemetry and update checks off.', 'Network guard blocks non-local connections from the dev server.', 'Nothing Studio-related is written into the project.'] };
+  });
+
+  route('POST', '/api/projects/approve', ({ body }) => {
+    let root: string;
+    try { root = canonicalRoot(str(body.path, 'path', 1000)); } catch (e) { throw new HttpError(400, 'bad_path', (e as Error).message); }
+    const det = detectAstroProject(root);
+    if (!det.ok) throw new HttpError(400, 'not_supported', det.reason);
+    const cmd = commandFor(root, det.astroBin, '<Studio wrapper config, outside your repo>', null);
+    if (body.command !== cmd.display) throw new HttpError(400, 'command_mismatch', 'Approve the exact command shown by inspect');
+    if (isInside(dataDir, root) || isInside(root, dataDir)) throw new HttpError(400, 'bad_path', 'Cannot approve a folder that contains, or is inside, Studio\'s data folder');
+    const id = createHash('sha256').update(root).digest('hex').slice(0, 12);
+    const list = loadProjects().filter((p) => p.id !== id);
+    const rec: ProjectRecord = { id, name: typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : root.split(sep).pop()!, root, framework: 'astro', astroVersion: det.astroVersion, configFile: det.configFile, astroBin: det.astroBin, approvedCommand: cmd.display, approvedAt: new Date().toISOString() };
+    list.push(rec);
+    saveProjects(list);
+    const { astroBin: _b, ...pub } = rec;
+    return { project: pub };
+  });
+
+  route('GET', '/api/projects/:id/pages', ({ params }) => ({ pages: new ProjectFiles(project(params[0]).root).listPages() }));
+
+  const devState = (id: string) => {
+    const d = devServers.get(id);
+    return d ? { status: d.status, previewOrigin: d.status === 'running' ? d.origin : null, nonce: d.status === 'running' ? d.nonce : null, command: d.command?.display ?? null, exitCode: d.exitCode } : { status: 'stopped', previewOrigin: null, nonce: null, command: null, exitCode: null };
+  };
+
+  route('POST', '/api/projects/:id/dev/start', async ({ params }) => {
+    const p = project(params[0]);
+    const d = devFor(p.id);
+    if (d.status === 'running') return devState(p.id);
+    await d.start({ root: p.root, astroBin: p.astroBin, configFile: p.configFile, runDir: join(dataDir, 'run', p.id), studioOrigin: origins[0] });
+    return devState(p.id);
+  });
+  route('POST', '/api/projects/:id/dev/stop', async ({ params }) => { await devFor(project(params[0]).id).stop(); return devState(params[0]); });
+  route('GET', '/api/projects/:id/dev', ({ params }) => devState(project(params[0]).id));
+  route('GET', '/api/projects/:id/dev/logs', ({ params, url }) => {
+    const d = devServers.get(project(params[0]).id);
+    const after = Number(url.searchParams.get('after') ?? 0) || 0;
+    const logs = d ? d.logs : [];
+    return { total: logs.length, logs: logs.slice(after).map((l) => ({ ...l, text: redact(l.text, [token, csrf]) })) };
+  });
+
+  route('POST', '/api/projects/:id/inspect', ({ params, body }) => {
+    const p = project(params[0]);
+    const files = new ProjectFiles(p.root);
+    const insp = inspect(files, str(body.id, 'id', 600));
+    return { inspection: insp, excerpt: sourceExcerpt(files, insp.file, insp.line) };
+  });
+
+  route('POST', '/api/projects/:id/token-usage', ({ params, body }) => tokenUsage(new ProjectFiles(project(params[0]).root), str(body.token, 'token', 80)));
+
+  route('POST', '/api/projects/:id/propose', ({ params, body }) => {
+    const p = project(params[0]);
+    if (!Array.isArray(body.edits) || body.edits.length === 0 || body.edits.length > 20) throw new HttpError(400, 'bad_input', 'edits must be a list of 1 to 20 edits');
+    const files = new ProjectFiles(p.root);
+    const ops = (body.edits as EditRequest[]).map((e) => planEdit(files, e));
+    return { proposals: changesFor(p.id).propose(p.id, files, ops).map(publicProposal) };
+  });
+
+  route('POST', '/api/projects/:id/proposals/:pid/apply', async ({ params }) => {
+    const p = project(params[0]);
+    const entry = await changesFor(p.id).apply(params[1], p.id, new ProjectFiles(p.root));
+    return { change: entry };
+  });
+  route('POST', '/api/projects/:id/proposals/:pid/discard', ({ params }) => ({ discarded: changesFor(project(params[0]).id).discard(params[1]) }));
+  route('GET', '/api/projects/:id/changes', ({ params }) => ({ changes: changesFor(project(params[0]).id).history(params[0]) }));
+  route('POST', '/api/projects/:id/changes/:cid/revert', ({ params }) => {
+    const p = project(params[0]);
+    return { proposal: publicProposal(changesFor(p.id).proposeRevert(p.id, new ProjectFiles(p.root), params[1])) };
+  });
+
+  route('POST', '/api/projects/:id/handoff', async ({ params, body }) => {
+    const p = project(params[0]);
+    const files = new ProjectFiles(p.root);
+    const routePath = str(body.route ?? '/', 'route', 300);
+    if (!routePath.startsWith('/') || routePath.startsWith('//')) throw new HttpError(400, 'bad_input', 'route must start with /');
+    const vp = body.viewport as { width?: unknown; height?: unknown } | undefined;
+    const viewport = { width: Math.min(4000, Math.max(200, Number(vp?.width) || 1440)), height: Math.min(4000, Math.max(200, Number(vp?.height) || 900)) };
+    let inspection = null;
+    let excerpt = null;
+    if (typeof body.id === 'string') {
+      try { inspection = inspect(files, body.id); excerpt = sourceExcerpt(files, inspection.file, inspection.line); } catch { inspection = null; }
+    }
+    const dom = body.dom && typeof body.dom === 'object' ? body.dom as { tag?: unknown; text?: unknown; count?: unknown; outerHTML?: unknown } : null;
+    const domSummary = dom ? { tag: String(dom.tag ?? '').slice(0, 40), text: String(dom.text ?? '').slice(0, 500), count: Number(dom.count) || 1, outerHTML: typeof dom.outerHTML === 'string' ? dom.outerHTML.slice(0, 1500) : undefined } : null;
+    const d = devServers.get(p.id);
+    const shot = body.screenshot === true && d?.status === 'running' ? await screenshot(d.origin + routePath, viewport) : { path: null, note: body.screenshot ? 'dev server not running' : 'not requested' };
+    const markdown = buildHandoff({ projectName: p.name, framework: `Astro ${p.astroVersion}`, route: routePath, viewport, request: str(body.request ?? '', 'request', 5000), screenshot: shot, inspection, domSummary, sourceExcerpt: excerpt });
+    return { markdown, screenshot: shot };
+  });
+
+  route('POST', '/api/security-event', ({ body }) => {
+    security('ui', str(body.event, 'event', 100), typeof body.detail === 'string' ? body.detail.slice(0, 1000) : null);
+    return { logged: true };
+  });
+  route('GET', '/api/security-log', () => ({ entries: existsSync(securityLog) ? readFileSync(securityLog, 'utf8').split('\n').filter(Boolean).slice(-200).map((l) => JSON.parse(l)) : [] }));
+
+  route('GET', '/api/adapters', () => ({ adapters: adapters.adapters }));
+  route('POST', '/api/adapters/:aid/enable', ({ params, body }) => ({ adapter: adapters.enable(params[0], body.confirmation as { acceptedPrice?: unknown } | undefined) }));
+
+  route('POST', '/api/prompts/import', ({ body }) => ({ prompt: prompts.import(body.name, body.body, body.provenance) }));
+  route('GET', '/api/prompts', () => ({ prompts: prompts.list() }));
+
+  route('GET', '/api/sandbox', () => SANDBOX_STATUS);
+  route('POST', '/api/import/preview', () => { throw new HttpError(503, 'sandbox_unavailable', SANDBOX_STATUS.reason); });
+
+  route('POST', '/api/stop', async () => {
+    const stopped: string[] = [];
+    for (const [id, d] of devServers) { if (d.status !== 'stopped') { await d.stop(); stopped.push(id); } }
+    security('service', 'emergency-stop', { stopped });
+    return { stopped };
+  });
+
+  function send(res: ServerResponse, status: number, body: unknown) {
+    const text = JSON.stringify(body);
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+    res.end(text);
+  }
+
+  function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string) {
+    const uiRoot = resolve(opts.uiDir);
+    const rel = pathname === '/' ? 'index.html' : pathname.slice(1);
+    if (rel.includes('..') || rel.includes('\0') || rel.includes('\\')) { res.writeHead(404).end(); return; }
+    const abs = resolve(uiRoot, rel);
+    if (!abs.startsWith(uiRoot + sep) || !existsSync(abs) || !statSync(abs).isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' }).end(existsSync(join(uiRoot, 'index.html')) ? 'Not found' : 'Studio UI is not built. Run: npm run build:ui');
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': MIME[extname(abs)] ?? 'application/octet-stream',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    });
+    res.end(readFileSync(abs));
+  }
+
+  const server: Server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://placeholder');
+    try {
+      // DNS-rebinding defence: only our exact host names are accepted.
+      const host = req.headers.host ?? '';
+      if (!origins.some((o) => o === `http://${host}`)) { security('service', 'bad-host', { host: host.slice(0, 100), path: url.pathname }); res.writeHead(421).end('Wrong host'); return; }
+      if (!url.pathname.startsWith('/api/')) {
+        if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
+        serveStatic(req, res, url.pathname);
+        return;
+      }
+      const origin = req.headers.origin;
+      if (origin !== undefined && !origins.includes(origin)) { security('service', 'bad-origin', { origin: String(origin).slice(0, 100), path: url.pathname }); throw new HttpError(403, 'bad_origin', 'Origin not allowed'); }
+      if (req.headers['sec-fetch-site'] === 'cross-site') { security('service', 'cross-site', { path: url.pathname }); throw new HttpError(403, 'bad_origin', 'Cross-site request refused'); }
+      if (req.method === 'OPTIONS') throw new HttpError(403, 'no_cors', 'CORS is not supported');
+      const auth = req.headers.authorization ?? '';
+      if (!auth.startsWith('Bearer ') || !safeEqual(auth.slice(7), token)) { security('service', 'bad-token', { path: url.pathname }); throw new HttpError(401, 'unauthorised', 'Missing or wrong session token'); }
+      let body: Record<string, unknown> = {};
+      if (req.method === 'POST') {
+        const c = req.headers['x-ws-csrf'];
+        if (typeof c !== 'string' || !safeEqual(c, csrf)) { security('service', 'bad-csrf', { path: url.pathname }); throw new HttpError(403, 'csrf', 'Missing or wrong CSRF token'); }
+        body = await readJson(req);
+      } else if (req.method !== 'GET') throw new HttpError(405, 'method', 'Method not allowed');
+      for (const r of routes) {
+        if (r.method !== req.method) continue;
+        const m = r.re.exec(url.pathname);
+        if (m) { send(res, 200, await r.handler({ req, body, params: m.slice(1), url })); return; }
+      }
+      throw new HttpError(404, 'not_found', 'No such API route');
+    } catch (e) {
+      if (e instanceof HttpError) { send(res, e.status, { error: e.message, code: e.code }); return; }
+      if (e instanceof StaleWrite) { send(res, 409, { error: e.message, code: 'stale_write' }); return; }
+      if (e instanceof EditRefused) { send(res, 409, { error: e.reason, code: 'refused' }); return; }
+      if (e instanceof PathRefused) { security('service', 'path-refused', { message: e.message, path: url.pathname }); send(res, 403, { error: e.message, code: 'path_refused' }); return; }
+      if (e instanceof GateRefused) { send(res, 403, { error: e.message, code: 'gate' }); return; }
+      const msg = redact(String((e as Error)?.message ?? e), [token, csrf]);
+      console.error('[studio] internal error:', msg);
+      send(res, 500, { error: 'Internal error', detail: msg.slice(0, 300), code: 'internal' });
+    }
+  });
+
+  await new Promise<void>((resolveListen, reject) => {
+    server.once('error', reject);
+    server.listen(opts.port, '127.0.0.1', () => resolveListen());
+  });
+  const port = (server.address() as { port: number }).port;
+  origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+
+  const close = async () => {
+    for (const d of devServers.values()) await d.stop();
+    await new Promise<void>((r) => server.close(() => r()));
+  };
+
+  return { server, port, origin: origins[0], url: `${origins[0]}/#token=${token}`, token, csrf, dataDir, close, devServers };
+}

@@ -56,6 +56,19 @@ const REMOTE_PACKAGES: [RegExp, string][] = [
 ];
 const DATA_FILES = /\.(csv|tsv|xlsx?|ods|sqlite3?|db|sql|mbox|eml|vcf|bak|dump)$/i;
 
+/**
+ * Findings are shown on screen and kept in logs, so they never repeat a value that could be secret
+ * or identifying: quoted values become [redacted], and outside URLs keep only their host
+ * (form-service IDs and API paths sit in the path or query).
+ */
+export function redactSnippet(text: string): string {
+  return text
+    .replace(/\b(https?:)?\/\/([A-Za-z0-9.-]+)(:\d+)?[^\s"'`<>)]*/g, (_all, scheme: string | undefined, host: string, port: string | undefined) => `${scheme ?? ''}//${host}${port ?? ''}/[path redacted]`)
+    .replace(/(["'`])(?![a-z]*:?\/\/)([^"'`\s]{6,})\1/g, '$1[redacted]$1')
+    .replace(/(?<!https?)([:=]\s*)(?!["'`]|\/\/)([A-Za-z0-9_\-+/=.]{12,})/g, '$1[redacted]')
+    .slice(0, 120);
+}
+
 function lineOf(text: string, idx: number): number {
   let n = 1;
   for (let i = text.indexOf('\n'); i !== -1 && i < idx; i = text.indexOf('\n', i + 1)) n++;
@@ -91,12 +104,12 @@ export function scanProject(root: string): SafetyReport {
       for (const [re, what] of SECRET_PATTERNS) { const m = re.exec(text); if (m) add('block', 'secret', abs, lineOf(text, m.index), `${what} found in the file`); }
       for (const [re, kind, what] of WARN_PATTERNS) {
         const m = re.exec(text);
-        if (m) add('warn', kind, abs, lineOf(text, m.index), `${what}: ${m[0].slice(0, 80)}`);
+        if (m) add('warn', kind, abs, lineOf(text, m.index), `${what}: ${redactSnippet(text.slice(m.index, m.index + 200).split(/\r?\n/)[0])}`);
       }
       if (name === 'package.json' && dir === root) {
         try {
           const pj = JSON.parse(text);
-          for (const s of ['preinstall', 'install', 'postinstall', 'prepare']) if (pj.scripts?.[s]) add('warn', 'install-script', abs, null, `Install script "${s}": ${String(pj.scripts[s]).slice(0, 80)}. Install dependencies with --ignore-scripts.`);
+          for (const s of ['preinstall', 'install', 'postinstall', 'prepare']) if (pj.scripts?.[s]) add('warn', 'install-script', abs, null, `Install script "${s}": ${redactSnippet(String(pj.scripts[s]).slice(0, 160))}. Install dependencies with --ignore-scripts.`);
           for (const dep of Object.keys({ ...pj.dependencies, ...pj.devDependencies })) {
             const r = REMOTE_PACKAGES.find(([re]) => re.test(dep));
             if (r) add('warn', 'remote-service', abs, null, `${r[1]}: ${dep}`);

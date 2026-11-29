@@ -1,6 +1,6 @@
 # Importing a trusted, isolated website copy
 
-Use this procedure before any real client site, for example the Grow Childcare trial, is opened in Studio. **Studio has not accessed any real client repository.** The first client trial needs the owner's explicit go-ahead.
+Use this procedure before any real client site is opened in Studio. **Studio has not accessed any real client repository.** The first client trial needs the owner's explicit go-ahead.
 
 ## Why a copy, and why "exclusive"
 
@@ -11,15 +11,15 @@ Studio edits files. It refuses a save if the file changed since Studio read it, 
 
 ## Procedure
 
-1. **Make the copy somewhere local and unsynced**, e.g. `C:\StudioWork\grow-childcare-trial-2026-12`. Avoid OneDrive and Desktop, which are often synced.
+1. **Make the copy somewhere local and unsynced**, e.g. `C:\StudioWork\client-trial-copy`. Avoid OneDrive and Desktop, which are often synced.
 2. **Copy the source without history or remotes.** Either export the files (no `.git` folder at all), or clone and then remove the remote:
 
    ```powershell
-   git clone --no-hardlinks <source> C:\StudioWork\grow-trial
+   git clone --no-hardlinks <source> C:\StudioWork\client-trial-copy
    ```
 
    ```powershell
-   cd C:\StudioWork\grow-trial; git remote remove origin
+   cd C:\StudioWork\client-trial-copy; git remote remove origin
    ```
 
    Studio never runs git, but without a remote no other tool can push this copy by mistake. Studio warns if the folder, or a folder above it, has a git remote.

@@ -20,6 +20,8 @@ Client sites stay ordinary repositories. Studio writes nothing of its own into t
 - Temporary edits show in the preview only. You get undo, redo and a before/after view.
 - **Review diff**, then **Approve and write**. Studio refuses the write if the file changed underneath, writes atomically, reloads the preview and checks the computed values.
 - A change log that survives restarts, with **Revert** that removes only Studio's own change.
+- Before approval, Studio shows what an edit affects (one element, a shared CSS rule or a global design token), the affected elements and locations, and anything it could not determine. Ambiguous sources are refused.
+- A safety check of each site copy before it starts. Outside requests from the preview are blocked and listed. See [docs/ISOLATION.md](docs/ISOLATION.md) before using a real site copy.
 - For anything Studio can't edit safely (loops, data-driven text, unmapped elements), a structured **handoff** you copy to an agent yourself.
 - Device presets 320 to 1920 plus a custom width. Light and dark themes. Emergency stop.
 
@@ -53,7 +55,7 @@ Then add the full path to `fixtures/astro-basic`. Work on a copy if you want to 
 
 ## Windows setup
 
-Tested status: **not yet run on Windows** (no Windows machine was available while building). The code handles Windows specifically: no shell use, `taskkill` for stopping the process tree, retries when Windows briefly locks a file during save, CRLF line endings (unit-tested), case-insensitive path checks, and a fallback when Studio and the project are on different drives. Please treat the first run as a test and send me anything odd.
+Tested status: **NOT RUN on Windows. Windows support is not verified** (no Windows machine has been available yet). The test procedure is in [docs/WINDOWS-TESTING.md](docs/WINDOWS-TESTING.md). The code handles Windows specifically: no shell use, `taskkill` for stopping the process tree, retries when Windows briefly locks a file during save, CRLF line endings (unit-tested), case-insensitive path checks, and a fallback when Studio and the project are on different drives. Please treat the first run as a test and send me anything odd.
 
 1. Install Node.js 22 LTS (22.23.4 or newer) from nodejs.org, using the Windows Installer (.msi). Accept the defaults. You don't need the "Tools for Native Modules" option.
 2. Install Git for Windows from git-scm.com, if you don't have it.
@@ -99,7 +101,7 @@ npx playwright install chromium
 ```
 
 ```powershell
-npm test; npm run test:phase0; npm run test:e2e
+npm test; npm run test:platform; npm run test:phase0; npm run test:e2e; npm run test:isolation
 ```
 
 ### Windows troubleshooting
@@ -127,6 +129,8 @@ Press **Ctrl+C** in the terminal running Studio. This also stops any dev server 
 | `npm test` | Engine unit tests. |
 | `npm run test:phase0` | Phase 0 acceptance tests T1 to T16, against a fresh copy of the fixture. |
 | `npm run test:e2e` | The Phase 1 workflow through the real interface. |
+| `npm run test:isolation` | Safety scan and blocking of outside requests, on a deliberately risky synthetic copy. |
+| `npm run test:platform` | Spaces and accents in paths, CRLF, simultaneous saves, emergency stop, restart persistence (the Windows-focused suite). |
 | `npm run typecheck` | TypeScript check. |
 | `npm run licences` | Checks every installed package's licence and that direct dependencies are pinned. |
 
@@ -144,4 +148,4 @@ Press **Ctrl+C** in the terminal running Studio. This also stops any dev server 
 
 ## More documentation
 
-[Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md) · [Decisions](docs/DECISIONS.md) · [Changelog](CHANGELOG.md) · [Notes for coding agents](CLAUDE.md)
+[Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) · [Isolation](docs/ISOLATION.md) · [Windows testing](docs/WINDOWS-TESTING.md) · [Testing](docs/TESTING.md) · [Decisions](docs/DECISIONS.md) · [Changelog](CHANGELOG.md) · [Notes for coding agents](CLAUDE.md)

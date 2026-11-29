@@ -11,6 +11,8 @@ Read these first: `docs/MASTER-PROMPT.md` (source of truth), `docs/PHASE0-REPORT
 - No GSAP anywhere in Studio.
 - Files are the source of truth. Studio must never write Studio code or attributes into a client project.
 - Plain British English in user-facing text and docs.
+- The repository is public: never commit real secrets, keys, client data or prices. Secret-shaped test values must be assembled at run time. Don't name clients in Studio's own files.
+- Don't claim Windows support is verified until the owner has run docs/WINDOWS-TESTING.md.
 
 ## Working on the code
 
@@ -23,7 +25,7 @@ Read these first: `docs/MASTER-PROMPT.md` (source of truth), `docs/PHASE0-REPORT
 ## Checks before committing
 
 ```bash
-npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e
+npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform
 ```
 
 The acceptance and e2e suites copy the fixture into `test-artifacts/` (git-ignored) and need Playwright's Chromium.

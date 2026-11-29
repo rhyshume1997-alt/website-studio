@@ -32,7 +32,7 @@ Each entry: decision, evidence, alternatives, trade-offs, approval status. "Owne
 
 Studio disables the dev toolbar in its wrapper config only, because it overlays the preview.
 
-**Approval:** approved approach. This finding is for your information.
+**Approval:** approved approach. The independent reviewer (review of PR #1 at `5577be3`) agrees with keeping Studio's own source tags.
 
 ## D-004 Tag in the Vite `load` hook
 
@@ -74,7 +74,9 @@ Studio disables the dev toolbar in its wrapper config only, because it overlays 
 
 **Decision:** after a save, the expected value is applied to a hidden probe element so the browser converts it, e.g. `#0f766e` → `rgb(15, 118, 110)` and `3.25rem` → `52px`. Fonts need a `document.fonts` face with status `loaded` *and* the element's first family to match, because `document.fonts.check()` returned `true` even before the font was used (seen in T7's negative control).
 
-## D-010 Indirect licences outside the allowed list: NEEDS YOUR APPROVAL
+## D-010 Indirect licences outside the allowed list: APPROVED BY OWNER
+
+**Status:** approved by the owner (Rhys) on 29 Nov 2026, for private commercial use. The independent reviewer recommended accepting them.
 
 **Facts:** every package Studio chose directly is MIT, Apache-2.0, BSD or ISC, and pinned exactly. Astro 7.4.13 and Vite 8.4.0 bring in these indirect packages:
 
@@ -86,9 +88,7 @@ Studio disables the dev toolbar in its wrapper config only, because it overlays 
 | `mdn-data` | CC0-1.0 | Public domain dedication |
 | `tslib` | 0BSD | Permissive |
 
-All are free; none costs money. Avoiding them would mean not using Astro or Vite. `npm run licences` passes only because they are listed in `scripts/licence-exceptions.json`, and it fails on anything new.
-
-**Decision needed:** accept these as indirect exceptions, or tell me to look for alternatives.
+All are free; none costs money. `npm run licences` passes only because they are listed in `scripts/licence-exceptions.json`. It checks installed packages and every platform listed in the lockfiles, and **fails on anything new**, which would need a fresh approval.
 
 ## D-011 No GSAP, no Monaco, no Babel yet
 
@@ -96,11 +96,11 @@ All are free; none costs money. Avoiding them would mean not using Astro or Vite
 - **Monaco:** deferred. A plain coloured diff view is enough for Phase 1.
 - **`@babel/parser`:** deferred. Tagging JSX inside React components isn't needed for Phase 1 edits (island props are edited at the `.astro` usage).
 
-## D-012 Temporary preview of rule edits is per element
+## D-012 Temporary preview of rule edits: RESOLVED
 
-**Decision:** a temporary style edit is previewed on the selected element (or by overriding the token). The saved edit changes the rule, which may affect other elements with the same class. The inspector says what the edit target is, and the post-save check measures the real result.
+**Was:** a temporary style edit was previewed on the selected element only, while the saved edit changes the whole rule.
 
-**Later:** preview on every element the rule matches.
+**Now:** before a style edit is previewed, Studio works out its impact (D-017). Rule edits are previewed on every element the rule is known to affect; token edits change the token itself in the preview. Elements Studio cannot evaluate are listed as unknowns rather than guessed.
 
 ## D-013 Fonts
 
@@ -109,3 +109,73 @@ All are free; none costs money. Avoiding them would mean not using Astro or Vite
 ## D-014 TypeScript run directly by Node
 
 **Decision:** the service and engine are `.ts` files run with Node's built-in type stripping (Node 22.18+, and Astro already needs 22.23.4+), so there's no build step. They're type-checked with TypeScript 7.0.2 (`npm run typecheck`). The UI is built with Vite.
+
+## D-015 Saving: serialised, rechecked, journalled
+
+**Decision:**
+- Studio's saves to the same file are queued one at a time.
+- The original's hash is checked when Apply starts and again immediately before **every** replace attempt, including each retry while Windows reports the file as locked.
+- Each save is journalled ("started") before the file is touched and committed afterwards. If Studio stops in between, the next history read compares the file with the recorded hashes and records saved, not saved, or unknown. It never guesses.
+
+**Remaining gap, stated plainly:** another program writing in the instant between the final check and the rename (typically well under a millisecond) would have its edit replaced. Ordinary file APIs cannot close this gap. Studio therefore requires an isolated copy that only Studio edits while a session is open (ISOLATION.md) and does not claim protection against independent writers.
+
+**Evidence:** `tests/unit/save-safety.test.ts` (10 tests). Switching the protections off makes 3 of them fail.
+
+## D-016 Revert is anchored to the enclosing rule or element
+
+**Decision:** a revert is accepted only where Studio's changed lines still sit under the same enclosing lines (the CSS rule, the parent element) as when the change was made. Among those places it must be the single best match by surrounding lines; otherwise revert refuses.
+
+**Evidence:** `tests/unit/revert-safety.test.ts`, including the reviewer's case: the original rule is removed and an identical line remains elsewhere, so revert refuses. Switching the anchoring off makes it revert the wrong line.
+
+## D-017 Impact before approval; ambiguous sources refused
+
+**Decision:** every proposed edit states its scope (one element, shared CSS rule, or global design token), the source locations, the known affected elements, breakpoint rules that override it, where an inherited value comes from, and explicitly what Studio could not determine. Approve needs an extra tick when impact is only partly known.
+
+Studio refuses rather than guesses when:
+- a token is defined more than once, or not on `:root`;
+- a rule it cannot evaluate might win;
+- two rules of equal priority in different stylesheets compete;
+- the element's classes are computed by code.
+
+**Evidence:** `tests/unit/impact.test.ts` (11 tests) and the e2e impact test.
+
+## D-018 Client isolation: safety scan and browser-side blocking
+
+**Decision:**
+- A pattern-based safety scan runs before approval and before every dev server start. Secrets, env files and keys block. Integrations, forms, data files and git remotes need acknowledgement of the exact list; start is refused if the list changes.
+- Preview pages get a Content-Security-Policy allowing only this machine. Violations are reported, including those during page load.
+- Outside form posts and links are cancelled in Browse mode.
+- The preview frame is sandboxed against pop-ups and top-level navigation.
+
+The Node network guard is documented as a safety net, not an OS sandbox (ISOLATION.md).
+
+**Evidence:** `tests/unit/safety-scan.test.ts`, `tests/isolation/isolation.test.ts`.
+
+**Trade-off:** remote fonts and analytics don't load in the preview, so a client site may look slightly different while being edited.
+
+## D-019 Documented exception: Chrome's sandbox advisory
+
+Chrome prints a console warning for any frame sandboxed with both `allow-scripts` and `allow-same-origin`, because a frame on the *same* origin as its parent could remove its sandbox. The preview is on a different origin (another port), so it cannot reach Studio's page or its own frame element. The e2e test proves this: the attempt is refused with a `SecurityError`, and `frameElement` is hidden.
+
+Removing `allow-same-origin` would give the preview an opaque origin, which breaks the site and Studio's origin checks on messages. The e2e console check allows **only this exact warning** and still fails on any other error or warning.
+
+## D-020 Public repository hygiene
+
+**Decision:** nothing committed may contain real secrets, keys, client private data or prices.
+
+- Test values that look like secrets are synthetic and assembled at run time.
+- The test-only paid adapter uses a synthetic price with no currency (`0.00 XXX`).
+- Studio's own docs don't name clients.
+
+**Audit (29 Nov 2026, all commits):** no real secrets, keys or private client data found.
+
+**Earlier commits do contain synthetic values that look sensitive:**
+- `91858ce` has whole fake key-shaped strings in a test file (made up, but repository secret scanners may flag them).
+- Commits up to `d02783f` contain the earlier synthetic price text "GBP 10.00 per month + VAT" in a test-only adapter.
+
+Removing them from history would mean rewriting it, which needs the owner's explicit approval.
+
+**Owner's own files**, left unchanged pending the owner's decision:
+- `docs/MASTER-PROMPT.md` names four client projects.
+- `docs/PHASE0-REPORT.md` links a private claude.ai artifact.
+- The two initial commits carry the owner's personal email address as author.

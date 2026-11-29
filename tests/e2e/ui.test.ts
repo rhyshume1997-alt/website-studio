@@ -42,7 +42,7 @@ after(async () => {
   writeFileSync(join(RUN, 'e2e-results.json'), JSON.stringify({
     meta: {
       commit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() ?? 'git not available',
-      dirtyFiles: spawnSync('git', ['status', '--porcelain'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() ?? 'git not available'.split('\n').filter(Boolean).length,
+      dirtyFiles: spawnSync('git', ['status', '--porcelain'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim().split('\n').filter(Boolean).length ?? 'git not available',
       node: process.version, platform: `${process.platform} ${process.arch}`, chromium: browser?.version(), viewport: '1600x1000 @2x, preview 1440 wide', command: 'npm run test:e2e',
     },
     evidence,

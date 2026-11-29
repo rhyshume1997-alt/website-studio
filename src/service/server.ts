@@ -375,9 +375,15 @@ export async function startStudio(opts: StudioOptions) {
   const port = (server.address() as { port: number }).port;
   origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
 
+  // Shutdown must never hang: idle browser connections are closed at once, and any connection
+  // still open after 2 seconds is closed forcibly (found as an intermittent hang in testing).
   const close = async () => {
     for (const d of devServers.values()) await d.stop();
-    await new Promise<void>((r) => server.close(() => r()));
+    await new Promise<void>((r) => {
+      server.close(() => r());
+      server.closeIdleConnections();
+      setTimeout(() => server.closeAllConnections(), 2000).unref();
+    });
   };
 
   return { server, port, origin: origins[0], url: `${origins[0]}/#token=${token}`, token, csrf, dataDir, close, devServers };

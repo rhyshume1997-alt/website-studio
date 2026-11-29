@@ -22,11 +22,20 @@ test('a clean synthetic site has no findings', () => {
   assert.equal(r.blocking, 0);
 });
 
+// Fake, secret-SHAPED values for the scanner to find. They are assembled at run time so that no
+// complete key-like string sits in this public file (and repository secret scanners stay quiet).
+const fake = {
+  aws: ['AK', 'IA', 'ABCDEFGHIJKLMNOP'].join(''),
+  stripe: ['sk', '_live_', 'abcdefghijklmnop'].join(''),
+  pem: ['-----BEGIN RSA ', 'PRIVATE KEY-----'].join(''),
+  npm: ['//registry.npmjs.org/:_auth', 'Token=abc'].join(''),
+};
+
 test('blocking: env files, keys, credential files and live-looking secrets', () => {
   const root = site({
     '.env': 'X=1', '.env.production': 'X=1', 'certs/server.key': 'x', 'id_rsa': 'x', 'credentials.json': '{}',
-    'src/lib/aws.ts': 'const k = "AKIAABCDEFGHIJKLMNOP";', 'src/lib/pay.ts': 'const s = "sk_live_abcdefghijklmnop";',
-    'notes.txt': '-----BEGIN RSA PRIVATE KEY-----', '.npmrc': '//registry.npmjs.org/:_authToken=abc',
+    'src/lib/aws.ts': `const k = "${fake.aws}";`, 'src/lib/pay.ts': `const s = "${fake.stripe}";`,
+    'notes.txt': fake.pem, '.npmrc': fake.npm,
   });
   const r = scanProject(root);
   assert.equal(r.blocking, 9, JSON.stringify(r.findings, null, 1));

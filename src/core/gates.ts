@@ -14,7 +14,7 @@ export interface Adapter {
   name: string;
   capability: string;
   costModel: CostModel;
-  /** For paid adapters: exact price text that must be confirmed, e.g. "GBP 10.00 per month + VAT". */
+  /** For paid adapters: the exact price text (amount, currency, tax, billing period) that must be confirmed. */
   price: string | null;
   network: string[];
   enabled: boolean;
@@ -32,7 +32,7 @@ export class AdapterRegistry {
     if (includeTestAdapters) {
       // Test fixtures for the cost gate only. They contain no integration and make no calls.
       this.adapters.push(
-        { id: 'test-paid-adapter', name: 'TEST ONLY: paid adapter (no integration)', capability: 'none', costModel: 'paid', price: 'GBP 10.00 per month + VAT, plus usage at GBP 0.01 per request', network: [], enabled: false, testOnly: true },
+        { id: 'test-paid-adapter', name: 'TEST ONLY: paid adapter (no integration)', capability: 'none', costModel: 'paid', price: 'SYNTHETIC TEST PRICE: 0.00 XXX per month (not a real price; XXX is the ISO code for no currency)', network: [], enabled: false, testOnly: true },
         { id: 'test-unknown-cost-adapter', name: 'TEST ONLY: unknown-cost adapter (no integration)', capability: 'none', costModel: 'unknown', price: null, network: [], enabled: false, testOnly: true },
       );
     }

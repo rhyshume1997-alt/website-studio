@@ -51,7 +51,7 @@ before(async () => {
   <a class="external" href="https://example.com/">Outside link</a>
   <section class="island">`);
   writeFileSync(pageFile, src);
-  writeFileSync(join(WORK, '.env'), 'SECRET_API_KEY=not-a-real-key-but-treated-as-one\n');
+  writeFileSync(join(WORK, '.env'), 'SYNTHETIC_SETTING=not-a-real-value\n');
   writeFileSync(join(RUN, 'netguard-service.log'), '');
   studio = await startStudio({ port: 0, dataDir: DATA, uiDir: join(REPO, 'ui/dist') });
   writeFileSync(join(DATA, 'netguard.log'), '');
@@ -68,7 +68,7 @@ before(async () => {
 
 after(async () => {
   writeFileSync(join(RUN, 'isolation-results.json'), JSON.stringify({
-    meta: { commit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() ?? 'git not available', dirtyFiles: spawnSync('git', ['status', '--porcelain'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() ?? 'git not available'.split('\n').filter(Boolean).length, node: process.version, platform: `${process.platform} ${process.arch}`, chromium: browser?.version(), viewport: '1700x1000, preview 1440', command: 'npm run test:isolation' },
+    meta: { commit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() ?? 'git not available', dirtyFiles: spawnSync('git', ['status', '--porcelain'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim().split('\n').filter(Boolean).length ?? 'git not available', node: process.version, platform: `${process.platform} ${process.arch}`, chromium: browser?.version(), viewport: '1700x1000, preview 1440', command: 'npm run test:isolation' },
     evidence,
   }, null, 2));
   await browser?.close();

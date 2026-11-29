@@ -29,7 +29,7 @@ Status: implemented for Phase 0 and Phase 1 on Astro 7.4.13. Commit references a
 1. When Studio starts a dev server, it writes a wrapper config into its own data folder: `.studio-data/run/<project>/astro.studio.config.mjs`. The wrapper imports the project's `astro.config` unchanged and adds `studioIntegration()`. Astro is started with `--config <path relative to the project>`, because Astro joins that value onto the project root.
 2. The integration adds a Vite plugin (`enforce: 'pre'`, `apply: 'serve'`) with a **`load`** hook for `.astro` files. Astro compiles in its own `transform` hook, so `load` is the step that happens before compilation.
 3. The plugin parses the file with `@astrojs/compiler-rs` `parse()`, the same parser Astro 7 uses. It inserts `data-ws-id="<file>:<offset>:<hash8>"` after each element's tag name. The offset is the position of `<` in the original file; `hash8` is the start of the file's SHA-256. Components get no attribute. React islands get an HTML comment marker, `<!--ws-island:ID-->`, placed before them.
-4. The integration does nothing when `command !== 'dev'`. Production builds use the project's own config, so there are zero Studio attributes (T2).
+4. In dev the integration also sends a Content-Security-Policy with every response (only this machine; violations reported to `/__website_studio/csp-report`). It does nothing when `command !== 'dev'`. Production builds use the project's own config, so there are zero Studio attributes (T2).
 5. On click, the bridge finds the nearest `[data-ws-id]`, or the island's marker comment, and sends the ID to the UI.
 6. The service parses the ID and checks the path is inside the approved root. It re-reads the file and checks the hash, so a stale preview is refused, then re-parses and finds the element whose tag starts at that offset. Parser offsets are checked against the source text (`<tag` must be at the offset) and anything else fails closed.
 
@@ -72,9 +72,18 @@ temporary edit (browser only) → propose (service, in memory) → diff shown �
 
 - **Temporary edits** (`ui/src/edit-session.ts`): a list with undo/redo. The bridge shows them as `!important` override rules (a token override on `:root`, or an override on the element's `data-ws-id`) and as text swaps. Files are untouched.
 - **Propose** (`src/core/changes.ts`): each typed operation becomes exact splices. The splices are applied to the file content with `magic-string`. The result must re-parse (Astro or postcss) or it is refused. One proposal per file, with a unified diff (`diff` package) and the base SHA-256.
-- **Apply**: re-read; if the hash differs, refuse with `stale_write` and write nothing. Else write a temp file in the same folder, fsync, and rename over the original (retried on Windows locks). Re-read to confirm the hash, then append to `changes.jsonl` with the line hunks.
+- **Apply** (serialised per file):
+  1. Re-read the file. If the hash differs, refuse with `stale_write`.
+  2. Journal the change as started in `changes.jsonl`.
+  3. Write a temp file in the same folder and fsync it.
+  4. Immediately before each rename attempt (including Windows lock retries), check the original's hash again.
+  5. Rename over the original.
+  6. Re-read to confirm, then journal the commit.
+
+  Interrupted saves are resolved from the file contents on the next history read.
+- **Impact** (`src/core/impact.ts`): each planned edit carries its scope (element, shared rule, global token), source locations, known affected elements across the project, breakpoint overrides, inherited source and explicit unknowns. Ambiguous sources are refused in `analyse()` (`styles.ts`).
 - **Verify**: the UI clears the temporary overrides, reloads the preview and finds the element again by its position in the page. It asks the bridge for computed values. Expected values are normalised by the browser itself, using a hidden probe element given the requested value. Fonts are checked with `document.fonts` (a face must be `loaded` and be the element's first family). The result is stored in `verifications.jsonl`.
-- **Revert**: the reverse of a logged change. Each hunk is located by its changed lines plus up to two lines of context, with less context if outside edits touched the surroundings. The changed lines must be found in exactly one place, or the revert is refused. The revert is itself a proposal with a diff.
+- **Revert**: the reverse of a logged change. Each hunk records its enclosing lines (nearest lines above with less indentation: the CSS rule, the parent element). A location is accepted only under the same enclosing lines, and only if it is the single best match by surrounding context; otherwise the revert is refused. The revert is itself a proposal with a diff.
 
 ## Data (files are the source of truth)
 
@@ -86,6 +95,7 @@ temporary edit (browser only) → propose (service, in memory) → diff shown �
 | `projects/<id>/changes.jsonl` | Change log: base and result hashes, summaries, hunks |
 | `projects/<id>/verifications.jsonl` | Browser checks after reload |
 | `security.jsonl` | Refused requests and rejected preview messages (redacted) |
+| `run/<id>/blocked-requests.jsonl` | Outside requests the preview's browser refused, as reported by the browser |
 | `netguard.log` | Any blocked non-local connection from a dev server (empty in all test runs) |
 | `run/<id>/astro.studio.config.mjs` | Generated wrapper config |
 | `prompts/*.json` | Imported prompts, stored inert |

@@ -154,7 +154,9 @@ test('a full Studio restart keeps projects and the change log; revert still work
   const firstSaved = before.find((c: any) => c.status === 'saved' && c.kind === 'edit');
   await call('POST', `/api/projects/${projectId}/changes/${firstSaved.id}/verification`, { ok: true, detail: 'recorded before restart' });
   const oldToken = studio.token;
+  const t0 = Date.now();
   await studio.close();
+  const closeMs = Date.now() - t0;
   await boot();
   const projects = (await call('GET', '/api/projects')).data.projects;
   const after = (await call('GET', `/api/projects/${projectId}/changes`)).data.changes;
@@ -163,7 +165,8 @@ test('a full Studio restart keeps projects and the change log; revert still work
   const applied = await call('POST', `/api/projects/${projectId}/proposals/${rev.data.proposal?.id}/apply`);
   const start = await call('POST', `/api/projects/${projectId}/dev/start`);
   await call('POST', `/api/projects/${projectId}/dev/stop`);
-  evidence.restart = { newSessionKey: studio.token !== oldToken, projectKept: projects.some((p: any) => p.id === projectId), changesBefore: before.length, changesAfter: after.length, keptStatus: kept?.status, keptVerification: kept?.verification?.detail, revertDiff: rev.data.proposal?.diff, revertApplied: applied.status, devStartAfterRestart: start.status, bareLfAfterRevert: bareLf(readFileSync(PAGE, 'utf8')) };
+  evidence.restart = { closeMs, newSessionKey: studio.token !== oldToken, projectKept: projects.some((p: any) => p.id === projectId), changesBefore: before.length, changesAfter: after.length, keptStatus: kept?.status, keptVerification: kept?.verification?.detail, revertDiff: rev.data.proposal?.diff, revertApplied: applied.status, devStartAfterRestart: start.status, bareLfAfterRevert: bareLf(readFileSync(PAGE, 'utf8')) };
+  assert.ok(closeMs < 5000, `Studio shut down in ${closeMs} ms`);
   assert.ok(studio.token !== oldToken);
   assert.ok(projects.some((p: any) => p.id === projectId));
   assert.equal(after.length, before.length);

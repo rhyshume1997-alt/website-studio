@@ -153,7 +153,7 @@ after(async () => {
   const meta = {
     run: RUN.slice(REPO.length + 1),
     commit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() ?? 'git not available',
-    dirtyFiles: spawnSync('git', ['status', '--porcelain'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() ?? 'git not available'.split('\n').filter(Boolean).length,
+    dirtyFiles: spawnSync('git', ['status', '--porcelain'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim().split('\n').filter(Boolean).length ?? 'git not available',
     node: process.version,
     platform: `${process.platform} ${process.arch}`,
     astro: JSON.parse(readFileSync(join(WORK, 'node_modules/astro/package.json'), 'utf8')).version,

@@ -178,3 +178,12 @@ test('device presets, breakpoint option, E key, dark theme and no console errors
   assert.ok(theme === 'dark' || theme === 'light');
   assert.deepEqual(consoleProblems, []);
 });
+
+test('emergency stop stops the dev server', async () => {
+  const devPort = Number(new URL((await page.locator('iframe[title="Live site preview"]').getAttribute('src'))!).port);
+  await page.getByRole('button', { name: 'Emergency stop' }).click();
+  await page.waitForSelector('.status-stopped', { timeout: 15_000 });
+  const stillListening = await fetch(`http://127.0.0.1:${devPort}/`).then(() => true).catch(() => false);
+  evidence.emergencyStop = { devPort, statusText: await page.locator('.status').textContent(), stillListening };
+  assert.equal(stillListening, false);
+});

@@ -120,6 +120,10 @@ test('vertical slice: open fixture, click the button, change colour and padding,
   assert.equal(diffs.length, 2);
   assert.ok(diffs.some((d) => d.includes('src/styles/tokens.css') && d.includes('-  --color-brand: #1d4ed8;') && d.includes('+  --color-brand: #0f766e;')));
   assert.ok(diffs.some((d) => d.includes('src/pages/index.astro') && d.includes('-    padding: 0.75rem 1.25rem;') && d.includes('+    padding: 1rem 2rem;')));
+  const impacts = await page.locator('.impact').allTextContents();
+  evidence.impactsShown = impacts;
+  assert.ok(impacts.some((t) => /Global design token --color-brand/.test(t) && /<a\.btn> src\/pages\/index\.astro:18/.test(t)), impacts.join('\n'));
+  assert.ok(impacts.some((t) => /Shared CSS rule "\.btn".*One known element uses this rule/.test(t)), impacts.join('\n'));
   await page.screenshot({ path: join(RUN, '03-diff.png') });
 
   // 6. Approve: written, reloaded, verified in the browser.
@@ -177,6 +181,30 @@ test('device presets, breakpoint option, E key, dark theme and no console errors
   assert.equal(browsePressed, 'true');
   assert.ok(theme === 'dark' || theme === 'light');
   assert.deepEqual(consoleProblems, []);
+});
+
+test('impact is shown before approval; partly unknown impact needs an explicit tick before Approve', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  await page.getByRole('button', { name: '1440', exact: true }).click();
+  await frame.locator('h1').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<h1>');
+  await page.getByLabel('font-size', { exact: true }).fill('3rem');
+  await page.getByLabel('font-size', { exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForSelector('.impact');
+  const impactText = await page.locator('.impact').first().textContent();
+  const approveDisabledBefore = await page.getByRole('button', { name: 'Approve and write' }).isDisabled();
+  await page.screenshot({ path: join(RUN, '07-impact-partial.png') });
+  await page.getByLabel(/I have read what Studio could not determine/).check();
+  const approveDisabledAfter = await page.getByRole('button', { name: 'Approve and write' }).isDisabled();
+  await page.getByRole('button', { name: 'Approve and write' }).click();
+  await page.waitForSelector('.notice-ok', { timeout: 60_000 });
+  evidence.partialImpact = { impactText, approveDisabledBefore, approveDisabledAfter, notice: await page.locator('.notice').textContent() };
+  assert.match(impactText ?? '', /Global design token --size-h1/);
+  assert.match(impactText ?? '', /Known affected elements:.*<h1> src\/pages\/contact\.astro.*<h1> src\/pages\/index\.astro|Known affected elements:.*<h1> src\/pages\/index\.astro.*<h1> src\/pages\/contact\.astro/);
+  assert.match(impactText ?? '', /Studio cannot determine the full impact:.*Counter\.tsx/);
+  assert.equal(approveDisabledBefore, true);
+  assert.equal(approveDisabledAfter, false);
 });
 
 test('emergency stop stops the dev server', async () => {

@@ -9,7 +9,7 @@ import { join, extname, resolve, relative, sep } from 'node:path';
 import { canonicalRoot, isInside, PathRefused } from '../core/paths.ts';
 import { ProjectFiles, detectAstroProject } from '../core/project.ts';
 import { inspect, planEdit, tokenUsage, EditRefused, type EditRequest } from '../core/styles.ts';
-import { ChangeStore, StaleWrite, type Proposal } from '../core/changes.ts';
+import { ChangeStore, StaleWrite, FileLocked, HistoryIncomplete, type Proposal } from '../core/changes.ts';
 import { buildHandoff } from '../core/handoff.ts';
 import { AdapterRegistry, PromptStore, GateRefused, SANDBOX_STATUS } from '../core/gates.ts';
 import { DevServer, commandFor } from './devserver.ts';
@@ -89,7 +89,7 @@ export async function startStudio(opts: StudioOptions) {
     appendFileSync(securityLog, line + '\n');
   };
 
-  const publicProposal = (p: Proposal) => ({ id: p.id, file: p.file, diff: p.diff, linesAdded: p.linesAdded, linesRemoved: p.linesRemoved, summaries: p.summaries, kind: p.kind, revertOf: p.revertOf, baseHash: p.baseHash, newHash: p.newHash });
+  const publicProposal = (p: Proposal) => ({ id: p.id, file: p.file, diff: p.diff, linesAdded: p.linesAdded, linesRemoved: p.linesRemoved, summaries: p.summaries, kind: p.kind, revertOf: p.revertOf, baseHash: p.baseHash, newHash: p.newHash, impacts: p.impacts });
 
   async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
     const type = req.headers['content-type'] ?? '';
@@ -212,13 +212,19 @@ export async function startStudio(opts: StudioOptions) {
     return { proposals: changesFor(p.id).propose(p.id, files, ops).map(publicProposal) };
   });
 
+  // Impact of one edit, before anything is proposed. Refuses (409) when the source is ambiguous.
+  route('POST', '/api/projects/:id/impact', ({ params, body }) => {
+    const op = planEdit(new ProjectFiles(project(params[0]).root), body.edit as EditRequest);
+    return { file: op.file, summary: op.summary, impact: op.impact };
+  });
+
   route('POST', '/api/projects/:id/proposals/:pid/apply', async ({ params }) => {
     const p = project(params[0]);
     const entry = await changesFor(p.id).apply(params[1], p.id, new ProjectFiles(p.root));
     return { change: entry };
   });
   route('POST', '/api/projects/:id/proposals/:pid/discard', ({ params }) => ({ discarded: changesFor(project(params[0]).id).discard(params[1]) }));
-  route('GET', '/api/projects/:id/changes', ({ params }) => ({ changes: changesFor(project(params[0]).id).history(params[0]) }));
+  route('GET', '/api/projects/:id/changes', ({ params }) => { const p = project(params[0]); return { changes: changesFor(p.id).history(p.id, new ProjectFiles(p.root)) }; });
   route('POST', '/api/projects/:id/changes/:cid/verification', ({ params, body }) => ({
     verification: changesFor(project(params[0]).id).recordVerification(params[0], params[1], body.ok === true, typeof body.detail === 'string' ? body.detail : ''),
   }));
@@ -327,6 +333,8 @@ export async function startStudio(opts: StudioOptions) {
     } catch (e) {
       if (e instanceof HttpError) { send(res, e.status, { error: e.message, code: e.code }); return; }
       if (e instanceof StaleWrite) { send(res, 409, { error: e.message, code: 'stale_write' }); return; }
+      if (e instanceof FileLocked) { send(res, 423, { error: e.message, code: 'file_locked' }); return; }
+      if (e instanceof HistoryIncomplete) { security('service', 'history-incomplete', { message: e.message.slice(0, 300) }); send(res, 500, { error: e.message, code: 'history_incomplete' }); return; }
       if (e instanceof EditRefused) { send(res, 409, { error: e.reason, code: 'refused' }); return; }
       if (e instanceof PathRefused) { security('service', 'path-refused', { message: e.message, path: url.pathname }); send(res, 403, { error: e.message, code: 'path_refused' }); return; }
       if (e instanceof GateRefused) { send(res, 403, { error: e.message, code: 'gate' }); return; }

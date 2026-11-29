@@ -5,7 +5,7 @@ import type { Overrides } from './preview-client.ts';
 // domPath lets Studio find the same element again after a reload, to verify the saved change.
 export type TempEdit =
   | { kind: 'text'; id: string; text: string; label: string; domPath?: number[] }
-  | { kind: 'style'; id: string; property: string; value: string; media: string | null; token: string | null; label: string; domPath?: number[] }
+  | { kind: 'style'; id: string; property: string; value: string; media: string | null; token: string | null; label: string; domPath?: number[]; previewIds?: string[] }
   | { kind: 'prop'; id: string; prop: string; value: string; label: string; domPath?: number[] };
 
 export class EditSession {
@@ -34,7 +34,8 @@ export class EditSession {
       if (e.kind === 'text') o.texts.push({ id: e.id, text: e.text });
       else if (e.kind === 'style') {
         if (e.token && !e.media) o.tokens.push({ name: e.token, value: e.value });
-        else o.rules.push({ id: e.id, prop: e.property, value: e.value, media: e.media });
+        // A rule edit is previewed on every element the rule is known to affect (D-012).
+        else for (const target of new Set([e.id, ...(e.previewIds ?? [])])) o.rules.push({ id: target, prop: e.property, value: e.value, media: e.media });
       }
       // Prop edits cannot be previewed without re-rendering the island; they show after Apply.
     }

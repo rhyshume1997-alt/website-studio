@@ -4,7 +4,7 @@
 import { realpathSync, existsSync, statSync, lstatSync } from 'node:fs';
 import { promises as fsp } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep, basename } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 
 export class PathRefused extends Error {
   readonly code = 'PATH_REFUSED';
@@ -58,12 +58,47 @@ export function toRel(root: string, abs: string): string {
   return relative(root, abs).split(sep).join('/');
 }
 
+/** The file on disk is no longer the version Studio checked. Nothing was replaced. */
+export class FileChangedError extends Error {
+  readonly code = 'FILE_CHANGED';
+}
+
+/** The file stayed locked by another program (Windows) for every retry. Nothing was replaced. */
+export class FileLockedError extends Error {
+  readonly code = 'FILE_LOCKED';
+}
+
 /**
- * Writes a file atomically: temp file in the same folder, flush, then rename over the target.
- * On Windows the rename can briefly fail if another process (editor, antivirus, the dev server's
- * watcher) has the file open, so it retries a few times before giving up.
+ * Test seams only. Production code passes nothing. They let tests make another writer act at an
+ * exact moment, or make a rename fail the way Windows does when a file is open elsewhere.
  */
-export async function atomicWrite(absPath: string, content: string): Promise<void> {
+export interface ReplaceHooks {
+  beforeAttempt?: (attempt: number) => Promise<void> | void;
+  rename?: (from: string, to: string) => Promise<void>;
+}
+
+const RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+function hashOf(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/**
+ * Replaces a file only if it still has the expected content hash.
+ *
+ * 1. The new content goes to a temp file in the same folder, flushed to disk.
+ * 2. Immediately before EVERY replace attempt (including each retry while Windows reports the file
+ *    as locked) the original is re-read and its hash compared. If it changed, the temp file is
+ *    removed and nothing is replaced.
+ * 3. The temp file is renamed over the original (an atomic replace on the same volume).
+ *
+ * Remaining gap, which no ordinary file API can close: another program could write to the file in
+ * the instant between the final hash check (step 2) and the rename (step 3), typically well under a
+ * millisecond. Its edit would then be replaced. Studio does not claim protection against
+ * independent writers during that instant; work on an isolated copy that only Studio edits
+ * (docs/ISOLATION.md).
+ */
+export async function replaceIfUnchanged(absPath: string, content: string, expectedHash: string, hooks: ReplaceHooks = {}): Promise<void> {
   const dir = dirname(absPath);
   const tmp = join(dir, `.${basename(absPath)}.ws-${randomBytes(6).toString('hex')}.tmp`);
   let mode: number | undefined;
@@ -75,18 +110,51 @@ export async function atomicWrite(absPath: string, content: string): Promise<voi
   } finally {
     await fh.close();
   }
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await fsp.rename(tmp, absPath);
-      return;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (attempt < 6 && (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')) {
-        await new Promise((r) => setTimeout(r, 40 * (attempt + 1)));
-        continue;
+  const rename = hooks.rename ?? ((a: string, b: string) => fsp.rename(a, b));
+  try {
+    for (let attempt = 0; ; attempt++) {
+      await hooks.beforeAttempt?.(attempt);
+      let current: string;
+      try { current = await fsp.readFile(absPath, 'utf8'); } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code && RETRYABLE.has(code) && attempt < 6) { await new Promise((r) => setTimeout(r, 40 * (attempt + 1))); continue; }
+        if (code && RETRYABLE.has(code)) throw new FileLockedError(`${basename(absPath)} is locked by another program. Nothing was written.`);
+        throw err;
       }
-      await fsp.rm(tmp, { force: true });
-      throw err;
+      if (hashOf(current) !== expectedHash) {
+        throw new FileChangedError(`${basename(absPath)} changed on disk while Studio was saving. Nothing was written.`);
+      }
+      try {
+        await rename(tmp, absPath);
+        return;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code && RETRYABLE.has(code)) {
+          if (attempt < 6) { await new Promise((r) => setTimeout(r, 40 * (attempt + 1))); continue; }
+          throw new FileLockedError(`${basename(absPath)} stayed locked by another program. Nothing was written.`);
+        }
+        throw err;
+      }
     }
+  } finally {
+    await fsp.rm(tmp, { force: true });
+  }
+}
+
+/** Serialises async work per file path, so two Studio saves to one file never overlap. */
+const fileQueues = new Map<string, Promise<unknown>>();
+export async function withFileLock<T>(absPath: string, fn: () => Promise<T>): Promise<T> {
+  const key = process.platform === 'win32' || process.platform === 'darwin' ? absPath.toLowerCase() : absPath;
+  const previous = fileQueues.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const mine = new Promise<void>((r) => { release = r; });
+  const chained = previous.then(() => mine);
+  fileQueues.set(key, chained);
+  await previous.catch(() => undefined);
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (fileQueues.get(key) === chained) fileQueues.delete(key);
   }
 }

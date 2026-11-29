@@ -6,11 +6,15 @@ import { api, session, hasToken, ApiError } from './api.ts';
 import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult } from './preview-client.ts';
 import { EditSession, type TempEdit } from './edit-session.ts';
 import type { Inspection, ResolvedProp } from '../../src/core/styles.ts';
+import type { Impact } from '../../src/core/impact.ts';
 
 interface Project { id: string; name: string; root: string; astroVersion: string; approvedCommand: string; approvedAt: string }
 interface DevState { status: string; previewOrigin: string | null; nonce: string | null; command: string | null; exitCode: number | null }
-interface ProposalView { id: string; file: string; diff: string; linesAdded: number; linesRemoved: number; summaries: string[]; kind: 'edit' | 'revert'; revertOf: string | null }
-interface ChangeView { id: string; time: string; kind: string; file: string; summaries: string[]; revertOf: string | null; verification?: { ok: boolean; time: string; detail: string } }
+interface ProposalView { id: string; file: string; diff: string; linesAdded: number; linesRemoved: number; summaries: string[]; kind: 'edit' | 'revert'; revertOf: string | null; impacts: Impact[] }
+interface ChangeView { id: string; time: string; kind: string; file: string; summaries: string[]; revertOf: string | null; status: string; statusDetail: string; verification?: { ok: boolean; time: string; detail: string } }
+const SAVED = (c: ChangeView) => c.status === 'saved' || c.status === 'saved-recovered';
+const STATUS_TEXT: Record<string, string> = { saved: 'saved', 'saved-recovered': 'saved (recovered)', 'not-saved': 'not saved', unknown: 'unknown', 'in-progress': 'saving...' };
+const SCOPE_TEXT: Record<string, string> = { element: 'One element', rule: 'Shared CSS rule', token: 'Global design token' };
 interface TreeItem { id: string; kind: string; tag: string; depth: number; text: string; cls: string }
 interface LogLine { time: string; stream: string; text: string }
 type Tab = 'changes' | 'log' | 'errors' | 'dev';
@@ -29,7 +33,7 @@ const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.tagNa
 function sourceText(r: ResolvedProp): string {
   if (r.token) return `token ${r.token.name} = ${r.token.value} · ${r.token.file}:${r.token.line}`;
   if (r.declared) return `${r.declared.selector}${r.declared.media ? ` @media ${r.declared.media}` : ''} · ${r.declared.file}:${r.declared.line}${r.declared.prop !== r.property ? ` (${r.declared.prop})` : ''}`;
-  if (r.inherited) return 'not set here (inherited)';
+  if (r.inherited) return `not set here (${r.inheritedFrom ?? 'inherited'})`;
   return 'not set';
 }
 function sourceValue(r: ResolvedProp): string { return r.token?.value ?? r.declared?.value ?? ''; }
@@ -60,6 +64,7 @@ export function App() {
   const [tokenInfo, setTokenInfo] = useState<{ token: string; users: { tag: string; text: string; selector: string }[]; locations: { file: string; line: number; selector: string; prop: string }[] } | null>(null);
   const [editsVersion, setEditsVersion] = useState(0);
   const [proposals, setProposals] = useState<ProposalView[]>([]);
+  const [ackPartial, setAckPartial] = useState(false);
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const [verify, setVerify] = useState<VerifyResult[] | null>(null);
@@ -207,6 +212,18 @@ export function App() {
 
   // ---------------------------------------------------------------- temporary edits
   const addEdit = async (e: TempEdit) => {
+    // Style edits: ask the service what this would really change before previewing it. Ambiguous
+    // sources are refused here, and rule edits are previewed on every affected element (D-012).
+    if (e.kind === 'style' && project) {
+      try {
+        const r = await api.post<{ impact: Impact }>(`/api/projects/${project.id}/impact`, { edit: { kind: 'style', id: e.id, property: e.property, value: e.value, media: e.media } });
+        if (r.impact.scope === 'rule') e = { ...e, previewIds: r.impact.elements.map((x) => x.id) };
+        e = { ...e, label: `${e.label} [${SCOPE_TEXT[r.impact.scope]}${r.impact.scope === 'element' ? '' : `, ${r.impact.elements.length} known element(s)`}${r.impact.certainty === 'partial' ? ', impact partly unknown' : ''}]` };
+      } catch (err) {
+        setNotice({ kind: 'error', text: `Not changed: ${(err as Error).message}` });
+        return;
+      }
+    }
     edits.add(e); setEditsVersion((v) => v + 1); setProposals([]); setVerify(null); setTab('changes');
     if (beforeRef.current) { beforeRef.current = false; setShowBefore(false); }
     await pushOverrides();
@@ -234,7 +251,7 @@ export function App() {
     setBusy('Preparing diff...'); setVerify(null);
     try {
       const r = await api.post<{ proposals: ProposalView[] }>(`/api/projects/${project.id}/propose`, { edits: edits.toRequests() });
-      setProposals(r.proposals); setTab('changes'); setNotice(null);
+      setProposals(r.proposals); setAckPartial(false); setTab('changes'); setNotice(null);
     } catch (e) { setNotice({ kind: 'error', text: (e as Error).message }); }
     finally { setBusy(''); }
   };
@@ -304,7 +321,7 @@ export function App() {
     if (!project) return;
     try {
       const r = await api.post<{ proposal: ProposalView }>(`/api/projects/${project.id}/changes/${c.id}/revert`);
-      setProposals([r.proposal]); setTab('changes');
+      setProposals([r.proposal]); setAckPartial(false); setTab('changes');
       setNotice({ kind: 'info', text: 'Review the revert diff below, then approve it.' });
     } catch (e) { setNotice({ kind: 'error', text: (e as Error).message }); }
   };
@@ -473,6 +490,7 @@ export function App() {
                             {usesToken && <button type="button" className="link" onClick={() => void showTokenUsers(r.token!.name)}>who uses {r.token!.name}?</button>}
                           </div>
                           {r.editable && <div className="target">Edits: {media ? `@media ${media} rule in the same stylesheet as the base rule` : r.target}</div>}
+                          {!media && r.overriddenAt.length > 0 && <div className="target warn-text">Overridden at: {r.overriddenAt.map((o) => `@media ${o.media} (${o.file}:${o.line})`).join('; ')}</div>}
                           {tokenInfo && tokenInfo.token === r.token?.name && !media && (
                             <div className="token-users">
                               <strong>{tokenInfo.users.length} element(s) on this page</strong> use {tokenInfo.token}:
@@ -531,12 +549,19 @@ export function App() {
                   <>
                     <div className="row-actions">
                       <strong>{proposals.length} file(s) will change</strong>
-                      <button type="button" className="primary" onClick={() => void approve()} disabled={!!busy}>Approve and write</button>
+                      <button type="button" className="primary" onClick={() => void approve()} disabled={!!busy || (proposals.some((p) => p.impacts.some((i) => i.certainty === 'partial')) && !ackPartial)}>Approve and write</button>
                       <button type="button" onClick={() => void discardProposals()}>Cancel</button>
                     </div>
+                    {proposals.some((p) => p.impacts.some((i) => i.certainty === 'partial')) && (
+                      <label className="ack">
+                        <input type="checkbox" checked={ackPartial} onChange={(e) => setAckPartial(e.target.checked)} />
+                        I have read what Studio could not determine below, and still want to write this change.
+                      </label>
+                    )}
                     {proposals.map((p) => (
                       <div key={p.id} className="diff-file">
                         <div className="diff-head"><code>{p.file}</code> <span className="ok-text">+{p.linesAdded}</span> <span className="error-text">-{p.linesRemoved}</span> <small>{p.summaries.join('; ')}</small></div>
+                        {p.impacts.map((imp, k) => <ImpactView key={k} impact={imp} />)}
                         <pre className="diff">{p.diff.split('\n').filter((l) => !l.startsWith('===')).map((l, i) => <span key={i} className={l.startsWith('+') && !l.startsWith('+++') ? 'add' : l.startsWith('-') && !l.startsWith('---') ? 'del' : l.startsWith('@@') ? 'hunk' : ''}>{l}{'\n'}</span>)}</pre>
                       </div>
                     ))}
@@ -548,16 +573,17 @@ export function App() {
           {tab === 'log' && (
             changes.length === 0 ? <p className="hint">No saved changes yet. The log is stored on disk and survives restarts.</p> : (
               <table className="log">
-                <thead><tr><th>When</th><th>What</th><th>File</th><th>Check</th><th /></tr></thead>
+                <thead><tr><th>When</th><th>What</th><th>File</th><th>Saved?</th><th>Check</th><th /></tr></thead>
                 <tbody>{changes.map((c) => {
-                  const reverted = changes.some((x) => x.revertOf === c.id);
+                  const reverted = changes.some((x) => x.revertOf === c.id && SAVED(x));
                   return (
                     <tr key={c.id}>
                       <td>{new Date(c.time).toLocaleString()}</td>
                       <td>{c.kind === 'revert' ? 'Revert: ' : ''}{c.summaries.join('; ').replace(/^Revert: /, '')}</td>
                       <td><code>{c.file}</code></td>
+                      <td><span className={SAVED(c) ? 'ok-text' : 'error-text'} title={c.statusDetail}>{STATUS_TEXT[c.status] ?? c.status}</span></td>
                       <td>{c.verification ? (c.verification.ok ? <span className="ok-text" title={c.verification.detail}>verified</span> : <span className="error-text" title={c.verification.detail}>not verified</span>) : <span className="hint">not checked</span>}</td>
-                      <td>{c.kind === 'edit' && !reverted ? <button type="button" onClick={() => void revert(c)}>Revert</button> : reverted ? <span className="hint">reverted</span> : null}</td>
+                      <td>{c.kind === 'edit' && SAVED(c) && !reverted ? <button type="button" onClick={() => void revert(c)}>Revert</button> : reverted ? <span className="hint">reverted</span> : null}</td>
                     </tr>
                   );
                 })}</tbody>
@@ -590,6 +616,18 @@ export function App() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function ImpactView({ impact }: { impact: Impact }) {
+  return (
+    <div className={`impact impact-${impact.certainty}`}>
+      <div><span className={`badge badge-${impact.scope === 'element' ? 'ok' : 'warn'}`}>{SCOPE_TEXT[impact.scope]}</span> {impact.summary}</div>
+      {impact.rules.length > 0 && <div><strong>Source locations:</strong> {impact.rules.map((r) => `${r.selector}${r.media ? ` @media ${r.media}` : ''} (${r.file}:${r.line})`).join('; ')}</div>}
+      {impact.elements.length > 0 && <div><strong>Known affected elements:</strong> {impact.elements.map((e) => `<${e.tag}${e.classes[0] ? '.' + e.classes[0] : ''}> ${e.file}:${e.line}${e.note ? ` (${e.note})` : ''}`).join('; ')}</div>}
+      {impact.notes.map((n, i) => <div key={i}>{n}</div>)}
+      {impact.unknowns.length > 0 && <div className="warn-text"><strong>Studio cannot determine the full impact:</strong><ul>{impact.unknowns.map((u, i) => <li key={i}>{u}</li>)}</ul></div>}
     </div>
   );
 }

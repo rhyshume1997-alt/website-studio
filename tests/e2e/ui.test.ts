@@ -181,12 +181,22 @@ test('device presets, breakpoint option, E key, dark theme and no console errors
   await page.getByRole('button', { name: 'Switch light or dark theme' }).click();
   const theme = await page.evaluate(() => document.documentElement.dataset.theme);
   await page.screenshot({ path: join(RUN, '06-mobile-dark.png') });
-  evidence.responsive = { iframeWidth, options, browsePressedAfterE: browsePressed, theme, consoleProblems };
+  // Documented exception (DECISIONS D-019): Chrome warns about any frame sandboxed with both
+  // allow-scripts and allow-same-origin, because a SAME-origin frame could remove its sandbox. The
+  // preview is a different origin (another port), so it cannot reach Studio's page; proven here.
+  const SANDBOX_ADVISORY = 'warning: An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute can escape its sandboxing.';
+  const previewFrame = (await (await page.$('iframe[title="Live site preview"]'))!.contentFrame())!;
+  const reachStudio = await previewFrame.evaluate(() => { try { return `reached: ${window.parent.document.title}`; } catch (e) { return `refused: ${(e as Error).name}`; } });
+  const removeSandbox = await previewFrame.evaluate(() => { try { window.frameElement?.removeAttribute('sandbox'); return window.frameElement ? 'frameElement visible' : 'frameElement hidden'; } catch (e) { return `refused: ${(e as Error).name}`; } });
+  const otherProblems = consoleProblems.filter((p) => p !== SANDBOX_ADVISORY);
+  evidence.responsive = { iframeWidth, options, browsePressedAfterE: browsePressed, theme, consoleProblems, documentedException: SANDBOX_ADVISORY, previewReachingStudioPage: reachStudio, previewRemovingItsSandbox: removeSandbox };
   assert.equal(iframeWidth, 390);
   assert.deepEqual(options, ['All screen sizes', 'Only up to 390px wide']);
   assert.equal(browsePressed, 'true');
   assert.ok(theme === 'dark' || theme === 'light');
-  assert.deepEqual(consoleProblems, []);
+  assert.match(reachStudio, /^refused: SecurityError/);
+  assert.equal(removeSandbox, 'frameElement hidden', 'a cross-origin frame cannot see its own frame element, so cannot remove the sandbox');
+  assert.deepEqual(otherProblems, [], 'no other console errors or warnings');
 });
 
 test('impact is shown before approval; partly unknown impact needs an explicit tick before Approve', async () => {

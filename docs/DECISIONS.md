@@ -254,3 +254,22 @@ Findings appear on screen and in logs, so they never repeat matched values. Quot
    - No source check was relaxed.
 
 **Approval:** awaiting independent review and the owner.
+
+## D-025 Owner acceptance: first experimental release (v0.1.0)
+
+**Accepted by the owner on 30 Nov 2026**, after the independent review (technical verdict: MERGE).
+
+- Phase 0 and Phase 1 are accepted as the first experimental release of Website Studio.
+- **D-023 and D-024 are approved**, including controlled CSS rule creation, variant editing, browser confirmation and declaration-level revert.
+- **Windows remains untested.** Client websites must only be edited in isolated copies (ISOLATION.md).
+
+**Release record:**
+- PR #1 was merged into `main` at the reviewed head `da5ae109d8a01ff26a8ea85f6e8b15005a76e7f6`, giving merge commit `7aaacc1c3d137ff392175f3b23ba5fbbfb8af609`.
+- The merged tree is identical to the reviewed tree.
+- The full automated suite was run on `7aaacc1` with a clean tree, Node 22.23.5 and Chromium 158 (Playwright 1.63.0). Results: typecheck, licences and UI build pass; unit 77, Phase 0 16, end-to-end 15, isolation 4, platform 6; 0 failures. Windows: NOT RUN.
+- Tag `v0.1.0` (annotated) is to be placed on `7aaacc1`. This session could not push it (the session may only push its working branch), so the owner publishes the tag.
+- This entry is recorded after the merge, so that the merged head stayed exactly the reviewed one.
+- No release package is published. Nothing is deployed.
+- The client repository was not modified. Its branches had changed on GitHub before the merge; they were left as they are.
+
+Phase 2 needs its own approved implementation brief.

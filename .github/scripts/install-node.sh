@@ -17,7 +17,8 @@ if [ -z "$expected" ]; then echo "No committed checksum for $file" >&2; exit 2; 
 dest="${RUNNER_TEMP:?}/node"
 mkdir -p "$dest"
 curl -fsSL --retry 3 --max-time 300 "https://nodejs.org/dist/v${version}/${file}" -o "$dest/$file"
-actual="$(sha256sum "$dest/$file" | awk '{ print $1 }')"
+# Read from standard input: Git Bash on Windows escapes backslash paths in sha256sum output.
+actual="$(sha256sum < "$dest/$file" | awk '{ print $1 }')"
 if [ "$actual" != "$expected" ]; then
   echo "Checksum mismatch for $file: expected $expected, got $actual. Refusing to use it." >&2
   exit 1

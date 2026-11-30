@@ -43,30 +43,33 @@ jobs:
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
       - name: Install Node (checksum verified)
+        id: node
         run: .github/scripts/install-node.sh "$NODE_VERSION" win-x64
       - name: Install dependencies (lockfiles, no install scripts)
+        id: deps
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           (cd fixtures/astro-basic && npm ci --ignore-scripts --no-audit --no-fund)
       - name: Install Chromium for the pinned Playwright version
+        id: browser
         run: npx playwright install chromium
       - name: Typecheck
         run: .github/scripts/run-suite.sh "Typecheck" typecheck
       - name: UI build
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.browser.outcome == 'success' }}
         run: .github/scripts/run-suite.sh "UI build" build:ui
       - name: Unit tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.browser.outcome == 'success' }}
         run: .github/scripts/run-suite.sh "Unit tests" test
       - name: Platform
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.browser.outcome == 'success' }}
         run: .github/scripts/run-suite.sh "Platform" test:platform
       - name: Phase 0 acceptance
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.browser.outcome == 'success' }}
         run: .github/scripts/run-suite.sh "Phase 0 acceptance" test:phase0
       - name: End-to-end
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.browser.outcome == 'success' }}
         run: .github/scripts/run-suite.sh "End-to-end" test:e2e
       - name: Isolation
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.browser.outcome == 'success' }}
         run: .github/scripts/run-suite.sh "Isolation" test:isolation

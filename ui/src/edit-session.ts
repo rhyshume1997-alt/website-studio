@@ -5,7 +5,13 @@ import type { Overrides } from './preview-client.ts';
 // domPath lets Studio find the same element again after a reload, to verify the saved change.
 export type TempEdit =
   | { kind: 'text'; id: string; text: string; label: string; domPath?: number[] }
-  | { kind: 'style'; id: string; property: string; value: string; media: string | null; token: string | null; label: string; domPath?: number[]; previewIds?: string[] }
+  | { kind: 'style'; id: string; property: string; value: string; media: string | null; token: string | null; label: string; domPath?: number[]; previewIds?: string[];
+      /** Where the edit goes (token, variant, rule, new-rule); undefined = Studio's default. */
+      level?: string;
+      /** For a variant edit: the custom property previewed on the affected elements. */
+      previewProp?: string;
+      /** The browser's matched rules for the selected copy, sent so the service can confirm. */
+      observed?: unknown }
   | { kind: 'prop'; id: string; prop: string; value: string; label: string; domPath?: number[] };
 
 export class EditSession {
@@ -35,7 +41,7 @@ export class EditSession {
       else if (e.kind === 'style') {
         if (e.token && !e.media) o.tokens.push({ name: e.token, value: e.value });
         // A rule edit is previewed on every element the rule is known to affect (D-012).
-        else for (const target of new Set([e.id, ...(e.previewIds ?? [])])) o.rules.push({ id: target, prop: e.property, value: e.value, media: e.media });
+        else for (const target of new Set([e.id, ...(e.previewIds ?? [])])) o.rules.push({ id: target, prop: e.previewProp ?? e.property, value: e.value, media: e.media });
       }
       // Prop edits cannot be previewed without re-rendering the island; they show after Apply.
     }
@@ -46,6 +52,6 @@ export class EditSession {
     return this.effective().map((e) =>
       e.kind === 'text' ? { kind: 'text', id: e.id, text: e.text }
         : e.kind === 'prop' ? { kind: 'prop', id: e.id, prop: e.prop, value: e.value }
-          : { kind: 'style', id: e.id, property: e.property, value: e.value, media: e.media });
+          : { kind: 'style', id: e.id, property: e.property, value: e.value, media: e.media, ...(e.level && !e.media ? { level: e.level } : {}), ...(e.observed ? { observed: e.observed } : {}) });
   }
 }

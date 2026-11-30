@@ -296,8 +296,67 @@
     return out;
   }
 
+  // ---------------------------------------------------------------- matched rules (browser confirmation)
+  // For one element, the stylesheet rules the browser actually applies, per inspected property, so
+  // the service can check its source-side answer. Studio's own preview styles are skipped. Rules the
+  // service cannot compare (inside @supports/@layer/@container, unreadable sheets, inline styles)
+  // are still reported, so a disagreement makes the service refuse rather than guess.
+  const MATCH_PROPS = {
+    'color': [], 'background-color': ['background'], 'font-family': ['font'], 'font-size': ['font'], 'font-weight': ['font'],
+    'line-height': ['font'], 'padding': [], 'margin': [], 'gap': [], 'display': [], 'width': [], 'max-width': [], 'border-radius': [],
+  };
+  function matchRules(el) {
+    const rules = {};
+    for (const p of Object.keys(MATCH_PROPS)) rules[p] = [];
+    const sets = (style) => {
+      const out = [];
+      for (const p of Object.keys(MATCH_PROPS)) {
+        for (const q of [p].concat(MATCH_PROPS[p])) {
+          const v = style.getPropertyValue(q);
+          if (v) { out.push({ p, q, v: v.slice(0, 300), important: style.getPropertyPriority(q) === 'important' }); break; }
+        }
+      }
+      return out;
+    };
+    const add = (file, selector, media, style) => {
+      for (const x of sets(style)) if (rules[x.p].length < 200) rules[x.p].push({ file: file ? String(file).slice(0, 600) : null, selector: String(selector).slice(0, 600), media: media ? String(media).slice(0, 200) : null, prop: x.q, value: x.v, important: x.important });
+    };
+    const walk = (list, file, media, wrap) => {
+      for (const r of Array.from(list)) {
+        if (r instanceof CSSStyleRule) {
+          let hit = false;
+          try { hit = el.matches(r.selectorText); } catch { hit = false; }
+          if (hit) add(file, wrap ? wrap + ' ' + r.selectorText : r.selectorText, media, r.style);
+        } else if (r instanceof CSSMediaRule) {
+          const top = !media && !wrap;
+          walk(r.cssRules, file, top ? r.media.mediaText : media, top ? wrap : wrap + '@media ' + r.media.mediaText);
+        } else if (r instanceof CSSImportRule) {
+          if (r.styleSheet) walkSheet(r.styleSheet, r.href ? new URL(r.href, location.href).pathname : file);
+        } else if (r.cssRules) {
+          walk(r.cssRules, file, media, (wrap ? wrap + ' ' : '') + String(r.cssText).split('{')[0].trim().slice(0, 100));
+        }
+      }
+    };
+    let unreadable = 0;
+    const walkSheet = (sheet, file) => {
+      let list = null;
+      try { list = sheet.cssRules; } catch { list = null; }
+      if (!list) { unreadable++; return; }
+      walk(list, file, null, '');
+    };
+    for (const sheet of Array.from(document.styleSheets)) {
+      const owner = sheet.ownerNode;
+      if (owner === styleEl) continue;
+      const file = (owner && owner.dataset && owner.dataset.viteDevId) || (sheet.href ? new URL(sheet.href).pathname : null);
+      walkSheet(sheet, file);
+    }
+    if (el.style && el.style.length) add(null, 'style attribute', null, el.style);
+    const classes = Array.from(el.classList).filter((c) => !/^astro-/.test(c)).slice(0, 100).map((c) => c.slice(0, 100));
+    return { classes, rules, unreadable };
+  }
+
   // ---------------------------------------------------------------- incoming messages
-  const TYPES = new Set(['mode', 'overrides', 'select', 'verify', 'token-users', 'tree', 'query', 'find']);
+  const TYPES = new Set(['mode', 'overrides', 'select', 'verify', 'token-users', 'tree', 'query', 'find', 'match-rules']);
   addEventListener('message', async (e) => {
     if (e.source !== window.parent || e.origin !== ORIGIN) return;
     const m = e.data;
@@ -329,6 +388,13 @@
         const el = ok ? byPath(m.domPath) : null;
         const t = el ? targetOf(el) : null;
         reply('find-result', { item: t && t.el === el && t.id ? describe(t) : null });
+        break;
+      }
+      case 'match-rules': {
+        // The exact copy the user selected (loops render one source element many times).
+        const okPath = Array.isArray(m.domPath) && m.domPath.length <= 60 && m.domPath.every((x) => Number.isInteger(x) && x >= 0 && x < 10000);
+        const el = okPath && typeof m.id === 'string' ? byPath(m.domPath) : null;
+        reply('match-rules-result', { observed: el && el.getAttribute(ID_ATTR) === m.id ? matchRules(el) : null });
         break;
       }
       case 'query': {

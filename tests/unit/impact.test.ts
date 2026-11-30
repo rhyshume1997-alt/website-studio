@@ -56,16 +56,28 @@ test('shared CSS rule: lists every element using it, not just the selected one',
   assert.match(op.impact.summary, /Shared CSS rule "\.btn".*2 known elements use this rule/);
 });
 
-test('duplicate token definitions (another selector, or inside @media) are refused, with every location listed', () => {
+test('duplicate token definitions: the definition that applies here is edited, the others are listed and unchanged', () => {
   const tokens = rd('src/styles/tokens.css');
   wr('src/styles/tokens.css', `${tokens}\n[data-theme="dark"] {\n  --color-brand: #93c5fd;\n}\n`);
-  assert.throws(() => style(id('a', 'btn'), 'background-color', '#000000'), (e: unknown) => e instanceof EditRefused && /defined in 2 places.*tokens\.css:9.*\[data-theme="dark"\]/.test((e as Error).message));
-  const r = inspect(files, id('a', 'btn')).styles['background-color'];
-  assert.equal(r.editable, false);
-  assert.match(r.ambiguity ?? '', /defined in 2 places/);
+  // Nothing has data-theme, so the :root value applies to the button.
+  const op = style(id('a', 'btn'), 'background-color', '#000000');
+  assert.equal(op.impact.scope, 'token');
+  assert.equal(op.file, 'src/styles/tokens.css');
+  assert.match(rd('src/styles/tokens.css').slice(op.splices[0].start - 16, op.splices[0].end), /--color-brand: #1d4ed8/);
+  assert.ok(op.impact.notes.some((n) => /also set by "\[data-theme="dark"\]" \(src\/styles\/tokens\.css:\d+\); those values are not changed/.test(n)), op.impact.notes.join('\n'));
+  // Editing a token by name (no element) is still refused when it has more than one definition.
   assert.throws(() => planEdit(files, { kind: 'token', file: 'src/styles/tokens.css', name: '--color-brand', value: '#000' }), /defined in 2 places/);
+  // With data-theme on <html>, the themed definition applies, and is offered as a variant, not the palette token.
+  wr('src/layouts/Base.astro', rd('src/layouts/Base.astro').replace('<html lang="en-GB">', '<html lang="en-GB" data-theme="dark">'));
+  const r = inspect(files, id('a', 'btn')).styles['background-color'];
+  assert.equal(r.editable, true, r.reason);
+  assert.equal(r.levels[0].key, 'variant');
+  assert.match(r.levels[0].selector, /data-theme/);
+  // Inside @media: the base value is edited and the breakpoint value is named as not changed.
+  wr('src/layouts/Base.astro', rd('src/layouts/Base.astro').replace(' data-theme="dark"', ''));
   wr('src/styles/tokens.css', `${tokens}\n@media (max-width: 600px) {\n  :root {\n    --color-brand: #000000;\n  }\n}\n`);
-  assert.throws(() => style(id('a', 'btn'), 'background-color', '#111111'), /defined in 2 places.*@media \(max-width: 600px\)/);
+  const op2 = style(id('a', 'btn'), 'background-color', '#111111');
+  assert.ok(op2.impact.notes.some((n) => /also set by ":root" @media \(max-width: 600px\)/.test(n)), op2.impact.notes.join('\n'));
 });
 
 test('overlapping selectors with a clear winner: allowed, and the losing rule is not edited', () => {
@@ -84,18 +96,18 @@ test('overlapping selectors with equal priority in different stylesheets: refuse
 });
 
 test('a rule Studio cannot evaluate that might win: refused', () => {
-  wr('src/styles/global.css', `${rd('src/styles/global.css')}\n[data-mode] .btn {\n  padding: 1px;\n}\n`);
-  assert.throws(() => style(id('a', 'btn'), 'padding', '2px'), /cannot fully evaluate may also set padding: "\[data-mode\] \.btn"/);
+  wr('src/styles/global.css', `${rd('src/styles/global.css')}\n.btn:nth-child(3) {\n  padding: 1px;\n}\n`);
+  assert.throws(() => style(id('a', 'btn'), 'padding', '2px'), /cannot fully evaluate may also set padding: "\.btn:nth-child\(3\)"/);
 });
 
 test('inherited style: says where it is inherited from and that only the class rule changes', () => {
   const r = inspect(files, id('p', 'lede')).styles.color;
   assert.equal(r.inherited, true);
-  assert.match(r.inheritedFrom ?? '', /inherited from "body" \(src\/styles\/global\.css:\d+\)/);
+  assert.match(r.inheritedFrom ?? '', /inherited from <body> via "body" \(src\/styles\/global\.css:\d+\)/);
   const op = style(id('p', 'lede'), 'color', '#333333');
   assert.equal(op.impact.scope, 'rule');
   assert.deepEqual(op.impact.elements.map((e) => e.classes[0]), ['lede']);
-  assert.ok(op.impact.notes.some((n) => /Currently inherited from "body"/.test(n)));
+  assert.ok(op.impact.notes.some((n) => /Currently inherited from <body> via "body"/.test(n)));
 });
 
 test('breakpoint overrides: a base edit says where it is overridden; a breakpoint edit says it only applies there', async () => {
@@ -110,11 +122,20 @@ test('breakpoint overrides: a base edit says where it is overridden; a breakpoin
   assert.ok(base.impact.notes.some((n) => /overridden at some screen widths/.test(n)));
 });
 
-test('computed classes: style edits refused, because Studio cannot tell which rules apply', () => {
-  wr(PAGE, rd(PAGE).replace('<p class="lede">', '<p class={"lede"}>'));
+test('computed classes: style edits refused when the class comes from a variable', () => {
+  wr(PAGE, rd(PAGE).replace('const showNotice = true;', 'const showNotice = true;\nconst ledeClass = "lede";').replace('<p class="lede">', '<p class={ledeClass}>'));
   const idx = indexAstro(rd(PAGE));
   const el = idx.elements.find((e) => e.tag === 'p' && e.attrs.some((a) => a.name === 'class' && a.kind === 'expression'))!;
   assert.throws(() => style(makeId(PAGE, el.offset, idx.hash8), 'color', 'red'), /computed by code/);
+});
+
+test('class written as a literal expression is followed (class={"lede"})', () => {
+  wr(PAGE, rd(PAGE).replace('<p class="lede">', '<p class={"lede"}>'));
+  const idx = indexAstro(rd(PAGE));
+  const el = idx.elements.find((e) => e.tag === 'p' && e.attrs.some((a) => a.name === 'class' && a.kind === 'expression'))!;
+  assert.deepEqual(el.classes, ['lede']);
+  const op = style(makeId(PAGE, el.offset, idx.hash8), 'color', 'red');
+  assert.equal(op.impact.scope, 'rule');
 });
 
 test('text and prop edits are scoped to one element', () => {

@@ -223,6 +223,31 @@ test('impact is shown before approval; partly unknown impact needs an explicit t
   assert.equal(approveDisabledAfter, false);
 });
 
+test('browser confirmation: the real browser\'s matched rules are sent, and a rule only the browser sees makes Studio refuse', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const sent: Record<string, unknown>[] = [];
+  const onReq = (r: import('playwright').Request) => { if (r.url().endsWith('/inspect') && r.method() === 'POST') { try { sent.push(JSON.parse(r.postData() ?? '{}')); } catch { /* ignore */ } } };
+  page.on('request', onReq);
+  await frame.locator('section.hero h1').click();
+  await page.waitForFunction(() => document.querySelector('.where code')?.textContent?.endsWith(':16'));
+  const observed = sent.at(-1)?.observed as { classes: string[]; rules: Record<string, { file: string; selector: string }[]> } | undefined;
+  evidence.observedForHeading = observed;
+  assert.ok(observed, 'the inspect request carries the browser observation');
+  assert.ok(observed.rules['font-size'].some((r) => r.selector === 'h1' && /src\/styles\/global\.css$/.test(r.file)), JSON.stringify(observed.rules['font-size']));
+  assert.equal(await page.getByLabel('font-size', { exact: true }).count(), 1, 'agreement: font-size is editable');
+  // A script adds a style rule the source files don't contain (as CSS-in-JS would).
+  await frame.locator('body').evaluate(() => { const st = document.createElement('style'); st.textContent = 'section.hero h1 { font-size: 10px; }'; document.head.appendChild(st); });
+  await frame.locator('section.hero p.lede').click();
+  await frame.locator('section.hero h1').click();
+  await page.waitForFunction(() => /browser applies a rule/.test(document.querySelector('.inspector')?.textContent ?? ''));
+  const reason = await page.locator('.prop-block', { hasText: 'font-size' }).locator('.hint').first().textContent();
+  evidence.refusalWhenBrowserDisagrees = reason;
+  assert.match(reason ?? '', /browser applies a rule Studio's source analysis did not find \("section\.hero h1"/);
+  assert.equal(await page.getByLabel('font-size', { exact: true }).count(), 0, 'not editable while source and browser disagree');
+  page.off('request', onReq);
+  await page.screenshot({ path: join(RUN, '06-browser-disagrees.png') });
+});
+
 test('emergency stop stops the dev server', async () => {
   const devPort = Number(new URL((await page.locator('iframe[title="Live site preview"]').getAttribute('src'))!).port);
   await page.getByRole('button', { name: 'Emergency stop' }).click();

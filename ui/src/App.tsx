@@ -3,9 +3,9 @@
 // and see it verified in the browser after reload. Only panels that work are shown.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, session, hasToken, ApiError } from './api.ts';
-import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult } from './preview-client.ts';
+import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules } from './preview-client.ts';
 import { EditSession, type TempEdit } from './edit-session.ts';
-import type { Inspection, ResolvedProp } from '../../src/core/styles.ts';
+import type { Inspection, ResolvedProp, EditLevel } from '../../src/core/styles.ts';
 import type { Impact } from '../../src/core/impact.ts';
 
 interface Project { id: string; name: string; root: string; astroVersion: string; approvedCommand: string; approvedAt: string }
@@ -36,7 +36,7 @@ function sourceText(r: ResolvedProp): string {
   if (r.inherited) return `not set here (${r.inheritedFrom ?? 'inherited'})`;
   return 'not set';
 }
-function sourceValue(r: ResolvedProp): string { return r.token?.value ?? r.declared?.value ?? ''; }
+function sourceValue(r: ResolvedProp, level?: EditLevel): string { return level ? (level.currentValue ?? '') : r.token?.value ?? r.declared?.value ?? ''; }
 function toHex(rgb: string): string {
   const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(rgb);
   return m ? '#' + [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, '0')).join('') : '#000000';
@@ -61,6 +61,9 @@ export function App() {
   const [excerpt, setExcerpt] = useState<{ file: string; startLine: number; lines: string[] } | null>(null);
   const [inspectError, setInspectError] = useState('');
   const [media, setMedia] = useState<string | null>(null);
+  // Chosen edit level per property for the selected element (token, variant, rule, new-rule).
+  const [levelChoice, setLevelChoice] = useState<Record<string, string>>({});
+  const observedRef = useRef<ObservedRules | null>(null);
   const [tokenInfo, setTokenInfo] = useState<{ token: string; users: { tag: string; text: string; selector: string }[]; locations: { file: string; line: number; selector: string; prop: string }[] } | null>(null);
   const [editsVersion, setEditsVersion] = useState(0);
   const [proposals, setProposals] = useState<ProposalView[]>([]);
@@ -151,9 +154,13 @@ export function App() {
 
   const inspectSelection = useCallback(async (s: Selected) => {
     setInspectError(''); setTokenInfo(null);
-    if (!s.id || !projectId) { setInspection(null); setExcerpt(null); return; }
+    if (!s.id || !projectId) { setInspection(null); setExcerpt(null); observedRef.current = null; return; }
     try {
-      const r = await api.post<{ inspection: Inspection; excerpt: { file: string; startLine: number; lines: string[] } }>(`/api/projects/${projectId}/inspect`, { id: s.id });
+      // Ask the real browser which rules it applies to this exact copy, so the service can confirm
+      // its source-side answer (and tell which copy of a loop was selected).
+      const observed = await clientRef.current?.matchRules(s.id, s.domPath).catch(() => null) ?? null;
+      observedRef.current = observed;
+      const r = await api.post<{ inspection: Inspection; excerpt: { file: string; startLine: number; lines: string[] } }>(`/api/projects/${projectId}/inspect`, { id: s.id, ...(observed ? { observed } : {}) });
       setInspection(r.inspection); setExcerpt(r.excerpt);
     } catch (e) { setInspection(null); setExcerpt(null); setInspectError((e as Error).message); }
   }, [projectId]);
@@ -176,7 +183,7 @@ export function App() {
         if (item) { setSelected(item); void inspectSelection(item); } else { setSelected(null); setInspection(null); }
       }
     };
-    c.onSelected = (s) => { selectedPathRef.current = s.domPath; setSelected(s); setMedia(null); void inspectSelection(s); };
+    c.onSelected = (s) => { selectedPathRef.current = s.domPath; setSelected(s); setMedia(null); setLevelChoice({}); void inspectSelection(s); };
     c.onBrowserError = (e) => setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `${e.message}${e.source ? ` (${e.source}${e.line ? `:${e.line}` : ''})` : ''}`, kind: 'browser' }]);
     c.onBlockedRequest = (b) => { const text = `Blocked outside request (${b.directive}): ${b.url || '(inline)'}`; setErrors((x) => (x.some((y) => y.text === text) ? x : [...x.slice(-199), { time: new Date().toLocaleTimeString(), text, kind: 'blocked' }])); };
     c.onRejected = (reason, detail) => {
@@ -226,7 +233,7 @@ export function App() {
     // sources are refused here, and rule edits are previewed on every affected element (D-012).
     if (e.kind === 'style' && project) {
       try {
-        const r = await api.post<{ impact: Impact }>(`/api/projects/${project.id}/impact`, { edit: { kind: 'style', id: e.id, property: e.property, value: e.value, media: e.media } });
+        const r = await api.post<{ impact: Impact }>(`/api/projects/${project.id}/impact`, { edit: { kind: 'style', id: e.id, property: e.property, value: e.value, media: e.media, ...(e.level && !e.media ? { level: e.level } : {}), ...(e.observed ? { observed: e.observed } : {}) } });
         if (r.impact.scope === 'rule') e = { ...e, previewIds: r.impact.elements.map((x) => x.id) };
         e = { ...e, label: `${e.label} [${SCOPE_TEXT[r.impact.scope]}${r.impact.scope === 'element' ? '' : `, ${r.impact.elements.length} known element(s)`}${r.impact.certainty === 'partial' ? ', impact partly unknown' : ''}]` };
       } catch (err) {
@@ -485,13 +492,14 @@ export function App() {
                       if (!r) return null;
                       const pendingEdit = pending.find((e) => e.kind === 'style' && e.id === selected.id && e.property === prop && e.media === media) as { value?: string } | undefined;
                       const usesToken = !!r.token && !media;
-                      const commit = (v: string) => addEdit({ kind: 'style', id: selected.id!, property: prop, value: v, media, token: usesToken ? r.token!.name : null, label: `${prop}${media ? ` @${media}` : ''} on <${selected.tag}>`, domPath: selected.domPath });
+                      const level = media ? undefined : r.levels.find((l) => l.key === (levelChoice[prop] ?? r.defaultLevel));
+                      const commit = (v: string) => addEdit({ kind: 'style', id: selected.id!, property: prop, value: v, media, token: level?.key === 'token' ? level.prop : null, level: level?.key, previewProp: level?.key === 'variant' ? level.prop : undefined, observed: observedRef.current ?? undefined, label: `${prop}${media ? ` @${media}` : ''}${level && level.key !== r.defaultLevel ? ` (${level.key})` : ''} on <${selected.tag}>`, domPath: selected.domPath });
                       return (
                         <div className="prop-block" key={prop}>
                           <div className="row">
                             <span className="prop">{prop}</span>
                             {r.editable
-                              ? <ValueInput key={`${selected.id}-${prop}-${media}-${editsVersion}-${pendingEdit?.value ?? sourceValue(r)}`} initial={pendingEdit?.value ?? sourceValue(r)} label={prop} onCommit={commit} />
+                              ? <ValueInput key={`${selected.id}-${prop}-${media}-${level?.key}-${editsVersion}-${pendingEdit?.value ?? sourceValue(r, level)}`} initial={pendingEdit?.value ?? sourceValue(r, level)} label={prop} onCommit={commit} />
                               : <span className="hint">{r.reason}</span>}
                             {r.editable && (prop === 'color' || prop === 'background-color') && <input type="color" aria-label={`Pick ${prop}`} value={toHex(selected.computed[prop] ?? '')} onChange={(e) => commit(e.target.value)} />}
                           </div>
@@ -499,7 +507,15 @@ export function App() {
                             <span title={r.target}>{sourceText(r)}</span> <span className="computed">now {selected.computed[prop] || '-'}</span>
                             {usesToken && <button type="button" className="link" onClick={() => void showTokenUsers(r.token!.name)}>who uses {r.token!.name}?</button>}
                           </div>
-                          {r.editable && <div className="target">Edits: {media ? `@media ${media} rule in the same stylesheet as the base rule` : r.target}</div>}
+                          {r.editable && !media && r.levels.length > 1 && (
+                            <div className="row level">
+                              <span className="prop">Change</span>
+                              <select value={level?.key ?? ''} onChange={(ev) => setLevelChoice((x) => ({ ...x, [prop]: ev.target.value }))} aria-label={`Where the ${prop} change goes`}>
+                                {r.levels.map((l) => <option key={l.key} value={l.key}>{l.label}</option>)}
+                              </select>
+                            </div>
+                          )}
+                          {r.editable && <div className="target">Edits: {media ? `@media ${media} rule in the same stylesheet as the base rule` : level ? `${level.label} · ${level.file}:${level.line}` : r.target}</div>}
                           {!media && r.overriddenAt.length > 0 && <div className="target warn-text">Overridden at: {r.overriddenAt.map((o) => `@media ${o.media} (${o.file}:${o.line})`).join('; ')}</div>}
                           {tokenInfo && tokenInfo.token === r.token?.name && !media && (
                             <div className="token-users">

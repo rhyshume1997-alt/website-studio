@@ -3,7 +3,8 @@
 // and what Studio could NOT determine. Unknowns are stated, never silently ignored.
 import { readFileSync, readdirSync, lstatSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { listRules, selectorMatches, tokenRefs, type ElementDesc, type RuleLoc } from './css.ts';
+import { listRules, tokenRefs, type RuleLoc } from './css.ts';
+import { contextOf, matchIn, withClasses, type Ctx } from './context.ts';
 import { lineOf, makeId, type ElementInfo, type AstroIndex } from './astro-source.ts';
 import { toRel } from './paths.ts';
 import type { ProjectFiles, SourceFile } from './project.ts';
@@ -70,8 +71,18 @@ export function projectModel(files: ProjectFiles): ProjectModel {
   return { root: files.root, sources, unreadableStyles, astro, scriptFiles: scriptFiles.sort() };
 }
 
-export const desc = (el: ElementInfo): ElementDesc => ({ tag: el.tag, classes: el.classes, id: el.idAttr });
-export const hasDynamicClass = (el: ElementInfo) => el.attrs.some((a) => (a.name === 'class' && a.kind !== 'string') || a.name === 'class:list' || a.kind === 'spread');
+/** True when Studio can't work out the element's possible class lists (a variable, call or spread). */
+export const hasDynamicClass = (el: ElementInfo) => el.classVariants === null;
+
+const ctxCache = new WeakMap<ProjectModel, Map<string, Ctx>>();
+export function ctxFor(model: ProjectModel, file: string, el: ElementInfo): Ctx {
+  let m = ctxCache.get(model);
+  if (!m) { m = new Map(); ctxCache.set(model, m); }
+  const key = `${file}:${el.offset}`;
+  let c = m.get(key);
+  if (!c) { c = contextOf(model.astro, file, el); m.set(key, c); }
+  return c;
+}
 
 function affected(file: SourceFile, index: AstroIndex, el: ElementInfo, note?: string): AffectedElement {
   return { id: makeId(file.rel, el.offset, index.hash8), file: file.rel, line: el.line, tag: el.tag, classes: el.classes, note: note ?? (el.context === 'repeated' ? 'repeated by a loop: every copy changes' : el.context === 'conditional' ? 'only shown when a condition is true' : undefined) };
@@ -81,25 +92,33 @@ export function locationOf(src: ProjectSource, rule: RuleLoc, declStart: number,
   return { file: src.file, line: lineOf(src.fileContent, src.base + declStart), selector: rule.selector, media: rule.media, prop, value, kind: src.kind };
 }
 
-/** Elements a rule applies to, judged from source. Unknowns are explained. */
+/** Elements a rule applies to, judged from source (through layouts and class variants). Unknowns are explained. */
 export function elementsForRule(model: ProjectModel, src: ProjectSource, rule: RuleLoc): { elements: AffectedElement[]; unknowns: string[] } {
   const elements: AffectedElement[] = [];
   const unknowns: string[] = [];
   const scopes = src.kind === 'scoped' ? model.astro.filter((a) => a.file.rel === src.file) : model.astro;
   const unsure: string[] = [];
+  const anyOf = (ctx: Ctx) => {
+    const rs = rule.selectors.map((s) => matchIn(s, src.kind, src.file, ctx));
+    return rs.includes('yes') ? 'yes' : rs.includes('unknown') ? 'unknown' : 'no';
+  };
   for (const { file, index } of scopes) {
     for (const el of index.elements) {
       if (el.isComponent || !el.taggable) continue;
-      const ancestors = el.ancestors.map((o) => index.byOffset.get(o)!).filter(Boolean).map(desc);
-      const results = rule.selectors.map((s) => selectorMatches(s, desc(el), ancestors, src.kind === 'scoped'));
-      if (results.includes('yes')) {
-        if (hasDynamicClass(el)) unsure.push(`<${el.tag}> at ${file.rel}:${el.line} (classes come from code)`);
-        else elements.push(affected(file, index, el));
-      } else if (results.includes('unknown') || (hasDynamicClass(el) && rule.selectors.some((sel) => /[.#\[]/.test(sel)))) {
-        // Either the selector can't be fully evaluated here, or the element's classes are computed
-        // by code and the rule targets classes or ids.
-        unsure.push(`<${el.tag}> at ${file.rel}:${el.line}`);
+      const ctx = ctxFor(model, file.rel, el);
+      const r = anyOf(ctx);
+      if (r === 'yes') { elements.push(affected(file, index, el)); continue; }
+      if (r === 'no') continue;
+      // Class-list variants: some copies may match and others not.
+      if (el.classVariants && el.classVariants.length > 1) {
+        const per = el.classVariants.map((v) => ({ v, r: anyOf(withClasses(ctx, v)) }));
+        if (per.every((p) => p.r === 'yes' || p.r === 'no') && per.some((p) => p.r === 'yes')) {
+          const which = per.filter((p) => p.r === 'yes').map((p) => `"${p.v.join(' ')}"`).join(' or ');
+          elements.push(affected(file, index, el, `only copies with class ${which}`));
+          continue;
+        }
       }
+      unsure.push(`<${el.tag}${el.classes[0] ? '.' + el.classes[0] : ''}> at ${file.rel}:${el.line}${hasDynamicClass(el) ? ' (classes come from code)' : ''}`);
     }
   }
   if (unsure.length) unknowns.push(`May also apply to ${unsure.length} element(s) Studio cannot evaluate fully: ${unsure.slice(0, 6).join(', ')}${unsure.length > 6 ? ', ...' : ''}`);

@@ -41,7 +41,13 @@ const SCHEMAS: Record<string, (m: Record<string, unknown>) => boolean> = {
   'tree-result': (m) => reqId(m) && Array.isArray(m.items) && m.items.length <= 2000,
   'query-result': (m) => reqId(m) && (m.item === null || isObj(m.item)),
   'find-result': (m) => reqId(m) && (m.item === null || isObj(m.item)),
+  'match-rules-result': (m) => reqId(m) && (m.observed === null || (isObj(m.observed) && Array.isArray(m.observed.classes) && m.observed.classes.length <= 100 && m.observed.classes.every((c) => isStr(c, 100))
+    && isObj(m.observed.rules) && Object.keys(m.observed.rules).length <= 40 && Object.values(m.observed.rules).every((l) => Array.isArray(l) && l.length <= 200 && l.every((r) => isObj(r) && isStrOrNull(r.file, 600) && isStr(r.selector, 600) && isStrOrNull(r.media, 200) && isStr(r.prop, 60) && isStr(r.value, 300) && typeof r.important === 'boolean'))
+    && isNum(m.observed.unreadable))),
 };
+
+/** What the browser matched for the selected copy of an element (see bridge.js matchRules). */
+export interface ObservedRules { classes: string[]; rules: Record<string, { file: string | null; selector: string; media: string | null; prop: string; value: string; important: boolean }[]>; unreadable: number }
 
 export class PreviewClient {
   private iframe: HTMLIFrameElement;
@@ -117,5 +123,7 @@ export class PreviewClient {
   tree() { return this.request<{ items: { id: string; kind: string; tag: string; depth: number; text: string; cls: string }[] }>('tree').then((r) => r.items); }
   /** Finds the element at the same place in the page structure, e.g. after a reload. */
   find(domPath: number[]) { return this.request<{ item: Selected | null }>('find', { domPath }).then((r) => r.item); }
+  /** The rules the browser applies to the exact copy at domPath, used to confirm Studio's source answer. */
+  matchRules(id: string, domPath: number[]) { return this.request<{ observed: ObservedRules | null }>('match-rules', { id, domPath }).then((r) => r.observed); }
   query(id: string) { return this.request<{ item: Selected | null }>('query', { id }).then((r) => r.item); }
 }

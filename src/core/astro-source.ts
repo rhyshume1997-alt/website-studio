@@ -57,8 +57,18 @@ export interface ElementInfo {
   context: Context;
   /** Offsets of ancestor elements in this file, nearest first. */
   ancestors: number[];
+  /** Offsets of every enclosing element AND component usage in this file, nearest first. */
+  outer: number[];
   text: TextStatus;
   taggable: boolean;
+  /** Every possible class set (one entry when the class list is static). null = can't tell. */
+  classVariants: string[][] | null;
+  /** Static attribute values as written (null = present without a value). */
+  attrMap: Record<string, string | null>;
+  /** Attributes whose value is computed by code. */
+  dynamicAttrs: string[];
+  hasSpread: boolean;
+  emptiness: 'empty' | 'not-empty' | 'unknown';
 }
 
 export interface StyleBlock {
@@ -196,10 +206,10 @@ export function indexAstro(source: string): AstroIndex {
     for (const c of childrenOf(n)) visitFrontmatter(c);
   };
 
-  const walk = (node: AstNode, ctx: Context, ancestors: number[], exprStack: AstNode[]) => {
+  const walk = (node: AstNode, ctx: Context, ancestors: number[], outer: number[]) => {
     if (node.type === 'AstroFrontmatter') { visitFrontmatter(node); return; }
     if (node.type === 'JSXElement') {
-      const info = describeElement(source, node, ctx, ancestors, imports);
+      const info = describeElement(source, node, ctx, ancestors, imports, outer);
       if (info) {
         elements.push(info);
         if (info.tag === 'style') {
@@ -214,7 +224,7 @@ export function indexAstro(source: string): AstroIndex {
         }
         if (info.tag === 'script') return;
         const nextAncestors = info.isComponent ? ancestors : [info.offset, ...ancestors];
-        for (const c of childrenOf(node)) walk(c, ctx, nextAncestors, exprStack);
+        for (const c of childrenOf(node)) walk(c, ctx, nextAncestors, [info.offset, ...outer]);
         return;
       }
     }
@@ -222,7 +232,7 @@ export function indexAstro(source: string): AstroIndex {
     if (node.type === 'CallExpression') nextCtx = 'repeated';
     else if ((node.type === 'LogicalExpression' || node.type === 'ConditionalExpression') && ctx !== 'repeated') nextCtx = 'conditional';
     else if (node.type === 'JSXExpressionContainer' && ctx === 'static') nextCtx = 'expression';
-    for (const c of childrenOf(node)) walk(c, nextCtx, ancestors, exprStack);
+    for (const c of childrenOf(node)) walk(c, nextCtx, ancestors, outer);
   };
 
   walk(ast, 'static', [], []);
@@ -230,7 +240,7 @@ export function indexAstro(source: string): AstroIndex {
   return { source, hash8: hashText(source).slice(0, 8), elements, byOffset, styles, imports, cssImports, diagnostics };
 }
 
-function describeElement(source: string, node: AstNode, ctx: Context, ancestors: number[], imports: Map<string, string>): ElementInfo | null {
+function describeElement(source: string, node: AstNode, ctx: Context, ancestors: number[], imports: Map<string, string>, outer: number[]): ElementInfo | null {
   const open = node.openingElement as AstNode | undefined;
   if (!open) return null;
   const nameNode = open.name as AstNode;
@@ -241,6 +251,7 @@ function describeElement(source: string, node: AstNode, ctx: Context, ancestors:
   }
   const isComponent = /^[A-Z]/.test(tag) || tag.includes('.');
   const attrs: AttrInfo[] = [];
+  const classNodes: { name: string; node: AstNode | null }[] = [];
   for (const a of (open.attributes as AstNode[]) ?? []) {
     if (a.type === 'JSXSpreadAttribute') {
       attrs.push({ name: '...', start: a.start, end: a.end, kind: 'spread', value: source.slice(a.start, a.end), valueStart: null, valueEnd: null, quote: null });
@@ -249,6 +260,7 @@ function describeElement(source: string, node: AstNode, ctx: Context, ancestors:
     const n = a.name as AstNode;
     const name = source.slice(n.start, n.end);
     const v = a.value as AstNode | null;
+    if (name === 'class' || name === 'class:list') classNodes.push({ name, node: v });
     if (!v) { attrs.push({ name, start: a.start, end: a.end, kind: 'boolean', value: null, valueStart: null, valueEnd: null, quote: null }); continue; }
     if (v.type === 'Literal' || v.type === 'StringLiteral') {
       const quote = source[v.start];
@@ -259,13 +271,32 @@ function describeElement(source: string, node: AstNode, ctx: Context, ancestors:
     }
     attrs.push({ name, start: a.start, end: a.end, kind: 'expression', value: source.slice(v.start, v.end), valueStart: v.start, valueEnd: v.end, quote: null });
   }
-  const classAttr = attrs.find((a) => a.name === 'class');
-  const classes = classAttr && classAttr.kind === 'string' && classAttr.value ? classAttr.value.split(/\s+/).filter(Boolean) : [];
+  const classVariants = isComponent ? [[]] : classVariantsOf(source, classNodes, attrs.some((a) => a.kind === 'spread'));
+  // Classes present in every variant.
+  const classes = classVariants ? classVariants.reduce((acc, v) => acc.filter((c) => v.includes(c)), classVariants[0] ?? []) : [];
+  const attrMap: Record<string, string | null> = {};
+  const dynamicAttrs: string[] = [];
+  for (const a of attrs) {
+    if (a.kind === 'spread' || a.name.includes(':')) continue;
+    const key = a.name.toLowerCase();
+    if (a.kind === 'string') attrMap[key] = decodeEntities(a.value ?? '');
+    else if (a.kind === 'boolean') attrMap[key] = null;
+    else dynamicAttrs.push(key);
+  }
   const idA = attrs.find((a) => a.name === 'id');
   const isIsland = isComponent && attrs.some((a) => a.name.startsWith('client:'));
   const { line, column } = lineCol(source, open.start);
+  const kids = childrenOf(node).filter((c) => c.type !== 'JSXOpeningElement' && c.type !== 'JSXClosingElement' && c.type !== 'JSXIdentifier');
+  const emptiness: ElementInfo['emptiness'] = kids.length === 0 ? 'empty'
+    : kids.some((c) => (c.type === 'JSXText' && source.slice(c.start, c.end).length > 0) || c.type === 'JSXElement') ? 'not-empty' : 'unknown';
   return {
     offset: open.start,
+    outer,
+    classVariants,
+    attrMap,
+    dynamicAttrs,
+    hasSpread: attrs.some((a) => a.kind === 'spread'),
+    emptiness,
     tag,
     isComponent,
     isIsland,
@@ -282,6 +313,113 @@ function describeElement(source: string, node: AstNode, ctx: Context, ancestors:
     text: textStatus(source, node, imports),
     taggable: !isComponent && !NEVER_TAG.has(tag),
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Possible class sets for class={...} and class:list={...}, worked out from the expression's
+// shape: string and template literals, `cond ? 'a' : 'b'`, `cond && 'a'`, '+' concatenation,
+// arrays and { name: cond } objects. Anything else (a variable, a function call) is unknown.
+
+const MAX_VARIANTS = 32;
+
+function cartesian(parts: string[][]): string[] | null {
+  let out = [''];
+  for (const p of parts) {
+    const next: string[] = [];
+    for (const a of out) for (const b of p) next.push(a + b);
+    if (next.length > MAX_VARIANTS) return null;
+    out = next;
+  }
+  return out;
+}
+
+function stringVariants(source: string, n: AstNode | undefined | null): string[] | null {
+  if (!n) return null;
+  switch (n.type) {
+    case 'Literal': case 'StringLiteral': {
+      const v = (n as { value?: unknown }).value;
+      return typeof v === 'string' || typeof v === 'number' ? [String(v)] : v === null || v === false || v === undefined ? [''] : null;
+    }
+    case 'TemplateLiteral': {
+      const quasis = n.quasis as (AstNode & { value: { cooked: string | null; raw: string } })[];
+      const exprs = n.expressions as AstNode[];
+      const parts: string[][] = [];
+      for (let i = 0; i < quasis.length; i++) {
+        parts.push([quasis[i].value.cooked ?? quasis[i].value.raw]);
+        if (i < exprs.length) { const v = stringVariants(source, exprs[i]); if (!v) return null; parts.push(v); }
+      }
+      return cartesian(parts);
+    }
+    case 'ConditionalExpression': {
+      const a = stringVariants(source, n.consequent as AstNode); const b = stringVariants(source, n.alternate as AstNode);
+      return a && b ? [...new Set([...a, ...b])] : null;
+    }
+    case 'LogicalExpression': {
+      if (n.operator !== '&&') return null;
+      const r = stringVariants(source, n.right as AstNode);
+      return r ? [...new Set(['', ...r])] : null;
+    }
+    case 'BinaryExpression': {
+      if (n.operator !== '+') return null;
+      const l = stringVariants(source, n.left as AstNode); const r = stringVariants(source, n.right as AstNode);
+      return l && r ? cartesian([l, r]) : null;
+    }
+    case 'ParenthesizedExpression': return stringVariants(source, n.expression as AstNode);
+    case 'JSXExpressionContainer': return stringVariants(source, n.expression as AstNode);
+    default: return null;
+  }
+}
+
+/** class:list items: each item contributes a list of possible class-token sets. */
+function listVariants(source: string, n: AstNode | undefined | null): string[][] | null {
+  if (!n) return null;
+  if (n.type === 'JSXExpressionContainer' || n.type === 'ParenthesizedExpression') return listVariants(source, n.expression as AstNode);
+  if (n.type === 'ArrayExpression') {
+    let acc: string[][] = [[]];
+    for (const el of (n.elements as AstNode[]) ?? []) {
+      const v = listVariants(source, el);
+      if (!v) return null;
+      const next: string[][] = [];
+      for (const a of acc) for (const b of v) next.push([...a, ...b]);
+      if (next.length > MAX_VARIANTS) return null;
+      acc = next;
+    }
+    return acc;
+  }
+  if (n.type === 'ObjectExpression') {
+    let acc: string[][] = [[]];
+    for (const p of (n.properties as AstNode[]) ?? []) {
+      if (p.type !== 'Property' || p.computed) return null;
+      const k = p.key as AstNode & { name?: string; value?: unknown };
+      const name = k.type === 'Identifier' ? k.name : typeof k.value === 'string' ? k.value : null;
+      if (!name) return null;
+      const val = p.value as AstNode & { value?: unknown };
+      const always = (val.type === 'Literal' && val.value === true);
+      const never = (val.type === 'Literal' && (val.value === false || val.value === null));
+      const options = always ? [[name]] : never ? [[]] : [[], [name]];
+      const next: string[][] = [];
+      for (const a of acc) for (const b of options) next.push([...a, ...b]);
+      if (next.length > MAX_VARIANTS) return null;
+      acc = next;
+    }
+    return acc;
+  }
+  const sv = stringVariants(source, n);
+  return sv ? sv.map((x) => x.split(/\s+/).filter(Boolean)) : null;
+}
+
+function classVariantsOf(source: string, nodes: { name: string; node: AstNode | null }[], hasSpread: boolean): string[][] | null {
+  if (hasSpread) return null;
+  let acc: string[][] = [[]];
+  for (const { name, node } of nodes) {
+    const v = name === 'class:list' ? listVariants(source, node) : node && (node.type === 'Literal' || node.type === 'StringLiteral') ? [String((node as { value?: unknown }).value ?? '').split(/\s+/).filter(Boolean)] : listVariants(source, node);
+    if (!v) return null;
+    const next: string[][] = [];
+    for (const a of acc) for (const b of v) next.push([...a, ...b]);
+    acc = next;
+  }
+  const uniq = new Map(acc.map((v) => { const set = [...new Set(v)].sort(); return [set.join(' '), set]; }));
+  return uniq.size > MAX_VARIANTS ? null : [...uniq.values()];
 }
 
 function containsJsx(n: AstNode): boolean {

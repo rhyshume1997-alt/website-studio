@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, sta
 import { join, extname, resolve, relative, sep } from 'node:path';
 import { canonicalRoot, isInside, PathRefused } from '../core/paths.ts';
 import { ProjectFiles, detectAstroProject } from '../core/project.ts';
-import { inspect, planEdit, tokenUsage, EditRefused, type EditRequest } from '../core/styles.ts';
+import { inspect, planEdit, tokenUsage, validObserved, EditRefused, type EditRequest } from '../core/styles.ts';
 import { ChangeStore, StaleWrite, FileLocked, HistoryIncomplete, type Proposal } from '../core/changes.ts';
 import { buildHandoff } from '../core/handoff.ts';
 import { AdapterRegistry, PromptStore, GateRefused, SANDBOX_STATUS } from '../core/gates.ts';
@@ -222,7 +222,8 @@ export async function startStudio(opts: StudioOptions) {
   route('POST', '/api/projects/:id/inspect', ({ params, body }) => {
     const p = project(params[0]);
     const files = new ProjectFiles(p.root);
-    const insp = inspect(files, str(body.id, 'id', 600));
+    // observed: the rules the preview browser matched for the selected copy (optional; validated).
+    const insp = inspect(files, str(body.id, 'id', 600), validObserved(body.observed));
     return { inspection: insp, excerpt: sourceExcerpt(files, insp.file, insp.line) };
   });
 

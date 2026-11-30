@@ -241,6 +241,8 @@ test('hover state: while the pointer rests on the element its hover rule decides
   evidence.hovered = hovered;
   assert.match(hovered, /Not changed: .*pointer or keyboard focus is on this element/);
   await page.mouse.move(2, 2);
-  const away = await tryEdit('color', '#fdfdfd');
-  assert.match(away, /Temporary change shown/);
+  // Retry in the same box (no Dismiss click: leaving the box would re-commit the old value).
+  await page.getByLabel('color', { exact: true }).fill('#fdfdfd');
+  await page.getByLabel('color', { exact: true }).press('Enter');
+  await page.waitForFunction(() => /Temporary change shown/.test(document.querySelector('.notice')?.textContent ?? ''), null, { timeout: 15_000 });
 });

@@ -1,0 +1,72 @@
+# Website Studio on GitHub's standard Windows runner (free for this public repository).
+# REPORTING ONLY: a separate workflow, so its result never decides the Linux checks. It is not a
+# required check until it passes and the owner decides. Passing here is automated evidence only;
+# Windows support is not claimed until the owner has run docs/WINDOWS-TESTING.md.
+# Same security settings as ci.yml: read-only token, no secrets, no third-party actions, anonymous
+# checkout, checksum-verified Node, no cache, no artifacts.
+name: CI (Windows, reporting)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 22.23.5
+  ASTRO_TELEMETRY_DISABLED: '1'
+  NO_COLOR: '1'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    name: All suites on Windows (reporting)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Check out the commit under test (anonymous)
+        run: |
+          git config --global core.autocrlf false
+          git init -q .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -c protocol.version=2 fetch -q --no-tags --depth=1 origin "${GITHUB_SHA}"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - name: Install Node (checksum verified)
+        run: .github/scripts/install-node.sh "$NODE_VERSION" win-x64
+      - name: Install dependencies (lockfiles, no install scripts)
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd fixtures/astro-basic && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Install Chromium for the pinned Playwright version
+        run: npx playwright install chromium
+      - name: Typecheck
+        run: .github/scripts/run-suite.sh "Typecheck" typecheck
+      - name: UI build
+        if: ${{ !cancelled() }}
+        run: .github/scripts/run-suite.sh "UI build" build:ui
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: .github/scripts/run-suite.sh "Unit tests" test
+      - name: Platform
+        if: ${{ !cancelled() }}
+        run: .github/scripts/run-suite.sh "Platform" test:platform
+      - name: Phase 0 acceptance
+        if: ${{ !cancelled() }}
+        run: .github/scripts/run-suite.sh "Phase 0 acceptance" test:phase0
+      - name: End-to-end
+        if: ${{ !cancelled() }}
+        run: .github/scripts/run-suite.sh "End-to-end" test:e2e
+      - name: Isolation
+        if: ${{ !cancelled() }}
+        run: .github/scripts/run-suite.sh "Isolation" test:isolation

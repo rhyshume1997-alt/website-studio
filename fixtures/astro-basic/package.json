@@ -1,0 +1,18 @@
+{
+  "name": "astro-basic-fixture",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Synthetic Astro 7 site used to prove Website Studio source editing. Not client work.",
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "test": "node --test tests/build.test.mjs"
+  },
+  "dependencies": {
+    "@astrojs/react": "7.1.9",
+    "astro": "7.4.13",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

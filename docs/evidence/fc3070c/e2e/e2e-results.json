@@ -1,0 +1,70 @@
+{
+  "meta": {
+    "commit": "fc3070c86227880fc2e569f2209014ff3ce697da",
+    "dirtyFiles": 0,
+    "node": "v22.23.5",
+    "platform": "linux x64",
+    "chromium": "158.0.8127.36",
+    "viewport": "1600x1000 @2x, preview 1440 wide",
+    "command": "npm run test:e2e"
+  },
+  "evidence": {
+    "tokenStrippedFromUrl": true,
+    "commandShownBeforeApproval": "(in /home/user/website-studio/test-artifacts/e2e-2026-11-29T14-09-02-784Z/astro-basic)\n/opt/node22/bin/node --import file:///home/user/website-studio/src/service/netguard.mjs /home/user/website-studio/test-artifacts/e2e-2026-11-29T14-09-02-784Z/astro-basic/node_modules/astro/bin/astro.mjs dev --config \"<Studio wrapper config, outside your repo>\" --host 127.0.0.1 --port \"<free port chosen at start>\" --ignore-lock",
+    "selectedSource": "src/pages/index.astro:18",
+    "colourSource": "token --color-brand = #1d4ed8 · src/styles/tokens.css:9 now rgb(29, 78, 216)who uses --color-brand?",
+    "temporaryPreview": {
+      "bg": "rgb(15, 118, 110)",
+      "padding": "16px 32px"
+    },
+    "beforeAfterToggle": {
+      "before": "rgb(29, 78, 216)"
+    },
+    "diffs": [
+      "src/styles/tokens.css +1 -1 Token --color-brand in src/styles/tokens.css--- a/src/styles/tokens.css\n+++ b/src/styles/tokens.css\n@@ -6,7 +6,7 @@\n }\n \n :root {\n-  --color-brand: #1d4ed8;\n+  --color-brand: #0f766e;\n   --color-brand-ink: #ffffff;\n   --color-text: #1f2933;\n   --color-surface: #f7f5f0;\n\n",
+      "src/pages/index.astro +1 -1 padding in \".btn\" (src/pages/index.astro:45)--- a/src/pages/index.astro\n+++ b/src/pages/index.astro\n@@ -42,7 +42,7 @@\n \n   .btn {\n     display: inline-block;\n-    padding: 0.75rem 1.25rem;\n+    padding: 1rem 2rem;\n     background: var(--color-brand);\n     color: var(--color-brand-ink);\n     border-radius: 6px;\n\n"
+    ],
+    "notice": "Saved to source and verified in the browser after reload.×",
+    "checks": [
+      "Verified: style background-color expected \"rgb(15, 118, 110)\", browser shows \"rgb(15, 118, 110)\"",
+      "Verified: style padding expected \"16px 32px\", browser shows \"16px 32px\""
+    ],
+    "elementTreeSample": [
+      "header.site-header Home Contact",
+      "nav Home Contact",
+      "a Home",
+      "a Contact",
+      "main Welcome to the fixture café A synthetic ",
+      "section.hero Welcome to the fixture café A synthetic ",
+      "h1 Welcome to the fixture café",
+      "p.lede A synthetic page for testing Website Stu",
+      "a.btn Book a visit",
+      "p.tagline Open Monday to Friday, 8am to 6pm.",
+      "section.cards Morning sessions Small groups, early sta",
+      "article.card Morning sessions Small groups, early sta"
+    ],
+    "fileHashes": {
+      "tokens": "b45ff119a76e00a892085907d4727f6beac11107ef10fdc2a3356885ee98771e",
+      "page": "ecc7e2b9667587d06b32c14f76c413d06358a2b3b8705bf4a45921f29114a596"
+    },
+    "changeLogAfterStudioReload": [
+      "11/29/2026, 2:09:07 PMpadding in \".btn\" (src/pages/index.astro:45)src/pages/index.astroverifiedRevert",
+      "11/29/2026, 2:09:07 PMToken --color-brand in src/styles/tokens.csssrc/styles/tokens.cssverifiedRevert"
+    ],
+    "responsive": {
+      "iframeWidth": 390,
+      "options": [
+        "All screen sizes",
+        "Only up to 390px wide"
+      ],
+      "browsePressedAfterE": "true",
+      "theme": "dark",
+      "consoleProblems": []
+    },
+    "emergencyStop": {
+      "devPort": 4321,
+      "statusText": "Dev server: stopped",
+      "stillListening": false
+    }
+  }
+}

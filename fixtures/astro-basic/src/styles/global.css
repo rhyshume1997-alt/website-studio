@@ -1,0 +1,17 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-body);
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+
+h1 {
+  font-family: var(--font-heading);
+  font-size: var(--size-h1);
+  line-height: 1.15;
+  margin: 0 0 1rem;
+}

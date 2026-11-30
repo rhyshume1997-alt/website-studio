@@ -1,0 +1,15 @@
+{
+  "_note": "Indirect packages outside the allowed licence list (MIT, Apache-2.0, BSD-2/3-Clause, ISC). All are free. None is chosen directly by Studio: they arrive with Astro 7.4.13 or Vite 8.4.0. Names ending in * cover every platform build of that package. NEEDS OWNER APPROVAL: see docs/DECISIONS.md D-010.",
+  "exceptions": {
+    "lightningcss": "MPL-2.0. CSS minifier used by Vite 8 (Studio UI build) and Astro (fixture). Used unmodified.",
+    "lightningcss-*": "MPL-2.0. Platform binaries of lightningcss (one is installed per machine).",
+    "@img/sharp-libvips-*": "LGPL-3.0-or-later. Image library binaries pulled in by Astro's optional image service. The fixture uses no images.",
+    "@img/sharp-win32-*": "Apache-2.0 AND LGPL-3.0-or-later. Windows sharp binaries.",
+    "@img/sharp-wasm32": "Apache-2.0 AND LGPL-3.0-or-later AND MIT. WebAssembly fallback of sharp.",
+    "common-ancestor-path": "BlueOak-1.0.0 (permissive). Astro dependency.",
+    "lru-cache": "BlueOak-1.0.0 (permissive). Astro dependency.",
+    "sax": "BlueOak-1.0.0 (permissive). Astro (svgo) dependency.",
+    "mdn-data": "CC0-1.0 (public domain dedication). CSS data used by svgo/css-tree.",
+    "tslib": "0BSD (zero-clause BSD, permissive). Astro dependency; also listed in Studio's lockfile as an optional peer."
+  }
+}

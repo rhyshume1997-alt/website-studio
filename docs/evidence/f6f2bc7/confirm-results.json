@@ -1,0 +1,29 @@
+{
+  "meta": {
+    "commit": "f6f2bc712eaf16d94de501e69a5fea7322b29b73",
+    "dirtyFiles": 0,
+    "node": "v22.23.5",
+    "platform": "linux x64",
+    "chromium": "158.0.8127.36",
+    "viewport": "1600x1000, preview 1440 (390 where stated)",
+    "command": "npm run test:e2e"
+  },
+  "evidence": {
+    "baseline": "Temporary change shown in the preview. Files are unchanged until you approve a diff.×",
+    "changedValue": "Not changed: the browser could not confirm that this is the declaration that decides padding here (stale: the browser has a different value for padding than the file). Nothing was changed.×",
+    "important": "Not changed: the browser could not confirm that this is the declaration that decides padding here (loses: at this preview width another declaration decides padding for this element (a more specific, later, !important or breakpoint rule)). Nothing was changed.×",
+    "specificity": "Not changed: the browser could not confirm that this is the declaration that decides padding here (loses: at this preview width another declaration decides padding for this element (a more specific, later, !important or breakpoint rule)). Nothing was changed.×",
+    "order": "Not changed: the browser could not confirm that this is the declaration that decides color here (stale: the browser has a different value for color than the file). Nothing was changed.×",
+    "responsiveWide": "Temporary change shown in the preview. Files are unchanged until you approve a diff.×",
+    "responsiveNarrowBase": "Not changed: the browser could not confirm that this is the declaration that decides padding here (loses: the pointer or keyboard focus is on this element, so its hover or focus style is showing. Move the pointer away from the preview and try again). Nothing was changed.×",
+    "responsiveNarrowMobile": "Not changed: the browser could not confirm that this is the declaration that decides padding here (loses: at this preview width another declaration decides padding for this element (a more specific, later, !important or breakpoint rule)). Nothing was changed.×",
+    "missingObservation": "style inputs withheld",
+    "staleConfirmation": "The browser confirmed a different declaration, or the stylesheet changed since it was checked. Select the element and make the change again.×",
+    "plainChipOptions": [
+      "Choose where the change goes…",
+      "Shared: add to \".chip\", which also changes the other copies of this element (1 element)"
+    ],
+    "altChipDefault": "Add border-radius to \".chip--alt\"",
+    "hovered": "Not changed: the browser could not confirm that this is the declaration that decides color here (loses: the pointer or keyboard focus is on this element, so its hover or focus style is showing. Move the pointer away from the preview and try again). Nothing was changed.×"
+  }
+}

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <title>Website Studio: Phase 0 test harness</title>
+    <style>
+      body { margin: 0; font: 13px system-ui, sans-serif; display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+      header { padding: 6px 10px; border-bottom: 1px solid #ccc; }
+      #frame-wrap { overflow: auto; background: #e5e5e5; display: flex; justify-content: center; }
+      iframe { border: 0; background: #fff; height: 100%; }
+    </style>
+  </head>
+  <body>
+    <header>Phase 0 test harness. Driven by automated tests; the real interface is index.html. <span id="status"></span></header>
+    <div id="frame-wrap"><iframe id="preview" title="Site preview" sandbox="allow-scripts allow-same-origin allow-forms allow-modals"></iframe></div>
+    <script type="module" src="/src/harness.ts"></script>
+  </body>
+</html>

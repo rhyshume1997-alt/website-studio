@@ -1,0 +1,127 @@
+
+> website-studio@0.1.0 test:phase0
+> node --test --test-timeout=300000 --test-concurrency=1 tests/phase0/phase0.test.ts
+
+TAP version 13
+# Subtest: T1 source tags on Astro 7: 10 of 10 sampled elements resolve to the exact tag start
+ok 1 - T1 source tags on Astro 7: 10 of 10 sampled elements resolve to the exact tag start
+  ---
+  duration_ms: 3784.393651
+  type: 'test'
+  ...
+# Subtest: T2 production stays clean: build has zero Studio attributes and no bridge
+ok 2 - T2 production stays clean: build has zero Studio attributes and no bridge
+  ---
+  duration_ms: 6956.595564
+  type: 'test'
+  ...
+# Subtest: T3 select the heading: file, line, tag h1, label "editable text"
+ok 3 - T3 select the heading: file, line, tag h1, label "editable text"
+  ---
+  duration_ms: 116.359606
+  type: 'test'
+  ...
+# Subtest: T4 change heading text: one-line diff, survives dev server restart and reload
+ok 4 - T4 change heading text: one-line diff, survives dev server restart and reload
+  ---
+  duration_ms: 4695.929359
+  type: 'test'
+  ...
+# Subtest: T5 change button colour via token: one line of tokens.css, users listed, verified
+ok 5 - T5 change button colour via token: one line of tokens.css, users listed, verified
+  ---
+  duration_ms: 920.285067
+  type: 'test'
+  ...
+# Subtest: T6 change button padding: one-line diff in the .btn rule, verified
+ok 6 - T6 change button padding: one-line diff in the .btn rule, verified
+  ---
+  duration_ms: 804.981338
+  type: 'test'
+  ...
+# Subtest: T7 change heading font and size: correct diff, font confirmed loaded with document.fonts
+ok 7 - T7 change heading font and size: correct diff, font confirmed loaded with document.fonts
+  ---
+  duration_ms: 874.741983
+  type: 'test'
+  ...
+# Subtest: T8 mobile-only override at 390px: adds one media query, 1440px unchanged
+ok 8 - T8 mobile-only override at 390px: adds one media query, 1440px unchanged
+  ---
+  duration_ms: 1331.176265
+  type: 'test'
+  ...
+# Subtest: T9 React island prop: label "Clicks" -> "Taps", only that attribute changes
+ok 9 - T9 React island prop: label "Clicks" -> "Taps", only that attribute changes
+  ---
+  duration_ms: 910.087658
+  type: 'test'
+  ...
+# Subtest: T10 temporary edits: 3 changes, files unchanged, undo 2, redo 1, preview matches
+ok 10 - T10 temporary edits: 3 changes, files unchanged, undo 2, redo 1, preview matches
+  ---
+  duration_ms: 51.196218
+  type: 'test'
+  ...
+# Subtest: T11 stale write: outside edit after Studio read the file; Apply refused; outside edit intact
+ok 11 - T11 stale write: outside edit after Studio read the file; Apply refused; outside edit intact
+  ---
+  duration_ms: 48.415757
+  type: 'test'
+  ...
+# Subtest: T12 revert only Studio's change: T4 reverted, outside edit and later Studio edits kept
+ok 12 - T12 revert only Studio's change: T4 reverted, outside edit and later Studio edits kept
+  ---
+  duration_ms: 790.190493
+  type: 'test'
+  ...
+# Subtest: T13 unsupported elements: loop card "shared", JSON text "read only", handoff produced
+ok 13 - T13 unsupported elements: loop card "shared", JSON text "read only", handoff produced
+  ---
+  duration_ms: 1045.650733
+  type: 'test'
+  ...
+# Subtest: T14 nothing broke: astro build and the fixture test pass after all edits
+ok 14 - T14 nothing broke: astro build and the fixture test pass after all edits
+  ---
+  duration_ms: 915.193228
+  type: 'test'
+  ...
+# Subtest: T15 security boundaries
+ok 15 - T15 security boundaries
+  ---
+  duration_ms: 936.670625
+  type: 'test'
+  ...
+# Subtest: T16 no outside effects: no git remotes or push, only localhost traffic
+ok 16 - T16 no outside effects: no git remotes or push, only localhost traffic
+  ---
+  duration_ms: 2.220566
+  type: 'test'
+  ...
+# Evidence: /home/user/website-studio/test-artifacts/phase0-2026-11-30T14-33-54-476Z/phase0-results.json
+# T1 PASS Source tags on Astro 7
+# T2 PASS Production stays clean
+# T3 PASS Select the heading
+# T4 PASS Change heading text
+# T5 PASS Change button colour via token
+# T6 PASS Change button padding
+# T7 PASS Change heading font and size
+# T8 PASS Mobile-only override at 390px
+# T9 PASS React island prop
+# T10 PASS Temporary edits
+# T11 PASS Stale write
+# T12 PASS Revert only Studio's change
+# T13 PASS Unsupported elements
+# T14 PASS Nothing broke
+# T15 PASS Security boundaries
+# T16 PASS No outside effects
+1..16
+# tests 16
+# suites 0
+# pass 16
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 25428.576503

@@ -1,0 +1,12 @@
+===================================================================
+--- a/src/pages/index.astro
++++ b/src/pages/index.astro
+@@ -31,7 +31,7 @@
+   {showNotice && <p class="notice">Places for September are filling up.</p>}
+ 
+   <section class="island">
+-    <Counter label="Clicks" start={0} client:load />
++    <Counter label="Taps" start={0} client:load />
+   </section>
+ </Base>
+ 

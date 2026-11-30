@@ -1,0 +1,40 @@
+---
+import '../styles/tokens.css';
+import '../styles/global.css';
+
+interface Props {
+  title: string;
+}
+
+const { title } = Astro.props;
+---
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+  </head>
+  <body>
+    <header class="site-header">
+      <nav aria-label="Main">
+        <a href="/">Home</a>
+        <a href="/contact">Contact</a>
+      </nav>
+    </header>
+    <main>
+      <slot />
+    </main>
+  </body>
+</html>
+
+<style>
+  .site-header {
+    padding: 1rem 1.5rem;
+    border-bottom: 1px solid #d9d4c7;
+  }
+
+  nav {
+    display: flex;
+    gap: 1rem;
+  }
+</style>

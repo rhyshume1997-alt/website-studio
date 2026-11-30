@@ -1,0 +1,68 @@
+
+> website-studio@0.1.0 test
+> node --test --test-concurrency=1 tests/unit/*.test.ts
+
+TAP version 13
+# Subtest: every tagged element ID points at the exact "<tag" in the original source
+ok 1 - every tagged element ID points at the exact "<tag" in the original source
+  ---
+  duration_ms: 6.894953
+  type: 'test'
+  ...
+# Subtest: heading is editable text, loop card is shared, JSON text is read only, island has props
+ok 2 - heading is editable text, loop card is shared, JSON text is read only, island has props
+  ---
+  duration_ms: 23.657186
+  type: 'test'
+  ...
+# Subtest: button background resolves to the --color-brand token; padding to the .btn rule
+ok 3 - button background resolves to the --color-brand token; padding to the .btn rule
+  ---
+  duration_ms: 4.891078
+  type: 'test'
+  ...
+# Subtest: h1 font-size resolves through global.css to the --size-h1 token
+ok 4 - h1 font-size resolves through global.css to the --size-h1 token
+  ---
+  duration_ms: 3.997245
+  type: 'test'
+  ...
+# Subtest: one-line diffs for text, token, padding and prop; breakpoint adds one media block
+ok 5 - one-line diffs for text, token, padding and prop; breakpoint adds one media block
+  ---
+  duration_ms: 18.63749
+  type: 'test'
+  ...
+# Subtest: apply writes, stale write is refused, revert removes only Studio change
+ok 6 - apply writes, stale write is refused, revert removes only Studio change
+  ---
+  duration_ms: 29.651013
+  type: 'test'
+  ...
+# Subtest: refusals: unsupported text, bad values, outside paths, symlink escape
+ok 7 - refusals: unsupported text, bad values, outside paths, symlink escape
+  ---
+  duration_ms: 6.800869
+  type: 'test'
+  ...
+# Subtest: token usage lists every rule using --color-brand
+ok 8 - token usage lists every rule using --color-brand
+  ---
+  duration_ms: 2.420083
+  type: 'test'
+  ...
+# Subtest: Windows line endings (CRLF) are preserved by edits, inserted blocks and revert
+ok 9 - Windows line endings (CRLF) are preserved by edits, inserted blocks and revert
+  ---
+  duration_ms: 10.504009
+  type: 'test'
+  ...
+1..9
+# tests 9
+# suites 0
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 225.905798

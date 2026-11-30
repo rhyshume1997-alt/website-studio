@@ -1,0 +1,307 @@
+# Testing
+
+Every result here was produced by actually running the command shown. Anything not run is listed under **NOT RUN** with the reason. The latest full run is on `f6f2bc7`: [`docs/evidence/f6f2bc7/`](evidence/f6f2bc7/), described in "Final merge conditions" below. The earlier `cf396ef` run is in [`docs/evidence/cf396ef/`](evidence/cf396ef/). The reviewed run is in [`docs/evidence/d7d502f/`](evidence/d7d502f/). Earlier runs are kept in `docs/evidence/fc3070c/` and `docs/evidence/afaf46d/` for history.
+
+Phase 0 acceptance and Phase 1 acceptance are reported separately below.
+
+**Review status (30 Nov 2026):**
+- **Phase 0:** ACCEPTED by the second independent review (app commit `d7d502f`).
+- **Phase 1:** ACCEPTED WITH CONDITIONS. Windows testing, the owner's own review of the interface, and wider real-site compatibility are still outstanding.
+- **Real-site trial (30 Nov 2026):** the reviewer's verdict on the D-023 round was "merge with conditions". The final conditions (D-024) are done, and the final rerun on a fresh copy passed every check (trial 5, below). The merge summary is [MERGE-REPORT.md](MERGE-REPORT.md). PR #1 stays a draft until the owner approves.
+
+The real-site trial is summarised at the end.
+
+## Environment for the recorded run
+
+| Item | Value |
+| --- | --- |
+| Commit | `d7d502fa7a647a74cf3f702935a295e82cbe20b8`. Every suite recorded 0 uncommitted files. |
+| Date | 29 Nov 2026 |
+| OS | Linux x64 (cloud container). **Windows: NOT RUN.** |
+| Node | v22.23.5 |
+| Astro | 7.4.13, with @astrojs/react 7.1.9, React 19.3.1 and @astrojs/compiler-rs 0.5.3 |
+| Browser | Chromium 158.0.8127.36 via Playwright 1.63.0 (headless) |
+| Viewports | Phase 0, isolation and platform: harness 1700×1000, preview 1440 (390 where stated). E2E: 1600×1000 at 2×, preview 1440, then 390. |
+
+## Commands and results (all on `d7d502f`)
+
+| Command | Result | Output file |
+| --- | --- | --- |
+| `npm run typecheck` | Pass | `typecheck-d7d502f.txt` |
+| `npm run licences` | Pass. Direct dependencies pinned and allowed; indirect exceptions approved by the owner (D-010). | `licences-d7d502f.txt` |
+| `npm run build:ui` | Pass | `build-ui-d7d502f.txt` |
+| `npm test` (unit) | **44 pass, 0 fail** | `test-d7d502f.txt` |
+| `npm run test:phase0` | **16 pass, 0 fail** | `test-phase0-d7d502f.txt`, `phase0/phase0-results.json` |
+| `npm run test:e2e` | **4 pass, 0 fail** | `test-e2e-d7d502f.txt`, `e2e/e2e-results.json` |
+| `npm run test:isolation` | **4 pass, 0 fail** | `test-isolation-d7d502f.txt`, `isolation/isolation-results.json` |
+| `npm run test:platform` | **6 pass, 0 fail** | `test-platform-d7d502f.txt`, `platform/platform-results.json` |
+| Platform suite stability, three runs in a row (on the shutdown fix, before the final commit) | 3 of 3 runs passed 6 of 6; Studio shut down in 0 to 2 ms | scratch output, not kept |
+
+All browser suites work on fresh copies of `fixtures/astro-basic` under `test-artifacts/` (ignored by git). The committed fixture is never edited.
+
+### A failed run, recorded
+
+On commit `d02783f`, every suite passed except the platform suite, which **hung** in the restart test and was stopped by hand (exit 143).
+
+- **Likely cause:** Studio's shutdown waited for an open browser connection.
+- **Fix in `d7d502f`:**
+  - idle connections close at once, and the rest are forced closed after 2 seconds;
+  - every suite now has a 5-minute limit per test, so a hang fails instead of blocking.
+
+I can't prove that was the cause, because it happened once.
+
+## Phase 0 acceptance (T1 to T16, PHASE0-REPORT.md)
+
+| # | Test | Result | What was measured |
+| --- | --- | --- | --- |
+| T1 | Source tags on Astro 7 | **PASS** | 22 distinct tagged elements; 10 sampled across two files; 10/10 point exactly at `<tag` |
+| T2 | Production stays clean | **PASS** | `astro build`: zero Studio attributes or bridge code, also when built through Studio's wrapper |
+| T3 | Select the heading | **PASS** | `src/pages/index.astro`, line 16, `h1`, "editable text" |
+| T4 | Change heading text | **PASS** | Diff −1/+1; verified after reload and after a dev server restart |
+| T5 | Button colour via token | **PASS** | One line of `tokens.css`; users of the token listed; browser shows `rgb(15, 118, 110)` |
+| T6 | Button padding | **PASS** | −1/+1 in `.btn`; browser shows `16px 32px` |
+| T7 | Heading font and size | **PASS** | −2/+2 in `tokens.css`; font check 0 faces before (negative control), Inter Display loaded after |
+| T8 | 390px override | **PASS** | One media block (+6/−0); 390: `8px 12px`; 1440 unchanged |
+| T9 | React island prop | **PASS** | Only `label="Clicks"` → `label="Taps"`; island still counts |
+| T10 | Temporary edits | **PASS** | 3 edits, undo 2, redo 1, preview matched each step, file hashes unchanged |
+| T11 | Stale write | **PASS** | 409 `stale_write`; the script's edit is intact |
+| T12 | Revert only Studio's change | **PASS** | −1/+1 on the h1 line; the outside edit and later Studio edits are kept |
+| T13 | Unsupported elements | **PASS** | Card "shared" (3 copies); tagline "read only" (`site.json`); handoff with screenshot |
+| T14 | Nothing broke | **PASS** | `astro build` and the fixture's test (2/2) pass after all edits |
+| T15 | Security | **PASS** | Outside path 403/409; symlink (directory link) escape 403; no key 401, bad Origin 403, bad CSRF 403, spoofed Host 421; four kinds of bad preview message rejected and logged; malicious prompt inert; paid adapter needs the exact price text; unknown cost refused; sandbox unavailable (503) |
+| T16 | No outside effects | **PASS** | 339 browser requests, all local; every network guard log empty; no git use in `src/` |
+
+## Phase 1 acceptance: accepted with conditions (review of `d7d502f`)
+
+What the end-to-end suite demonstrates on `d7d502f` (`tests/e2e/ui.test.ts`):
+
+| Test | Result | What was measured |
+| --- | --- | --- |
+| Vertical slice | **PASS** | Session key stripped from URL. Safety check shown, with Approve held until its single warning (the git remote of the Studio repo) is ticked. Exact command shown. Start; click the real button. Colour source traced to the `--color-brand` token. Temporary colour and padding, with files untouched. Before/after view works. The impact panel shows "Global design token --color-brand… 1 rule, 1 known element" and "Shared CSS rule .btn… One known element". Diff has exactly the two intended line changes. Approve, then "Verified" ×2 after reload. Files differ only in those two lines; the inspector shows the new values; the change log survives a Studio reload. |
+| Presets, breakpoint, E, theme, console | **PASS** | 390 preset gives 390px; "Only up to 390px wide" offered; E toggles; dark theme. The preview's attempt to read Studio's page is refused (`SecurityError`) and it cannot see its frame element. The only console message is Chrome's documented sandbox advisory (D-019). |
+| Partly unknown impact | **PASS** | Heading size shows as a global token affecting h1s in two files, plus the unknown (a React component is not analysed). Approve stays disabled until the tick, then the change is saved and verified. |
+| Emergency stop | **PASS** | Status "stopped"; port no longer answers |
+
+## Regression tests added after the review (all PASS on `d7d502f`)
+
+| Review priority | Tests | Key evidence |
+| --- | --- | --- |
+| 1. Source file protection | `tests/unit/save-safety.test.ts` (10); platform tests 3 and 4 | Simultaneous saves: one saved, one 409, never mixed. An outside edit just before replacing is detected. The hash is rechecked before each Windows-style lock retry. A permanent lock is refused, with the temp file removed. An interrupt after replacing is recovered as "saved (recovered)" and stays revertable. An interrupt before replacing gives "not saved". A changed file gives "unknown". Double apply is refused. **Mutation check:** with the protections switched off, 3 of the 10 fail. |
+| 2. Safe revert | `tests/unit/revert-safety.test.ts` (5) | Reviewer scenario (rule removed, identical line elsewhere): refused. The copy is untouched when the original is still there. Duplicate in the same parent: refused. Neighbouring edits still revert correctly. A renamed rule is refused. **Mutation check:** the old behaviour fails 2. |
+| 3. Impact and ambiguity | `tests/unit/impact.test.ts` (11); e2e test 3 | Scope, locations and elements for token, rule and element edits. Duplicate token definitions (another selector, or inside `@media`) refused, with every location listed. Clear-winner overlap allowed; equal priority across files refused; a rule Studio can't evaluate refused. Inherited source named. Breakpoint overrides listed. Computed classes refused. **Mutation check:** ignoring ambiguity fails 3. |
+| 4. Client isolation | `tests/unit/safety-scan.test.ts` (5); `tests/isolation/isolation.test.ts` (4) | An `.env` file blocks approval (and blocks start if added later). Warnings need the exact list acknowledged; a changed list gives `safety_changed`. In the preview: `fetch` refused, pop-up blocked, outside link and form post cancelled and reported, script and image refused during page load and reported by the browser. Both attempted requests ended `csp` (none left). The server-side `fetch` was blocked by the network guard and logged. |
+| 5. Windows readiness | `tests/unit/windows-paths.test.ts` (4); `tests/platform/platform.test.ts` (6) | Data streams, device names, trailing dots and spaces, drive letters and UNC paths refused. Accented and spaced names selectable; unsafe characters never written into pages. Different-drive fallback decided correctly with Windows path rules. A folder with spaces and an accent works end to end. CRLF kept. Emergency stop. A full restart keeps projects, log and checks, and revert works. |
+
+## Remaining limitations
+
+- **Writes:** a sub-millisecond gap between the final hash check and the replace remains (D-015). Use an isolated copy that only Studio edits.
+- **The network guard** is not an OS sandbox: child processes, native code, and code that deliberately undoes it are not covered (ISOLATION.md).
+- **The safety scan** is pattern-based and can miss things.
+- **Impact analysis** does not look inside React, Vue or Svelte components or non-CSS style languages; it says so instead.
+- **Remote fonts and analytics** are blocked in the preview, so a site may look slightly different there.
+
+## NOT RUN
+
+| What | Why |
+| --- | --- |
+| Anything on **Windows** | No Windows machine available, and the owner can't do the Windows run yet. **Windows support is not verified.** Procedure: [WINDOWS-TESTING.md](WINDOWS-TESTING.md). |
+| macOS | No Mac available |
+| Firefox and WebKit | Only Chromium is installed; the target is Chrome or Edge |
+| Real file locks held by another program | Simulated in unit tests only; real Windows locks are check W5 in WINDOWS-TESTING.md |
+| Real touch input, physical devices, reduced-motion mode | Not in Phase 0 or 1 scope |
+| Other real client sites | Only one authorised site has been tried (three trials, below) |
+| Library milestone tests (prompts, components, insertion) | Phase 2+ |
+| Long sessions, several projects at once, large sites | Not tested |
+| Manual visual review by a person | I reviewed the screenshots; the owner's review is still needed |
+
+## Code commit `afaf46d`: full re-run
+
+`afaf46d` adds safety-check redaction (including bare domains) to the reviewed code. Every suite was re-run on it with a clean tree; outputs are in [`docs/evidence/afaf46d/`](evidence/afaf46d/).
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run licences`, `npm run build:ui` | Pass |
+| `npm test` (unit) | **45 pass, 0 fail** |
+| `npm run test:phase0` | **16 pass, 0 fail** |
+| `npm run test:e2e` | **4 pass, 0 fail** |
+| `npm run test:isolation` | **4 pass, 0 fail** |
+| `npm run test:platform` | **6 pass, 0 fail** |
+
+Each suite recorded commit `afaf46dab82fc12abb307b89b8b1fb9f0b191b44` with 0 uncommitted files. Environment as above (Linux x64, Node 22.23.5, Chromium 158). Windows: NOT RUN.
+
+## First real-site trial (30 Nov 2026, Studio `35a6877`, which had the first redaction step only)
+
+Run through Studio's real interface, with the owner's authorisation, on an isolated and sanitised copy of a real Astro 7.4.13 site. Isolation is described in ISOLATION.md. The site, its source, screenshots and detailed evidence are kept privately by the owner and are **not** in this public repository. Only generic results are recorded here.
+
+| # | Check | Result |
+| --- | --- | --- |
+| G1 | Import and render the copy | PASS |
+| G2 | Click a real heading; exact source location | PASS |
+| G3 | Heading to a locally available licensed font; font confirmed loaded | PASS |
+| G4 | Heading size; diff inspected | PASS |
+| G5 | Brand colour with impact review | **FAIL: refused safely**, nothing written (D-021 priority 1) |
+| G6 | Button padding, colour or radius; action intact | **FAIL: refused safely**, nothing written; the button's action was unaffected (D-021 priorities 1 and 2) |
+| G7 | Mobile-only typography; desktop unchanged | PASS |
+| G8 | Reject an edit; all source hashes unchanged | PASS |
+| G9 | Approve; restart Studio and the dev server; change persists | PASS |
+| G10 | Outside edit between proposal and approval is refused and kept | PASS |
+| G11 | Revert keeps unrelated changes | PASS |
+| G12 | Build succeeds; functions intact; no Studio code in the build | PASS |
+
+**Also verified:**
+- the original repository was unchanged;
+- the network was off at the operating-system level, and no outside request was attempted by Studio, the dev server or the preview;
+- no client material went into this repository.
+
+**Read-only sweep of the copy:** colour, background and radius were editable on 0 of 159 elements, padding on 4, and font size on 41. The causes and the next priorities are in DECISIONS D-021.
+
+## Code commit `cf396ef`: full re-run
+
+`cf396ef` contains the D-023 changes (code in `ad8c495` and `f0d5141`) and their documents. Every suite was run on it with a clean tree. Outputs are in [`docs/evidence/cf396ef/`](evidence/cf396ef/); each result file records commit `cf396efc3a8aee2cba75f36ef3b8da74c4fe14fc` with 0 uncommitted files.
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run licences`, `npm run build:ui` | Pass (no dependency changes) |
+| `npm test` (unit) | **63 pass, 0 fail** (45 before; new: `selectors.test.ts`, `matching.test.ts`, and two impact tests) |
+| `npm run test:phase0` | **16 pass, 0 fail** |
+| `npm run test:e2e` | **6 pass, 0 fail** (new: browser confirmation, and loop copies) |
+| `npm run test:isolation` | **4 pass, 0 fail** |
+| `npm run test:platform` | **6 pass, 0 fail** |
+
+Environment as above (Linux x64, Node 22.23.5, Chromium 158, viewports as listed). Windows: NOT RUN.
+
+`2ba0b3d` then changed names inside two tests (no code change), and `npm test` was rerun on it: **63 pass, 0 fail**.
+
+**Regression tests for each change:**
+
+| Change | Test |
+| --- | --- |
+| Attribute selectors, `:not`/`:is`/`:where`/`:empty`, combinators, specificity | `selectors.test.ts` (6 tests); `matching.test.ts` "layout: attribute selectors on layout elements" |
+| Class lists from loops and expressions | `selectors.test.ts` "class variants"; `matching.test.ts` "loop classes" (2 tests); `impact.test.ts` "class written as a literal expression" and "class comes from a variable" (still refused) |
+| Layout and component context | `matching.test.ts` "layout: main h1", "components: ... refused if usages differ" |
+| Browser confirmation | `matching.test.ts` (agreement, extra rule, missing rule, inline style, malformed input); e2e "browser confirmation" (a rule added by a script makes Studio refuse) |
+| New rules, never inline | `matching.test.ts` "new rule" (3 tests) |
+| Variant versus palette token | `matching.test.ts` "variant level"; `impact.test.ts` "duplicate token definitions" |
+| Check and preview the clicked loop copy | e2e "loop copies". It fails without the fix (run with the fix set aside: 2 failures, including this test). |
+
+**Test reliability:** while adding the e2e tests, three test-script timing faults (waiting for the wrong signal) made two tests fail intermittently. They were fixed in the tests, and the suite then passed 5 runs in a row before the recorded run. A real issue also showed up: if the preview can't answer while it is reloading, Studio used to fall back to source-only analysis. Now it asks again, and if the browser still can't confirm, style edits are not offered.
+
+## Real-site trials 2 and 3 (30 Nov 2026, same site, fresh copies)
+
+Same site, commit, authorisation, sanitisation and OS-level isolation as the first trial. Each trial used a new export of the same commit; the exports were byte-identical. The site, its source, screenshots and detailed evidence are kept privately by the owner, and only generic results are recorded here.
+
+**Trial 2 (diagnostic, code `ad8c495`):** 12 of 13 checks passed. G6 failed. The save was correct, but Studio's check after reload looked at a different copy of a button generated by a loop. That bug was fixed in `f0d5141`, and an e2e test was added.
+
+**Trial 3 (code `f0d5141`, fresh copy):**
+
+| # | Check | Result |
+| --- | --- | --- |
+| G1 | Import and render | PASS |
+| G2 | Click a real heading; exact source | PASS |
+| G3 | Heading font (token); font confirmed loaded | PASS |
+| G4 | Heading size; diff inspected | PASS |
+| G5 | Brand colour with impact review | **PASS**. The palette token was changed after Studio listed 14 rules (including 3 tokens built from it), 5 known elements and what it couldn't determine. Verified after reload. |
+| G6 | Real hero button: padding, colour and radius; action intact | **PASS**. The button is generated by a loop. Padding and radius were changed on the shared button rule. Background was changed for this button variant only, not the palette. The other hero button was unchanged in the preview and after saving. All three were verified on the edited copy. The button's link still works. |
+| G7 | Mobile-only typography | PASS |
+| G8 | Reject; hashes unchanged | PASS |
+| G9 | Restart; change persists | PASS |
+| G10 | Outside edit refused and kept | PASS |
+| G11 | Revert keeps unrelated changes (including G5, G6 and the everyday edits below) | PASS |
+| G12 | Build; functions intact; no Studio code | PASS: 0 Studio markers; the site's own unit tests pass as at baseline; routes and functions identical to baseline; every style difference is an approved change |
+
+**Everyday requests on the same site:** all PASS, each approved and verified in the browser.
+
+| Request | Check |
+| --- | --- |
+| Make that heading smaller | E1 |
+| Make this button more rounded | G6 |
+| Change this green to something softer | G5 |
+| Make the button wider | G6. At phone widths an existing mobile rule keeps the side padding, and Studio showed "Overridden at". |
+| Reduce this gap on mobile | E5. Only at 390 px and below; desktop unchanged. |
+| Change this heading's font | G3 |
+
+**Editing coverage, the same 159 source elements as the first trial** (read-only analysis of an unchanged copy; "before" is `7b7a319`, "after" is `f0d5141`):
+
+| Property | Before | After | At an existing declaration or token | By a new rule or added declaration (shown in the diff) |
+| --- | --- | --- | --- | --- |
+| Text colour | 0 | **156** | 46 | 110 |
+| Background | 0 | **154** | 28 | 126 |
+| Corner radius | 0 | **155** | 12 | 143 |
+| Padding | 4 | **155** | 41 | 114 |
+| Font size | 41 | **157** | 52 | 105 |
+
+**With browser confirmation** (what the interface offers): every item in the element list was clicked on 6 pages, 520 rendered elements in all. Editable: colour 514, background 506, radius 514, padding 514, font size 518. The browser's report and the source analysis disagreed on **0** of them.
+
+**Still refused:**
+- elements with no class, id or classed parent in the same file (Studio won't use inline styles);
+- rules whose selectors depend on attributes set by code.
+
+**Also verified:**
+- the original repository was unchanged (all remote refs identical; the reference clone has no changes);
+- the network was off at the OS level, and there were no outside requests from Studio, the dev server or the preview;
+- no client material is in this repository.
+
+## Final merge conditions (D-024): code `bdbf0a5`, tested on `f6f2bc7`
+
+All suites were run on `f6f2bc712eaf16d94de501e69a5fea7322b29b73` with a clean tree. Outputs are in [`docs/evidence/f6f2bc7/`](evidence/f6f2bc7/).
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run licences`, `npm run build:ui` | Pass (no dependency changes) |
+| `npm test` (unit) | **77 pass, 0 fail** |
+| `npm run test:phase0` | **16 pass, 0 fail** |
+| `npm run test:e2e` (`ui.test.ts` 6, `confirm.test.ts` 9) | **15 pass, 0 fail** |
+| `npm run test:isolation` | **4 pass, 0 fail** |
+| `npm run test:platform` | **6 pass, 0 fail** |
+
+Every result file records commit `f6f2bc712eaf16d94de501e69a5fea7322b29b73` with 0 uncommitted files.
+
+`ff579bb` adds this evidence and changes one code comment (a property name in an example). Typecheck and `npm test` were rerun on it with a clean tree: pass, **77 pass, 0 fail**.
+
+**A failed run, recorded:** the first evidence run, on `271c2bd`, had 1 e2e failure: the new hover test. After Studio correctly refused, the test clicked "Dismiss", which moved focus out of the value box. That re-committed the refused value, and the test then waited for a notice that never cleared. The test was fixed in `f6f2bc7` (it retries in the same box), and passed 3 runs in a row before the full run above. No Studio code changed.
+
+Environment: Linux x64, Node 22.23.5, Chromium 158 via Playwright 1.63.0 (headless). Viewports: unit n/a; Phase 0, isolation and platform as above; e2e 1600×1000 with the preview at 1440, and 390 where stated. Windows: NOT RUN.
+
+**New tests for the merge conditions:**
+
+| Condition | Tests |
+| --- | --- |
+| Ten saves of one radius leave one declaration | `tidy-css` "ten saves of the same radius" |
+| Padding, radius and colour on an element with none: one rule; an existing rule is reused | `tidy-css` "padding, radius and colour", "an existing rule ... is reused" |
+| Repeated mobile edits reuse the breakpoint and selector | `tidy-css` "repeating a mobile edit" |
+| Revert removes Studio's declarations and the empty rules it created, nothing else | `tidy-css` "revert removes the rule ...", "reverting out of order ...", "one-line CSS stays one-line ..." |
+| Looped variant: own rule by default; shared only when chosen | `tidy-css` "looped variants"; e2e `confirm` "looped variants in the interface" |
+| Unclear targets refused | `tidy-css` "unclear insertion targets" |
+| Existing tokens preferred; token values not rewritten | `tidy-css` "existing design tokens" |
+| Winning declaration confirmed; missing, wrong, losing or stale confirmations refused | `matching` "winning declaration" |
+| Incomplete observation refused | `matching` "does not cover the property" |
+| Changed value, `!important`, specificity, order, breakpoint, missing observation, stale confirmation, hover state | e2e `confirm` (real browser), one test each |
+
+## Real-site trials 4 and 5 (30 Nov 2026, fresh copies)
+
+Same site, authorised commit, sanitisation and OS-level isolation as before. The details are kept privately.
+
+**Trial 4 (diagnostic, `432114b`):** the new browser check refused one G6 step. The test's pointer was still resting on the button, and the site's hover colours really did win at that moment. Studio now says when hover or focus is the reason (`bdbf0a5`, with an e2e test), and the test driver moves the pointer away after selecting, as a person does.
+
+**Trial 5 (final, `bdbf0a5`, fresh copy):**
+
+| Check | Result |
+| --- | --- |
+| G1 to G12 | all PASS |
+| G5 brand colour | PASS |
+| G6 real hero button: padding, radius, and one variant's colour | PASS. Each declaration was confirmed by the browser before it was kept, the other hero button was unchanged, and the link still works. |
+| E1, E5 (heading smaller; gap smaller on mobile) | PASS |
+| E6 (another edit to the same one-line button rule) | PASS |
+| R1: revert G6 after E6 | PASS: Studio's three values restored declaration by declaration; E6 kept; only those two lines changed |
+| R2: revert the mobile gap | PASS: only that rule removed from the shared breakpoint block |
+| G12 | PASS: 0 Studio markers; the site's unit tests pass as at baseline; routes, functions and console identical to baseline; the only style differences are the kept approved edits |
+
+At the end, the site's stylesheet differs from the original by four changed lines and one new one-line `@media` block (plus the deliberate outside comment from G10). There are no stray rules or declarations.
+
+**Coverage, the same 159 elements** (source-only, `bdbf0a5`): colour 156, background 154, radius 154, padding 154, font size 156. Before D-023 these were 0, 0, 0, 4 and 41. Two to three fewer than trial 3, because loop copies with no class of their own no longer get a rule that would also change the other copies.
+
+**Also verified:**
+- the network was off at the OS level, and nothing made outside requests;
+- the local reference clone is unchanged. The client repository's refs on GitHub changed during the day; this session has read-only access and did not cause it (MERGE-REPORT.md);
+- no client material is in this repository.
+

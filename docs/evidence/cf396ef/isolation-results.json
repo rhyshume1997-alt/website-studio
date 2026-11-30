@@ -1,0 +1,242 @@
+{
+  "meta": {
+    "commit": "cf396efc3a8aee2cba75f36ef3b8da74c4fe14fc",
+    "dirtyFiles": 0,
+    "node": "v22.23.5",
+    "platform": "linux x64",
+    "chromium": "158.0.8127.36",
+    "viewport": "1700x1000, preview 1440",
+    "command": "npm run test:isolation"
+  },
+  "evidence": {
+    "withEnvFile": {
+      "blocking": 1,
+      "findings": [
+        {
+          "severity": "block",
+          "kind": "secret-file",
+          "file": ".env",
+          "line": null,
+          "detail": "Environment file. Astro loads .env files into the dev server, so live keys or settings in it would be used."
+        },
+        {
+          "severity": "warn",
+          "kind": "live-form",
+          "file": "src/pages/index.astro",
+          "line": 38,
+          "detail": "Form posts to an outside address: <form class=\"[redacted]\" action=\"https://formspree.io/[path redacted]\" method=\"post\"><button type=\"[redacted]\">Send</but"
+        },
+        {
+          "severity": "warn",
+          "kind": "live-form",
+          "file": "src/pages/index.astro",
+          "line": 38,
+          "detail": "Form or mailing-list service: formspree.io/[path redacted]\" method=\"post\"><button type=\"[redacted]\">Send</button></form>"
+        },
+        {
+          "severity": "warn",
+          "kind": "remote-script",
+          "file": "src/pages/index.astro",
+          "line": 36,
+          "detail": "Script loaded from another site: <script is:inline src=\"https://example.com/[path redacted]\"></script>"
+        },
+        {
+          "severity": "warn",
+          "kind": "remote-request",
+          "file": "src/pages/index.astro",
+          "line": 14,
+          "detail": "Code requests an outside address: fetch('https://example.com/[path redacted]'); remote = '[redacted]'; } catch { remote = '[redacted]'; }"
+        },
+        {
+          "severity": "warn",
+          "kind": "git-remote",
+          "file": "../../../.git",
+          "line": null,
+          "detail": "This folder is inside website-studio, which is a git repository with remote \"origin\". Studio never runs git, but use an isolated copy without remotes so nothing can be pushed by mistake."
+        }
+      ],
+      "approveStatus": 400,
+      "approveError": "Not approved: the safety check found 1 problem(s) that must be removed from the copy first: .env (Environment file. Astro loads .env files into the dev server, so live keys or settings in it would be used.)"
+    },
+    "warnings": {
+      "kinds": [
+        "git-remote",
+        "live-form",
+        "live-form",
+        "remote-request",
+        "remote-script"
+      ],
+      "findings": [
+        {
+          "severity": "warn",
+          "kind": "live-form",
+          "file": "src/pages/index.astro",
+          "line": 38,
+          "detail": "Form posts to an outside address: <form class=\"[redacted]\" action=\"https://formspree.io/[path redacted]\" method=\"post\"><button type=\"[redacted]\">Send</but"
+        },
+        {
+          "severity": "warn",
+          "kind": "live-form",
+          "file": "src/pages/index.astro",
+          "line": 38,
+          "detail": "Form or mailing-list service: formspree.io/[path redacted]\" method=\"post\"><button type=\"[redacted]\">Send</button></form>"
+        },
+        {
+          "severity": "warn",
+          "kind": "remote-script",
+          "file": "src/pages/index.astro",
+          "line": 36,
+          "detail": "Script loaded from another site: <script is:inline src=\"https://example.com/[path redacted]\"></script>"
+        },
+        {
+          "severity": "warn",
+          "kind": "remote-request",
+          "file": "src/pages/index.astro",
+          "line": 14,
+          "detail": "Code requests an outside address: fetch('https://example.com/[path redacted]'); remote = '[redacted]'; } catch { remote = '[redacted]'; }"
+        },
+        {
+          "severity": "warn",
+          "kind": "git-remote",
+          "file": "../../../.git",
+          "line": null,
+          "detail": "This folder is inside website-studio, which is a git repository with remote \"origin\". Studio never runs git, but use an isolated copy without remotes so nothing can be pushed by mistake."
+        }
+      ],
+      "noAck": 400,
+      "wrongAck": 400,
+      "withAck": 200
+    },
+    "previewLoads": 1,
+    "blocking": {
+      "navigations": [
+        "11:39:33.396 about:blank",
+        "11:39:33.463 http://127.0.0.1:4321/",
+        "--- probing starts",
+        "--- popup",
+        "--- outside link",
+        "--- form",
+        "11:39:42.812 http://127.0.0.1:4321/"
+      ],
+      "consoleNotes": [
+        "Loading the script 'https://example.com/analytics.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:\". Note that 'script-src-elem' was",
+        "Loading the image 'https://example.com/pixel.png' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has been blocked.",
+        "Connecting to 'https://example.com/api' violates the following Content Security Policy directive: \"connect-src 'self' ws://127.0.0.1:* ws://localhost:*\". The action has been blocked.",
+        "Fetch API cannot load https://example.com/api. Refused to connect because it violates the document's Content Security Policy.",
+        "Blocked opening 'https://example.com/popup' in a new window because the request was made in a sandboxed frame whose 'allow-popups' permission is not set.",
+        "Loading the script 'https://example.com/analytics.js' violates the following Content Security Policy directive: \"script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:\". Note that 'script-src-elem' was",
+        "Loading the image 'https://example.com/pixel.png' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has been blocked."
+      ],
+      "fromBridge": [
+        {
+          "url": "https://example.com/api",
+          "directive": "connect-src"
+        },
+        {
+          "url": "https://example.com/",
+          "directive": "navigation"
+        },
+        {
+          "url": "https://formspree.io/f/test",
+          "directive": "form-action"
+        }
+      ],
+      "fromBrowserReports": [
+        {
+          "time": "2026-11-30T11:39:33.481Z",
+          "url": "https://example.com/analytics.js",
+          "directive": "script-src-elem",
+          "page": "http://127.0.0.1:4321/"
+        },
+        {
+          "time": "2026-11-30T11:39:33.481Z",
+          "url": "https://example.com/pixel.png",
+          "directive": "img-src",
+          "page": "http://127.0.0.1:4321/"
+        },
+        {
+          "time": "2026-11-30T11:39:35.601Z",
+          "url": "https://example.com/api",
+          "directive": "connect-src",
+          "page": "http://127.0.0.1:4321/"
+        }
+      ],
+      "fetchResult": "refused: Failed to fetch",
+      "popup": "blocked",
+      "blockedReported": [
+        {
+          "url": "https://example.com/api",
+          "directive": "connect-src"
+        },
+        {
+          "url": "https://example.com/",
+          "directive": "navigation"
+        },
+        {
+          "url": "https://formspree.io/f/test",
+          "directive": "form-action"
+        },
+        {
+          "time": "2026-11-30T11:39:33.481Z",
+          "url": "https://example.com/analytics.js",
+          "directive": "script-src-elem",
+          "page": "http://127.0.0.1:4321/"
+        },
+        {
+          "time": "2026-11-30T11:39:33.481Z",
+          "url": "https://example.com/pixel.png",
+          "directive": "img-src",
+          "page": "http://127.0.0.1:4321/"
+        },
+        {
+          "time": "2026-11-30T11:39:35.601Z",
+          "url": "https://example.com/api",
+          "directive": "connect-src",
+          "page": "http://127.0.0.1:4321/"
+        }
+      ],
+      "serverSideFetchResult": "blocked",
+      "browserRequestsToOutside": [
+        {
+          "url": "https://example.com/analytics.js",
+          "outcome": "failed: csp"
+        },
+        {
+          "url": "https://example.com/pixel.png",
+          "outcome": "failed: csp"
+        }
+      ],
+      "devServerNetguard": [
+        {
+          "time": "2026-11-30T11:39:33.348Z",
+          "pid": 12768,
+          "kind": "connect",
+          "host": "example.com",
+          "port": 443,
+          "action": "BLOCKED"
+        },
+        {
+          "time": "2026-11-30T11:39:33.451Z",
+          "pid": 12768,
+          "kind": "connect",
+          "host": "example.com",
+          "port": 443,
+          "action": "BLOCKED"
+        }
+      ],
+      "pagesOpen": 1
+    },
+    "recheck": {
+      "newEnvFile": [
+        409,
+        "unsafe_project",
+        "Not started: the safety check found 1 problem(s): .env.local (Environment file. Astro loads .env files into the dev server, so live keys or settings in it would be used.)"
+      ],
+      "newWarning": [
+        409,
+        "safety_changed"
+      ],
+      "afterRemoval": 200
+    }
+  }
+}

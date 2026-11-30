@@ -1,0 +1,300 @@
+// Phase 1 end-to-end test through the real Studio interface (ui/index.html), on a fresh copy of
+// the fixture: add project -> start dev server -> click the button -> change colour and padding
+// -> review diff -> approve -> verified after reload -> log survives a Studio page reload.
+//
+//   npm run build:ui && npm run test:e2e
+import '../../src/service/netguard.mjs';
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chromium, type Browser, type Page } from 'playwright';
+import { startStudio } from '../../src/service/server.ts';
+
+const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const RUN = join(REPO, 'test-artifacts', `e2e-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+const WORK = join(RUN, 'astro-basic');
+const FIX = join(REPO, 'fixtures/astro-basic');
+process.env.WS_NETGUARD_LOG = join(RUN, 'netguard-service.log');
+const sha = (f: string) => createHash('sha256').update(readFileSync(f)).digest('hex');
+
+let studio: Awaited<ReturnType<typeof startStudio>>;
+let browser: Browser;
+let page: Page;
+const consoleProblems: string[] = [];
+const evidence: Record<string, unknown> = {};
+
+before(async () => {
+  mkdirSync(RUN, { recursive: true });
+  cpSync(FIX, WORK, { recursive: true, filter: (s) => !/^[\\/](dist|\.astro)([\\/]|$)/.test(s.slice(FIX.length)) });
+  writeFileSync(join(RUN, 'netguard-service.log'), '');
+  studio = await startStudio({ port: 0, dataDir: join(RUN, 'studio-data'), uiDir: join(REPO, 'ui/dist') });
+  browser = await chromium.launch();
+  page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') consoleProblems.push(`${m.type()}: ${m.text()}`); });
+  page.on('pageerror', (e) => consoleProblems.push(`pageerror: ${e.message}`));
+});
+
+after(async () => {
+  writeFileSync(join(RUN, 'e2e-results.json'), JSON.stringify({
+    meta: {
+      commit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() ?? 'git not available',
+      dirtyFiles: spawnSync('git', ['status', '--porcelain'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim().split('\n').filter(Boolean).length ?? 'git not available',
+      node: process.version, platform: `${process.platform} ${process.arch}`, chromium: browser?.version(), viewport: '1600x1000 @2x, preview 1440 wide', command: 'npm run test:e2e',
+    },
+    evidence,
+  }, null, 2));
+  await browser?.close();
+  await studio?.close();
+  console.log(`Evidence: ${RUN}`);
+});
+
+test('vertical slice: open fixture, click the button, change colour and padding, approve, verified after reload', async () => {
+  const tokens = join(WORK, 'src/styles/tokens.css');
+  const pageFile = join(WORK, 'src/pages/index.astro');
+  const tokensBefore = readFileSync(tokens, 'utf8');
+  const pageBefore = readFileSync(pageFile, 'utf8');
+
+  await page.goto(`${studio.origin}/#token=${studio.token}`);
+  // The session key is removed from the address bar straight away.
+  await page.waitForFunction(() => !location.hash.includes('token='));
+  evidence.tokenStrippedFromUrl = !page.url().includes('token=');
+
+  // 1. Add the project: Studio shows the exact command before anything runs.
+  await page.getByLabel('Project folder (full path)').fill(WORK);
+  await page.getByRole('button', { name: 'Check folder' }).click();
+  const command = await page.locator('.approve pre').textContent();
+  evidence.commandShownBeforeApproval = command;
+  assert.match(command ?? '', /astro\.mjs dev --config .* --host 127\.0\.0\.1/);
+  // Safety check: the test copy is inside the Studio repository (git remote) and nothing else.
+  const safetyText = await page.locator('.safety').textContent();
+  evidence.safetyCheckShown = safetyText;
+  assert.match(safetyText ?? '', /nothing blocking.*1 warning/);
+  assert.equal(await page.getByRole('button', { name: 'Approve this folder and command' }).isDisabled(), true, 'approval waits for the warnings tick');
+  await page.getByLabel('I have reviewed these warnings for this isolated copy.').check();
+  await page.getByRole('button', { name: 'Approve this folder and command' }).click();
+
+  // 2. Start the approved dev server.
+  await page.getByRole('button', { name: 'Start dev server' }).first().click();
+  await page.waitForSelector('.status-running', { timeout: 60_000 });
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  await frame.locator('a.btn').waitFor();
+  await page.waitForSelector('.tree li');
+  await page.screenshot({ path: join(RUN, '01-opened.png') });
+
+  // 3. Edit mode is on: click the real button in the real page.
+  await frame.locator('a.btn').click();
+  await page.waitForSelector('.insp-head .tag');
+  assert.equal(await page.locator('.insp-head .tag').textContent(), '<a>');
+  const where = await page.locator('.where code').textContent();
+  evidence.selectedSource = where;
+  assert.equal(where, 'src/pages/index.astro:18');
+  const bgSource = await page.locator('.prop-block', { has: page.getByLabel('background-color', { exact: true }) }).locator('.src').textContent();
+  evidence.colourSource = bgSource;
+  assert.match(bgSource ?? '', /token --color-brand = #1d4ed8 · src\/styles\/tokens\.css:9/);
+
+  // 4. Change colour and padding: temporary only.
+  await page.getByLabel('background-color', { exact: true }).fill('#0f766e');
+  await page.getByLabel('background-color', { exact: true }).press('Enter');
+  await page.getByLabel('padding', { exact: true }).fill('1rem 2rem');
+  await page.getByLabel('padding', { exact: true }).press('Enter');
+  const preview = await frame.locator('a.btn').evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, padding: getComputedStyle(el).padding }));
+  evidence.temporaryPreview = preview;
+  assert.deepEqual(preview, { bg: 'rgb(15, 118, 110)', padding: '16px 32px' });
+  assert.equal(readFileSync(tokens, 'utf8'), tokensBefore, 'files untouched by temporary edits');
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore);
+  await page.screenshot({ path: join(RUN, '02-temporary.png') });
+
+  // Before/after toggle shows the saved source without the temporary edits.
+  await page.getByRole('button', { name: 'Showing: after' }).click();
+  await page.waitForFunction(() => true);
+  await page.waitForTimeout(200);
+  const beforeView = await frame.locator('a.btn').evaluate((el) => getComputedStyle(el).backgroundColor);
+  await page.getByRole('button', { name: 'Showing: before' }).click();
+  await page.waitForTimeout(200);
+  evidence.beforeAfterToggle = { before: beforeView };
+  assert.equal(beforeView, 'rgb(29, 78, 216)');
+
+  // 5. Review the exact diff.
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForSelector('.diff-file');
+  const diffs = await page.locator('.diff-file').allTextContents();
+  evidence.diffs = diffs;
+  assert.equal(diffs.length, 2);
+  assert.ok(diffs.some((d) => d.includes('src/styles/tokens.css') && d.includes('-  --color-brand: #1d4ed8;') && d.includes('+  --color-brand: #0f766e;')));
+  assert.ok(diffs.some((d) => d.includes('src/pages/index.astro') && d.includes('-    padding: 0.75rem 1.25rem;') && d.includes('+    padding: 1rem 2rem;')));
+  const impacts = await page.locator('.impact').allTextContents();
+  evidence.impactsShown = impacts;
+  assert.ok(impacts.some((t) => /Global design token --color-brand/.test(t) && /<a\.btn> src\/pages\/index\.astro:18/.test(t)), impacts.join('\n'));
+  assert.ok(impacts.some((t) => /Shared CSS rule "\.btn".*One known element uses this rule/.test(t)), impacts.join('\n'));
+  await page.screenshot({ path: join(RUN, '03-diff.png') });
+
+  // 6. Approve: written, reloaded, verified in the browser.
+  await page.getByRole('button', { name: 'Approve and write' }).click();
+  await page.waitForSelector('.notice-ok', { timeout: 60_000 });
+  evidence.notice = await page.locator('.notice').textContent();
+  assert.match(String(evidence.notice), /verified in the browser after reload/);
+  const checks = await page.locator('.verify li').allTextContents();
+  evidence.checks = checks;
+  assert.equal(checks.length, 2);
+  assert.ok(checks.every((c) => c.startsWith('Verified')));
+  const after = await frame.locator('a.btn').evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, padding: getComputedStyle(el).padding }));
+  assert.deepEqual(after, { bg: 'rgb(15, 118, 110)', padding: '16px 32px' });
+  // The inspector shows the new source values after the reload (regression: stale inputs).
+  await page.waitForFunction(() => (document.querySelector('input[aria-label="background-color"]') as HTMLInputElement | null)?.value === '#0f766e');
+  assert.equal(await page.getByLabel('padding', { exact: true }).inputValue(), '1rem 2rem');
+  const treeTexts = await page.locator('.tree li').allTextContents();
+  evidence.elementTreeSample = treeTexts.slice(0, 12);
+  assert.ok(!treeTexts.some((t) => t.includes('astro-island,')), 'no injected style text in the element list');
+  await page.screenshot({ path: join(RUN, '04-verified.png') });
+
+  // Exactly the intended lines changed on disk.
+  const tokensAfter = readFileSync(tokens, 'utf8');
+  const pageAfter = readFileSync(pageFile, 'utf8');
+  assert.equal(tokensAfter, tokensBefore.replace('--color-brand: #1d4ed8;', '--color-brand: #0f766e;'));
+  assert.equal(pageAfter, pageBefore.replace('padding: 0.75rem 1.25rem;', 'padding: 1rem 2rem;'));
+  evidence.fileHashes = { tokens: sha(tokens), page: sha(pageFile) };
+
+  // 7. Change log survives a reload of Studio itself.
+  await page.reload();
+  await page.getByRole('tab', { name: 'Change log' }).click();
+  const rows = await page.locator('table.log tbody tr').allTextContents();
+  evidence.changeLogAfterStudioReload = rows;
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((r) => r.includes('verified')));
+  await page.screenshot({ path: join(RUN, '05-log.png') });
+});
+
+test('device presets, breakpoint option, E key, dark theme and no console errors', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  await page.getByRole('button', { name: '390', exact: true }).click();
+  const iframeWidth = await page.locator('iframe[title="Live site preview"]').evaluate((el) => (el as HTMLIFrameElement).clientWidth);
+  await frame.locator('a.btn').click();
+  await page.waitForSelector('.insp-head .tag');
+  const options = await page.getByLabel('Which screen sizes the style change applies to').locator('option').allTextContents();
+  await page.keyboard.press('e');
+  const browsePressed = await page.getByRole('button', { name: 'Browse' }).getAttribute('aria-pressed');
+  await page.keyboard.press('e');
+  await page.getByRole('button', { name: 'Switch light or dark theme' }).click();
+  const theme = await page.evaluate(() => document.documentElement.dataset.theme);
+  await page.screenshot({ path: join(RUN, '06-mobile-dark.png') });
+  // Documented exception (DECISIONS D-019): Chrome warns about any frame sandboxed with both
+  // allow-scripts and allow-same-origin, because a SAME-origin frame could remove its sandbox. The
+  // preview is a different origin (another port), so it cannot reach Studio's page; proven here.
+  const SANDBOX_ADVISORY = 'warning: An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute can escape its sandboxing.';
+  const previewFrame = (await (await page.$('iframe[title="Live site preview"]'))!.contentFrame())!;
+  const reachStudio = await previewFrame.evaluate(() => { try { return `reached: ${window.parent.document.title}`; } catch (e) { return `refused: ${(e as Error).name}`; } });
+  const removeSandbox = await previewFrame.evaluate(() => { try { window.frameElement?.removeAttribute('sandbox'); return window.frameElement ? 'frameElement visible' : 'frameElement hidden'; } catch (e) { return `refused: ${(e as Error).name}`; } });
+  const otherProblems = consoleProblems.filter((p) => p !== SANDBOX_ADVISORY);
+  evidence.responsive = { iframeWidth, options, browsePressedAfterE: browsePressed, theme, consoleProblems, documentedException: SANDBOX_ADVISORY, previewReachingStudioPage: reachStudio, previewRemovingItsSandbox: removeSandbox };
+  assert.equal(iframeWidth, 390);
+  assert.deepEqual(options, ['All screen sizes', 'Only up to 390px wide']);
+  assert.equal(browsePressed, 'true');
+  assert.ok(theme === 'dark' || theme === 'light');
+  assert.match(reachStudio, /^refused: SecurityError/);
+  assert.equal(removeSandbox, 'frameElement hidden', 'a cross-origin frame cannot see its own frame element, so cannot remove the sandbox');
+  assert.deepEqual(otherProblems, [], 'no other console errors or warnings');
+});
+
+test('impact is shown before approval; partly unknown impact needs an explicit tick before Approve', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  await page.getByRole('button', { name: '1440', exact: true }).click();
+  await frame.locator('h1').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<h1>');
+  await page.getByLabel('font-size', { exact: true }).fill('3rem');
+  await page.getByLabel('font-size', { exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForSelector('.impact');
+  const impactText = await page.locator('.impact').first().textContent();
+  const approveDisabledBefore = await page.getByRole('button', { name: 'Approve and write' }).isDisabled();
+  await page.screenshot({ path: join(RUN, '07-impact-partial.png') });
+  await page.getByLabel(/I have read what Studio could not determine/).check();
+  const approveDisabledAfter = await page.getByRole('button', { name: 'Approve and write' }).isDisabled();
+  await page.getByRole('button', { name: 'Approve and write' }).click();
+  await page.waitForSelector('.notice-ok', { timeout: 60_000 });
+  evidence.partialImpact = { impactText, approveDisabledBefore, approveDisabledAfter, notice: await page.locator('.notice').textContent() };
+  assert.match(impactText ?? '', /Global design token --size-h1/);
+  assert.match(impactText ?? '', /Known affected elements:.*<h1> src\/pages\/contact\.astro.*<h1> src\/pages\/index\.astro|Known affected elements:.*<h1> src\/pages\/index\.astro.*<h1> src\/pages\/contact\.astro/);
+  assert.match(impactText ?? '', /Studio cannot determine the full impact:.*Counter\.tsx/);
+  assert.equal(approveDisabledBefore, true);
+  assert.equal(approveDisabledAfter, false);
+});
+
+test('browser confirmation: the real browser\'s matched rules are sent, and a rule only the browser sees makes Studio refuse', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const sent: Record<string, unknown>[] = [];
+  const onReq = (r: import('playwright').Request) => { if (r.url().endsWith('/inspect') && r.method() === 'POST') { try { sent.push(JSON.parse(r.postData() ?? '{}')); } catch { /* ignore */ } } };
+  page.on('request', onReq);
+  const answered = page.waitForResponse((r) => r.url().endsWith('/inspect') && r.request().method() === 'POST' && r.url().includes('/projects/'));
+  await frame.locator('section.hero h1').click();
+  await answered;
+  await page.waitForFunction(() => document.querySelector('.where code')?.textContent?.endsWith(':16'));
+  const observed = sent.at(-1)?.observed as { classes: string[]; rules: Record<string, { file: string; selector: string }[]> } | undefined;
+  evidence.observedForHeading = observed;
+  if (!observed) {
+    await page.getByRole('tab', { name: 'Browser errors' }).click().catch(() => {});
+    const errs = await page.locator('.bottom').textContent().catch(() => '');
+    assert.fail(`no observation. inspect bodies: ${JSON.stringify(sent.map((x) => ({ id: x.id, observed: !!x.observed })))}; errors panel: ${errs?.slice(0, 1500)}`);
+  }
+  assert.ok(observed.rules['font-size'].some((r) => r.selector === 'h1' && /src\/styles\/global\.css$/.test(r.file)), JSON.stringify(observed.rules['font-size']));
+  assert.equal(await page.getByLabel('font-size', { exact: true }).count(), 1, 'agreement: font-size is editable');
+  // A script adds a style rule the source files don't contain (as CSS-in-JS would).
+  await frame.locator('body').evaluate(() => { const st = document.createElement('style'); st.textContent = 'section.hero h1 { font-size: 10px; }'; document.head.appendChild(st); });
+  await frame.locator('section.hero p.lede').click();
+  await frame.locator('section.hero h1').click();
+  await page.waitForFunction(() => /browser applies a rule/.test(document.querySelector('.inspector')?.textContent ?? ''));
+  const reason = await page.locator('.prop-block', { hasText: 'font-size' }).locator('.hint').first().textContent();
+  evidence.refusalWhenBrowserDisagrees = reason;
+  assert.match(reason ?? '', /browser applies a rule Studio's source analysis did not find \("section\.hero h1"/);
+  assert.equal(await page.getByLabel('font-size', { exact: true }).count(), 0, 'not editable while source and browser disagree');
+  page.off('request', onReq);
+  await page.screenshot({ path: join(RUN, '06-browser-disagrees.png') });
+});
+
+test('loop copies: a variant edit is previewed and verified on the copy that was clicked, not every copy', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const pageFile = join(WORK, 'src/pages/index.astro');
+  const bg = (i: number) => frame.locator('span.chip').nth(i).evaluate((el) => getComputedStyle(el).backgroundColor);
+  const firstBefore = await bg(0);
+  await frame.locator('span.chip').nth(1).click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<span>');
+  const block = page.locator('.prop-block', { has: page.getByLabel('background-color', { exact: true }) });
+  await block.locator('select').waitFor({ timeout: 15_000 });
+  const options = await block.locator('select').locator('option').allTextContents();
+  evidence.loopVariantLevels = options;
+  assert.ok(options.some((o) => /^Only the --chip-bg value set by "\.chip--alt"/.test(o)), options.join(' | '));
+  await block.locator('select').selectOption({ label: options.find((o) => /^Only the --chip-bg value/.test(o))! });
+  await page.getByLabel('background-color', { exact: true }).fill('#a7f3d0');
+  await page.getByLabel('background-color', { exact: true }).press('Enter');
+  await page.waitForTimeout(500);
+  const preview = { first: await bg(0), second: await bg(1) };
+  evidence.loopPreview = preview;
+  assert.deepEqual(preview, { first: firstBefore, second: 'rgb(167, 243, 208)' }, 'only the clicked kind of copy changes in the preview');
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForSelector('.diff-file');
+  const diff = (await page.locator('.diff-file').allTextContents()).join('\n');
+  assert.ok(diff.includes('-    --chip-bg: #fde68a;') && diff.includes('+    --chip-bg: #a7f3d0;'), diff);
+  const ack = page.getByLabel(/I have read what Studio could not determine/);
+  if (await ack.count()) await ack.check();
+  await page.getByRole('button', { name: 'Approve and write' }).click();
+  await page.waitForSelector('.verify li', { timeout: 60_000 });
+  const checks = await page.locator('.verify li').allTextContents();
+  evidence.loopChecks = checks;
+  assert.ok(checks.length > 0 && checks.every((c) => c.startsWith('Verified')), checks.join('\n'));
+  assert.equal(await bg(0), firstBefore, 'the other copy keeps its colour');
+  assert.equal(await bg(1), 'rgb(167, 243, 208)');
+  assert.ok(readFileSync(pageFile, 'utf8').includes('--chip-bg: #a7f3d0;'));
+  await page.screenshot({ path: join(RUN, '07-loop-variant.png') });
+});
+
+test('emergency stop stops the dev server', async () => {
+  const devPort = Number(new URL((await page.locator('iframe[title="Live site preview"]').getAttribute('src'))!).port);
+  await page.getByRole('button', { name: 'Emergency stop' }).click();
+  await page.waitForSelector('.status-stopped', { timeout: 15_000 });
+  const stillListening = await fetch(`http://127.0.0.1:${devPort}/`).then(() => true).catch(() => false);
+  evidence.emergencyStop = { devPort, statusText: await page.locator('.status').textContent(), stillListening };
+  assert.equal(stillListening, false);
+});

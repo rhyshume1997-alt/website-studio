@@ -1,0 +1,610 @@
+{
+  "meta": {
+    "run": "test-artifacts/phase0-2026-11-29T14-08-45-742Z",
+    "commit": "fc3070c86227880fc2e569f2209014ff3ce697da",
+    "dirtyFiles": 0,
+    "node": "v22.23.5",
+    "platform": "linux x64",
+    "astro": "7.4.13",
+    "playwright": "1.63.0",
+    "chromium": "158.0.8127.36",
+    "harnessViewport": "1700x1000 (preview iframe 1440 wide unless stated)",
+    "command": "npm run test:phase0",
+    "finished": "2026-11-29T14:09:02.202Z"
+  },
+  "results": {
+    "T1": {
+      "name": "Source tags on Astro 7",
+      "result": "PASS",
+      "evidence": {
+        "distinctTaggedElements": 22,
+        "sampled": [
+          {
+            "id": "src/layouts/Base.astro:140:551e0353",
+            "tag": "html",
+            "file": "src/layouts/Base.astro",
+            "exact": true
+          },
+          {
+            "id": "src/layouts/Base.astro:173:551e0353",
+            "tag": "meta",
+            "file": "src/layouts/Base.astro",
+            "exact": true
+          },
+          {
+            "id": "src/layouts/Base.astro:277:551e0353",
+            "tag": "title",
+            "file": "src/layouts/Base.astro",
+            "exact": true
+          },
+          {
+            "id": "src/layouts/Base.astro:323:551e0353",
+            "tag": "header",
+            "file": "src/layouts/Base.astro",
+            "exact": true
+          },
+          {
+            "id": "src/layouts/Base.astro:390:551e0353",
+            "tag": "a",
+            "file": "src/layouts/Base.astro",
+            "exact": true
+          },
+          {
+            "id": "src/pages/index.astro:434:24e8e705",
+            "tag": "section",
+            "file": "src/pages/index.astro",
+            "exact": true
+          },
+          {
+            "id": "src/pages/index.astro:502:24e8e705",
+            "tag": "p",
+            "file": "src/pages/index.astro",
+            "exact": true
+          },
+          {
+            "id": "src/pages/index.astro:623:24e8e705",
+            "tag": "p",
+            "file": "src/pages/index.astro",
+            "exact": true
+          },
+          {
+            "id": "src/pages/index.astro:734:24e8e705",
+            "tag": "article",
+            "file": "src/pages/index.astro",
+            "exact": true
+          },
+          {
+            "id": "src/pages/index.astro:795:24e8e705",
+            "tag": "p",
+            "file": "src/pages/index.astro",
+            "exact": true
+          }
+        ],
+        "passed": "10/10",
+        "files": [
+          "src/layouts/Base.astro",
+          "src/pages/index.astro"
+        ]
+      }
+    },
+    "T2": {
+      "name": "Production stays clean",
+      "result": "PASS",
+      "evidence": {
+        "command": "(in /home/user/website-studio/test-artifacts/phase0-2026-11-29T14-08-45-742Z/astro-basic) /opt/node22/bin/node --import file:///home/user/website-studio/src/service/netguard.mjs node_modules/astro/bin/astro.mjs build",
+        "exit": 0,
+        "distFiles": 7,
+        "hits": [],
+        "wrapperBuildExit": 0,
+        "wrapperBuildHits": []
+      }
+    },
+    "T3": {
+      "name": "Select the heading",
+      "result": "PASS",
+      "evidence": {
+        "selectedId": "src/pages/index.astro:461:24e8e705",
+        "file": "src/pages/index.astro",
+        "line": 16,
+        "tag": "h1",
+        "label": "editable text"
+      }
+    },
+    "T4": {
+      "name": "Change heading text",
+      "result": "PASS",
+      "evidence": {
+        "previewText": "Welcome to the Studio café",
+        "fileUnchangedDuringPreview": true,
+        "diff": "===================================================================\n--- a/src/pages/index.astro\n+++ b/src/pages/index.astro\n@@ -13,7 +13,7 @@\n ---\n <Base title=\"Fixture home\">\n   <section class=\"hero\">\n-    <h1>Welcome to the fixture café</h1>\n+    <h1>Welcome to the Studio café</h1>\n     <p class=\"lede\">A synthetic page for testing Website Studio.</p>\n     <a class=\"btn\" href=\"/contact\">Book a visit</a>\n     <p class=\"tagline\">{site.tagline}</p>\n",
+        "linesRemoved": 1,
+        "linesAdded": 1,
+        "applyStatus": 200,
+        "afterReload": {
+          "ok": true,
+          "attempts": 1,
+          "results": [
+            {
+              "check": {
+                "kind": "text",
+                "id": "src/pages/index.astro:461:343d3b8b",
+                "text": "Welcome to the Studio café"
+              },
+              "ok": true,
+              "actual": "Welcome to the Studio café",
+              "expected": "Welcome to the Studio café"
+            }
+          ]
+        },
+        "afterDevRestart": [
+          {
+            "check": {
+              "kind": "text",
+              "id": "src/pages/index.astro:461:343d3b8b",
+              "text": "Welcome to the Studio café"
+            },
+            "ok": true,
+            "actual": "Welcome to the Studio café",
+            "expected": "Welcome to the Studio café"
+          }
+        ]
+      }
+    },
+    "T5": {
+      "name": "Change button colour via token",
+      "result": "PASS",
+      "evidence": {
+        "valueSource": {
+          "property": "background-color",
+          "declared": {
+            "file": "src/pages/index.astro",
+            "line": 46,
+            "selector": ".btn",
+            "media": null,
+            "prop": "background",
+            "value": "var(--color-brand)",
+            "kind": "scoped"
+          },
+          "token": {
+            "name": "--color-brand",
+            "file": "src/styles/tokens.css",
+            "line": 9,
+            "value": "#1d4ed8"
+          },
+          "inherited": false,
+          "target": "token --color-brand in src/styles/tokens.css (shared: every rule using --color-brand changes)",
+          "editable": true,
+          "others": [],
+          "uncertain": []
+        },
+        "previewElementsUsingToken": [
+          {
+            "selector": ".btn[data-astro-cid-lcdefpme]",
+            "tag": "a",
+            "id": "src/pages/index.astro:570:343d3b8b",
+            "text": "Book a visit"
+          }
+        ],
+        "sourceLocationsUsingToken": [
+          {
+            "file": "src/pages/index.astro",
+            "line": 46,
+            "selector": ".btn",
+            "media": null,
+            "prop": "background",
+            "value": "var(--color-brand)",
+            "kind": "scoped"
+          }
+        ],
+        "diff": "===================================================================\n--- a/src/styles/tokens.css\n+++ b/src/styles/tokens.css\n@@ -6,7 +6,7 @@\n }\n \n :root {\n-  --color-brand: #1d4ed8;\n+  --color-brand: #0f766e;\n   --color-brand-ink: #ffffff;\n   --color-text: #1f2933;\n   --color-surface: #f7f5f0;\n",
+        "file": "src/styles/tokens.css",
+        "verified": {
+          "ok": true,
+          "attempts": 1,
+          "results": [
+            {
+              "check": {
+                "kind": "style",
+                "id": "src/pages/index.astro:570:343d3b8b",
+                "prop": "background-color",
+                "value": "#0f766e"
+              },
+              "ok": true,
+              "actual": "rgb(15, 118, 110)",
+              "expected": "rgb(15, 118, 110)"
+            }
+          ]
+        }
+      }
+    },
+    "T6": {
+      "name": "Change button padding",
+      "result": "PASS",
+      "evidence": {
+        "diff": "===================================================================\n--- a/src/pages/index.astro\n+++ b/src/pages/index.astro\n@@ -42,7 +42,7 @@\n \n   .btn {\n     display: inline-block;\n-    padding: 0.75rem 1.25rem;\n+    padding: 1rem 2rem;\n     background: var(--color-brand);\n     color: var(--color-brand-ink);\n     border-radius: 6px;\n",
+        "file": "src/pages/index.astro",
+        "verified": {
+          "ok": true,
+          "attempts": 1,
+          "results": [
+            {
+              "check": {
+                "kind": "style",
+                "id": "src/pages/index.astro:570:b16b6191",
+                "prop": "padding",
+                "value": "1rem 2rem"
+              },
+              "ok": true,
+              "actual": "16px 32px",
+              "expected": "16px 32px"
+            }
+          ]
+        }
+      }
+    },
+    "T7": {
+      "name": "Change heading font and size",
+      "result": "PASS",
+      "evidence": {
+        "fontSource": {
+          "property": "font-family",
+          "declared": {
+            "file": "src/styles/global.css",
+            "line": 13,
+            "selector": "h1",
+            "media": null,
+            "prop": "font-family",
+            "value": "var(--font-heading)",
+            "kind": "file"
+          },
+          "token": {
+            "name": "--font-heading",
+            "file": "src/styles/tokens.css",
+            "line": 14,
+            "value": "Georgia, \"Times New Roman\", serif"
+          },
+          "inherited": false,
+          "target": "token --font-heading in src/styles/tokens.css (shared: every rule using --font-heading changes)",
+          "editable": true,
+          "others": [],
+          "uncertain": []
+        },
+        "sizeSource": {
+          "property": "font-size",
+          "declared": {
+            "file": "src/styles/global.css",
+            "line": 14,
+            "selector": "h1",
+            "media": null,
+            "prop": "font-size",
+            "value": "var(--size-h1)",
+            "kind": "file"
+          },
+          "token": {
+            "name": "--size-h1",
+            "file": "src/styles/tokens.css",
+            "line": 16,
+            "value": "2.5rem"
+          },
+          "inherited": false,
+          "target": "token --size-h1 in src/styles/tokens.css (shared: every rule using --size-h1 changes)",
+          "editable": true,
+          "others": [],
+          "uncertain": []
+        },
+        "fontCheckBefore": [
+          {
+            "check": {
+              "kind": "font",
+              "id": "src/pages/index.astro:461:b16b6191",
+              "family": "Inter Display"
+            },
+            "ok": false,
+            "actual": {
+              "loadedFaces": 0,
+              "elementFirstFamily": "Georgia",
+              "check": true
+            },
+            "expected": "Inter Display"
+          }
+        ],
+        "diff": "===================================================================\n--- a/src/styles/tokens.css\n+++ b/src/styles/tokens.css\n@@ -11,7 +11,7 @@\n   --color-text: #1f2933;\n   --color-surface: #f7f5f0;\n   --space-3: 0.75rem;\n-  --font-heading: Georgia, \"Times New Roman\", serif;\n+  --font-heading: \"Inter Display\", Georgia, serif;\n   --font-body: system-ui, sans-serif;\n-  --size-h1: 2.5rem;\n+  --size-h1: 3.25rem;\n }\n",
+        "proposals": 1,
+        "verified": {
+          "ok": true,
+          "attempts": 1,
+          "results": [
+            {
+              "check": {
+                "kind": "style",
+                "id": "src/pages/index.astro:461:b16b6191",
+                "prop": "font-size",
+                "value": "3.25rem"
+              },
+              "ok": true,
+              "actual": "52px",
+              "expected": "52px"
+            },
+            {
+              "check": {
+                "kind": "font",
+                "id": "src/pages/index.astro:461:b16b6191",
+                "family": "Inter Display"
+              },
+              "ok": true,
+              "actual": {
+                "loadedFaces": 1,
+                "elementFirstFamily": "Inter Display",
+                "check": true
+              },
+              "expected": "Inter Display"
+            }
+          ]
+        }
+      }
+    },
+    "T8": {
+      "name": "Mobile-only override at 390px",
+      "result": "PASS",
+      "evidence": {
+        "diff": "===================================================================\n--- a/src/pages/index.astro\n+++ b/src/pages/index.astro\n@@ -66,4 +66,10 @@\n   .island {\n     padding: 0 1.5rem;\n   }\n+\n+  @media (max-width: 390px) {\n+    .btn {\n+      padding: 0.5rem 0.75rem;\n+    }\n+  }\n </style>\n",
+        "linesAdded": 6,
+        "linesRemoved": 0,
+        "at390": {
+          "ok": true,
+          "attempts": 1,
+          "results": [
+            {
+              "check": {
+                "kind": "style",
+                "id": "src/pages/index.astro:570:afa1f315",
+                "prop": "padding",
+                "value": "0.5rem 0.75rem"
+              },
+              "ok": true,
+              "actual": "8px 12px",
+              "expected": "8px 12px"
+            }
+          ]
+        },
+        "at1440": [
+          {
+            "check": {
+              "kind": "style",
+              "id": "src/pages/index.astro:570:afa1f315",
+              "prop": "padding",
+              "value": "1rem 2rem"
+            },
+            "ok": true,
+            "actual": "16px 32px",
+            "expected": "16px 32px"
+          }
+        ],
+        "screenshots": [
+          "T8-390.png",
+          "T8-1440.png"
+        ]
+      }
+    },
+    "T9": {
+      "name": "React island prop",
+      "result": "PASS",
+      "evidence": {
+        "selectedKind": "island",
+        "props": [
+          {
+            "name": "label",
+            "kind": "string",
+            "value": "Clicks",
+            "editable": true
+          },
+          {
+            "name": "start",
+            "kind": "expression",
+            "value": "{0}",
+            "editable": false
+          }
+        ],
+        "diff": "===================================================================\n--- a/src/pages/index.astro\n+++ b/src/pages/index.astro\n@@ -31,7 +31,7 @@\n   {showNotice && <p class=\"notice\">Places for September are filling up.</p>}\n \n   <section class=\"island\">\n-    <Counter label=\"Clicks\" start={0} client:load />\n+    <Counter label=\"Taps\" start={0} client:load />\n   </section>\n </Base>\n \n",
+        "verified": {
+          "ok": true,
+          "attempts": 1,
+          "results": [
+            {
+              "check": {
+                "kind": "island-prop",
+                "id": "src/pages/index.astro:961:d97737ce",
+                "prop": "label",
+                "value": "Taps"
+              },
+              "ok": true,
+              "actual": "Taps",
+              "expected": "Taps"
+            }
+          ]
+        },
+        "counterStillWorks": "Taps: 1"
+      }
+    },
+    "T10": {
+      "name": "Temporary edits",
+      "result": "PASS",
+      "evidence": {
+        "original": {
+          "lede": "A synthetic page for testing Website Studio.",
+          "bg": "rgb(15, 118, 110)",
+          "radius": "6px"
+        },
+        "all3": {
+          "lede": "Temporary lede",
+          "bg": "rgb(200, 0, 0)",
+          "radius": "20px"
+        },
+        "afterUndo2": {
+          "lede": "Temporary lede",
+          "bg": "rgb(15, 118, 110)",
+          "radius": "6px"
+        },
+        "afterRedo1": {
+          "lede": "Temporary lede",
+          "bg": "rgb(200, 0, 0)",
+          "radius": "6px"
+        },
+        "cleared": {
+          "lede": "A synthetic page for testing Website Studio.",
+          "bg": "rgb(15, 118, 110)",
+          "radius": "6px"
+        },
+        "filesUnchanged": true
+      }
+    },
+    "T11": {
+      "name": "Stale write",
+      "result": "PASS",
+      "evidence": {
+        "applyStatus": 409,
+        "code": "stale_write",
+        "message": "src/pages/index.astro changed on disk after Studio read it. Nothing was written. Make the change again to see a fresh diff.",
+        "fileHashUnchangedByStudio": true
+      }
+    },
+    "T12": {
+      "name": "Revert only Studio's change",
+      "result": "PASS",
+      "evidence": {
+        "diff": "===================================================================\n--- a/src/pages/index.astro\n+++ b/src/pages/index.astro\n@@ -13,7 +13,7 @@\n ---\n <Base title=\"Fixture home\">\n   <section class=\"hero\">\n-    <h1>Welcome to the Studio café</h1>\n+    <h1>Welcome to the fixture café</h1>\n     <p class=\"lede\">A synthetic page for testing Website Studio.</p>\n     <a class=\"btn\" href=\"/contact\">Book a visit</a>\n     <p class=\"tagline\">{site.tagline}</p>\n",
+        "verified": {
+          "ok": true,
+          "attempts": 1,
+          "results": [
+            {
+              "check": {
+                "kind": "text",
+                "id": "src/pages/index.astro:461:fc45830f",
+                "text": "Welcome to the fixture café"
+              },
+              "ok": true,
+              "actual": "Welcome to the fixture café",
+              "expected": "Welcome to the fixture café"
+            }
+          ]
+        }
+      }
+    },
+    "T13": {
+      "name": "Unsupported elements",
+      "result": "PASS",
+      "evidence": {
+        "cardLabel": "shared",
+        "cardCopies": 3,
+        "taglineLabel": "read only",
+        "taglineReason": "Text comes from data (../data/site.json, expression \"site.tagline\"). Edit the data file instead.",
+        "refusedTextStatus": 409,
+        "refusedTextReason": "This text is read only: Text comes from data (../data/site.json, expression \"site.tagline\"). Edit the data file instead.",
+        "refusedCardTextStatus": 409,
+        "handoffFile": "T13-handoff.md",
+        "screenshot": {
+          "path": "studio-data/screenshots/2026-11-29T14-09-00-477Z.png",
+          "note": "captured"
+        }
+      }
+    },
+    "T14": {
+      "name": "Nothing broke",
+      "result": "PASS",
+      "evidence": {
+        "buildCommand": "(in /home/user/website-studio/test-artifacts/phase0-2026-11-29T14-08-45-742Z/astro-basic) /opt/node22/bin/node --import file:///home/user/website-studio/src/service/netguard.mjs node_modules/astro/bin/astro.mjs build",
+        "buildExit": 0,
+        "testCommand": "(in /home/user/website-studio/test-artifacts/phase0-2026-11-29T14-08-45-742Z/astro-basic) /opt/node22/bin/node --test tests/build.test.mjs",
+        "testExit": 0,
+        "testSummary": [
+          "# pass 2",
+          "# fail 0"
+        ],
+        "studioAttributesInBuild": 0
+      }
+    },
+    "T15": {
+      "name": "Security boundaries",
+      "result": "PASS",
+      "evidence": {
+        "outsideRoot": {
+          "tokenEdit": 403,
+          "tokenError": "Paths with \"..\" are refused: ../outside.css",
+          "elementId": 409,
+          "unapprovedProject": 404
+        },
+        "symlinkEscape": {
+          "status": 403,
+          "error": "Symlink leads outside the approved project folder: src/styles/escape.css",
+          "outsideUntouched": true
+        },
+        "service": {
+          "noToken": 401,
+          "badOrigin": 403,
+          "wrongCsrf": 403,
+          "rebindHost": 421
+        },
+        "messages": {
+          "rejectedReasons": [
+            "wrong session nonce",
+            "malformed selected message",
+            "unknown message type run-shell",
+            "message not from the preview frame"
+          ],
+          "selectionUnchanged": true,
+          "bridgeIgnoredWrongNonce": true,
+          "previewCallingService": "blocked: Failed to fetch",
+          "securityLogEvents": [
+            "path-refused",
+            "path-refused",
+            "bad-token",
+            "bad-origin",
+            "bad-csrf",
+            "bad-host",
+            "preview-message-rejected",
+            "preview-message-rejected",
+            "preview-message-rejected",
+            "preview-message-rejected",
+            "bad-origin"
+          ]
+        },
+        "prompt": {
+          "inert": true,
+          "storedVerbatim": true,
+          "projectFilesUnchanged": true,
+          "noNetworkAttempts": true
+        },
+        "adapters": {
+          "withoutConfirmation": 403,
+          "wrongPrice": 403,
+          "withExactPrice": 200,
+          "unknownCost": 403,
+          "unknownError": "Cost is unknown, so this cannot be enabled. Find the exact price first."
+        },
+        "sandbox": {
+          "available": false,
+          "reason": "No isolation sandbox has been proven on this machine. Untrusted imports cannot be previewed or run until one is (Phase 2). An iframe alone is not isolation for server-side code.",
+          "importPreviewStatus": 503,
+          "importPreviewError": "No isolation sandbox has been proven on this machine. Untrusted imports cannot be previewed or run until one is (Phase 2). An iframe alone is not isolation for server-side code."
+        }
+      }
+    },
+    "T16": {
+      "name": "No outside effects",
+      "result": "PASS",
+      "evidence": {
+        "browserRequests": 340,
+        "nonLocalBrowserRequests": [],
+        "devServerNetguard": "(empty)",
+        "serviceNetguard": "(empty)",
+        "buildNetguard": "(empty)",
+        "workCopyIsGitRepo": false,
+        "filesUsingChildProcess": [
+          "src/service/devserver.ts"
+        ],
+        "filesRunningGit": []
+      }
+    }
+  }
+}

@@ -203,3 +203,11 @@ test('variant level: change one button variant\'s colour without changing the br
   assert.equal(readFileSync(join(root, 'src/styles/tokens.css'), 'utf8').includes('--color-brand: #1d4ed8'), true);
   assert.throws(() => style(id('section', 'hero'), 'padding', '1rem', { level: 'variant' }), /isn't available/);
 });
+
+test('browser confirmation: rules matching only because of hover or focus are compared like the source does (as states), not as base rules', () => {
+  const base = { file: scoped(PAGE), selector: '.btn[data-astro-cid-x]', media: null, prop: 'padding', value: '0.75rem 1.25rem', important: false };
+  const hover: Observed = { classes: ['btn'], rules: { padding: [base, { file: absPath('src/styles/global.css'), selector: 'a.btn:hover', media: null, prop: 'padding', value: '2px', important: false, state: true }] } };
+  assert.equal(inspect(files, id('a', 'btn'), hover).styles.padding.editable, true, 'the hover rule is left to the winning-declaration check');
+  const unflagged: Observed = { classes: ['btn'], rules: { padding: [base, { ...hover.rules.padding[1], state: false }] } };
+  assert.equal(inspect(files, id('a', 'btn'), unflagged).styles.padding.editable, false);
+});

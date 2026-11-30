@@ -425,7 +425,7 @@ const publicLevel = (l: Level): EditLevel => ({ key: l.key, label: l.label, file
 // ---------------------------------------------------------------------------------------------
 // Browser confirmation: the rules the real browser matched for the selected element.
 
-export interface ObservedRule { file: string | null; selector: string; media: string | null; prop: string; value: string; important: boolean }
+export interface ObservedRule { file: string | null; selector: string; media: string | null; prop: string; value: string; important: boolean; state?: boolean }
 export interface Observed { classes: string[]; rules: Record<string, ObservedRule[]>; unreadable?: number }
 
 /** Selector text in one form for comparing source with the browser (quotes, pseudo-element colons, Astro scoping). */
@@ -451,7 +451,7 @@ function disagreement(property: string, a: Analysis, observed: Observed | undefi
   const seen = observed.rules?.[property];
   if (!seen) return `The browser's report doesn't cover ${property}, so Studio can't confirm which rules apply. Select the element again.`;
   const props = [property, ...(SHORTHANDS[property] ?? [])];
-  const browser = new Set(seen.filter((r) => r.media === null && props.includes(r.prop)).map((r) => `${toRel(r.file) ?? '(inline or unknown stylesheet)'}|${canonicalSelector(r.selector)}`));
+  const browser = new Set(seen.filter((r) => r.media === null && !r.state && props.includes(r.prop)).map((r) => `${toRel(r.file) ?? '(inline or unknown stylesheet)'}|${canonicalSelector(r.selector)}`));
   const source = new Set(a.matched.map((c) => `${c.src.file}|${canonicalSelector(c.rule.selector)}`));
   for (const b of browser) if (!source.has(b)) { const [f, sel] = b.split('|'); return `The browser applies a rule Studio's source analysis did not find ("${sel}" in ${f}). Studio won't edit until both agree.`; }
   for (const x of source) if (!browser.has(x)) { const [f, sel] = x.split('|'); return `Studio expected "${sel}" (${f}) to apply here, but the browser doesn't. Studio won't edit until both agree.`; }
@@ -641,7 +641,7 @@ export function validObserved(o: unknown): Observed | undefined {
     rules[prop] = (list as unknown[]).map((r) => {
       const y = r as Record<string, unknown>;
       if (!y || typeof y !== 'object' || (y.file !== null && typeof y.file !== 'string') || typeof y.selector !== 'string' || (y.media !== null && typeof y.media !== 'string') || typeof y.prop !== 'string' || typeof y.value !== 'string') bad();
-      return { file: (y.file as string | null)?.slice(0, 600) ?? null, selector: (y.selector as string).slice(0, 600), media: (y.media as string | null)?.slice(0, 200) ?? null, prop: (y.prop as string).slice(0, 60), value: (y.value as string).slice(0, 300), important: y.important === true };
+      return { file: (y.file as string | null)?.slice(0, 600) ?? null, selector: (y.selector as string).slice(0, 600), media: (y.media as string | null)?.slice(0, 200) ?? null, prop: (y.prop as string).slice(0, 60), value: (y.value as string).slice(0, 300), important: y.important === true, state: y.state === true };
     });
   }
   return { classes: x.classes as string[], rules, unreadable: (unreadable as number | undefined) ?? 0 };

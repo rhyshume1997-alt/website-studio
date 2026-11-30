@@ -44,7 +44,7 @@ const SCHEMAS: Record<string, (m: Record<string, unknown>) => boolean> = {
   'find-result': (m) => reqId(m) && (m.item === null || isObj(m.item)),
   'probe-result': (m) => reqId(m) && (m.key === null || (isStr(m.key, 64) && /^[0-9a-f]{64}$/.test(m.key as string))) && ['wins', 'loses', 'not-found', 'stale', 'error'].includes(m.result as string) && isStr(m.detail, 300),
   'match-rules-result': (m) => reqId(m) && (m.observed === null || (isObj(m.observed) && Array.isArray(m.observed.classes) && m.observed.classes.length <= 100 && m.observed.classes.every((c) => isStr(c, 100))
-    && isObj(m.observed.rules) && Object.keys(m.observed.rules).length <= 40 && Object.values(m.observed.rules).every((l) => Array.isArray(l) && l.length <= 200 && l.every((r) => isObj(r) && isStrOrNull(r.file, 600) && isStr(r.selector, 600) && isStrOrNull(r.media, 200) && isStr(r.prop, 60) && isStr(r.value, 300) && typeof r.important === 'boolean'))
+    && isObj(m.observed.rules) && Object.keys(m.observed.rules).length <= 40 && Object.values(m.observed.rules).every((l) => Array.isArray(l) && l.length <= 200 && l.every((r) => isObj(r) && isStrOrNull(r.file, 600) && isStr(r.selector, 600) && isStrOrNull(r.media, 200) && isStr(r.prop, 60) && isStr(r.value, 300) && typeof r.important === 'boolean' && (r.state === undefined || typeof r.state === 'boolean')))
     && isNum(m.observed.unreadable))),
 };
 
@@ -52,7 +52,7 @@ const SCHEMAS: Record<string, (m: Record<string, unknown>) => boolean> = {
 export interface ProbeResult { key: string | null; result: 'wins' | 'loses' | 'not-found' | 'stale' | 'error'; detail: string }
 
 /** What the browser matched for the selected copy of an element (see bridge.js matchRules). */
-export interface ObservedRules { classes: string[]; rules: Record<string, { file: string | null; selector: string; media: string | null; prop: string; value: string; important: boolean }[]>; unreadable: number }
+export interface ObservedRules { classes: string[]; rules: Record<string, { file: string | null; selector: string; media: string | null; prop: string; value: string; important: boolean; state?: boolean }[]>; unreadable: number }
 
 export class PreviewClient {
   private iframe: HTMLIFrameElement;

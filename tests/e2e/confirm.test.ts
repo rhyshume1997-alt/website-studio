@@ -231,3 +231,16 @@ test('looped variants in the interface: the plain copy has no narrow home, so th
   await page.waitForFunction(() => /Add border-radius to "\.chip--alt"/.test(document.querySelector('.inspector')?.textContent ?? ''), null, { timeout: 15_000 });
   evidence.altChipDefault = 'Add border-radius to ".chip--alt"';
 });
+
+test('hover state: while the pointer rests on the element its hover rule decides, so Studio refuses and says why; moving away fixes it', async () => {
+  appendFileSync(GLOBAL, '\na.btn:hover {\n  color: #ff00ff;\n}\n');
+  await fresh();
+  await waitForCss(`() => !!(${findRule})('a.btn:hover')`);
+  await select('a.btn', 'a'); // the pointer stays on the button
+  const hovered = await tryEdit('color', '#fefefe');
+  evidence.hovered = hovered;
+  assert.match(hovered, /Not changed: .*pointer or keyboard focus is on this element/);
+  await page.mouse.move(2, 2);
+  const away = await tryEdit('color', '#fdfdfd');
+  assert.match(away, /Temporary change shown/);
+});

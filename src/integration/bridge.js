@@ -324,8 +324,11 @@
       }
       return out;
     };
+    // Rules that only match because of the pointer or focus (:hover, :focus...) are flagged as
+    // state, like the source analysis does; the winning-declaration probe still sees them.
+    const STATE = /:(hover|focus|focus-visible|focus-within|active)\b/;
     const add = (file, selector, media, style) => {
-      for (const x of sets(style)) if (rules[x.p].length < 200) rules[x.p].push({ file: file ? String(file).slice(0, 600) : null, selector: String(selector).slice(0, 600), media: media ? String(media).slice(0, 200) : null, prop: x.q, value: x.v, important: x.important });
+      for (const x of sets(style)) if (rules[x.p].length < 200) rules[x.p].push({ file: file ? String(file).slice(0, 600) : null, selector: String(selector).slice(0, 600), media: media ? String(media).slice(0, 200) : null, prop: x.q, value: x.v, important: x.important, state: STATE.test(String(selector)) });
     };
     const walk = (list, file, media, wrap) => {
       for (const r of Array.from(list)) {
@@ -460,6 +463,9 @@
       if (prevT[0]) el.style.setProperty('transition', prevT[0], prevT[1]); else el.style.removeProperty('transition');
     }
     if (after === sentinel) return { result: 'wins', detail: '' };
+    let state = false;
+    try { state = el.matches(':hover') || el.matches(':active') || el.matches(':focus'); } catch { state = false; }
+    if (state) return { result: 'loses', detail: 'the pointer or keyboard focus is on this element, so its hover or focus style is showing. Move the pointer away from the preview and try again' };
     return { result: 'loses', detail: 'at this preview width another declaration decides ' + t.property + ' for this element (a more specific, later, !important or breakpoint rule)' };
   }
 

@@ -6,6 +6,8 @@ import type { Overrides } from './preview-client.ts';
 export type TempEdit =
   | { kind: 'text'; id: string; text: string; label: string; domPath?: number[] }
   | { kind: 'style'; id: string; property: string; value: string; media: string | null; token: string | null; label: string; domPath?: number[]; previewIds?: string[];
+      /** Copies of a looped element the rule reaches, by class (others are not previewed). */
+      previewFilters?: Record<string, { has: string[]; not: string[] }[]>;
       /** Where the edit goes (token, variant, rule, new-rule); undefined = Studio's default. */
       level?: string;
       /** For a variant edit: the custom property previewed on the affected elements. */
@@ -41,7 +43,13 @@ export class EditSession {
       else if (e.kind === 'style') {
         if (e.token && !e.media) o.tokens.push({ name: e.token, value: e.value });
         // A rule edit is previewed on every element the rule is known to affect (D-012).
-        else for (const target of new Set([e.id, ...(e.previewIds ?? [])])) o.rules.push({ id: target, prop: e.previewProp ?? e.property, value: e.value, media: e.media });
+        else {
+          for (const target of new Set([e.id, ...(e.previewIds ?? [])])) {
+            const filters = e.previewFilters?.[target];
+            if (filters?.length) for (const f of filters) o.rules.push({ id: target, prop: e.previewProp ?? e.property, value: e.value, media: e.media, has: f.has, not: f.not });
+            else o.rules.push({ id: target, prop: e.previewProp ?? e.property, value: e.value, media: e.media });
+          }
+        }
       }
       // Prop edits cannot be previewed without re-rendering the island; they show after Apply.
     }

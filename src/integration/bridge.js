@@ -149,7 +149,9 @@
     const css = [];
     for (const t of o.tokens || []) css.push(':root{' + t.name + ':' + t.value + ' !important}');
     for (const r of o.rules || []) {
-      const rule = '[' + ID_ATTR + '="' + CSS.escape(r.id) + '"]{' + r.prop + ':' + r.value + ' !important}';
+      // has/not limit the preview to the copies of a looped element the rule really reaches.
+      const filter = (r.has || []).map((c) => '.' + CSS.escape(c)).join('') + (r.not || []).map((c) => ':not(.' + CSS.escape(c) + ')').join('');
+      const rule = '[' + ID_ATTR + '="' + CSS.escape(r.id) + '"]' + filter + '{' + r.prop + ':' + r.value + ' !important}';
       css.push(r.media ? '@media ' + r.media + '{' + rule + '}' : rule);
     }
     styleEl.textContent = css.join('\n');
@@ -172,7 +174,8 @@
     const arr = (x) => x === undefined || (Array.isArray(x) && x.length <= 200);
     if (!arr(o.tokens) || !arr(o.rules) || !arr(o.texts)) return false;
     for (const t of o.tokens || []) if (!t || !/^--[a-zA-Z0-9-]{1,60}$/.test(t.name) || !SAFE_VALUE.test(t.value)) return false;
-    for (const r of o.rules || []) if (!r || typeof r.id !== 'string' || r.id.length > 600 || !SAFE_PROP.test(r.prop) || !SAFE_VALUE.test(r.value) || (r.media != null && !SAFE_MEDIA.test(r.media))) return false;
+    const classList = (x) => x === undefined || (Array.isArray(x) && x.length <= 32 && x.every((c) => typeof c === 'string' && /^[A-Za-z_][\w-]{0,99}$/.test(c)));
+    for (const r of o.rules || []) if (!r || typeof r.id !== 'string' || r.id.length > 600 || !SAFE_PROP.test(r.prop) || !SAFE_VALUE.test(r.value) || (r.media != null && !SAFE_MEDIA.test(r.media)) || !classList(r.has) || !classList(r.not)) return false;
     for (const t of o.texts || []) if (!t || typeof t.id !== 'string' || typeof t.text !== 'string' || t.text.length > 2000) return false;
     return true;
   }
@@ -192,8 +195,11 @@
     await document.fonts.ready;
     const results = [];
     for (const c of checks) {
+      // A loop renders one source element many times: check the exact copy that was edited.
+      const okPath = Array.isArray(c.domPath) && c.domPath.length <= 60 && c.domPath.every((x) => Number.isInteger(x) && x >= 0 && x < 10000);
+      const atPath = okPath ? byPath(c.domPath) : null;
       const els = c.id ? elementsFor(c.id) : [];
-      const el = els[0];
+      const el = atPath && atPath.getAttribute(ID_ATTR) === c.id ? atPath : els[0];
       const r = { check: c, ok: false, actual: null, expected: null };
       if (c.kind === 'style' && el) {
         r.actual = getComputedStyle(el).getPropertyValue(c.prop);

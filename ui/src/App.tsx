@@ -64,6 +64,8 @@ export function App() {
   // Chosen edit level per property for the selected element (token, variant, rule, new-rule).
   const [levelChoice, setLevelChoice] = useState<Record<string, string>>({});
   const observedRef = useRef<ObservedRules | null>(null);
+  // True when the preview could not report which rules apply; style edits are then not offered.
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [tokenInfo, setTokenInfo] = useState<{ token: string; users: { tag: string; text: string; selector: string }[]; locations: { file: string; line: number; selector: string; prop: string }[] } | null>(null);
   const [editsVersion, setEditsVersion] = useState(0);
   const [proposals, setProposals] = useState<ProposalView[]>([]);
@@ -158,8 +160,14 @@ export function App() {
     try {
       // Ask the real browser which rules it applies to this exact copy, so the service can confirm
       // its source-side answer (and tell which copy of a loop was selected).
-      const observed = await clientRef.current?.matchRules(s.id, s.domPath).catch(() => null) ?? null;
+      // The preview may be mid-reload (e.g. just after a save), so ask a few times.
+      let observed: ObservedRules | null = null;
+      for (let attempt = 0; attempt < 4 && !observed; attempt++) {
+        if (attempt) await sleep(500);
+        observed = await clientRef.current?.matchRules(s.id, s.domPath, 3000).catch(() => null) ?? null;
+      }
       observedRef.current = observed;
+      setUnconfirmed(!observed);
       const r = await api.post<{ inspection: Inspection; excerpt: { file: string; startLine: number; lines: string[] } }>(`/api/projects/${projectId}/inspect`, { id: s.id, ...(observed ? { observed } : {}) });
       setInspection(r.inspection); setExcerpt(r.excerpt);
     } catch (e) { setInspection(null); setExcerpt(null); setInspectError((e as Error).message); }
@@ -234,7 +242,7 @@ export function App() {
     if (e.kind === 'style' && project) {
       try {
         const r = await api.post<{ impact: Impact }>(`/api/projects/${project.id}/impact`, { edit: { kind: 'style', id: e.id, property: e.property, value: e.value, media: e.media, ...(e.level && !e.media ? { level: e.level } : {}), ...(e.observed ? { observed: e.observed } : {}) } });
-        if (r.impact.scope === 'rule') e = { ...e, previewIds: r.impact.elements.map((x) => x.id) };
+        if (r.impact.scope === 'rule') e = { ...e, previewIds: r.impact.elements.map((x) => x.id), previewFilters: Object.fromEntries(r.impact.elements.filter((x) => x.onlyCopies?.length).map((x) => [x.id, x.onlyCopies!])) };
         e = { ...e, label: `${e.label} [${SCOPE_TEXT[r.impact.scope]}${r.impact.scope === 'element' ? '' : `, ${r.impact.elements.length} known element(s)`}${r.impact.certainty === 'partial' ? ', impact partly unknown' : ''}]` };
       } catch (err) {
         setNotice({ kind: 'error', text: `Not changed: ${(err as Error).message}` });
@@ -279,12 +287,14 @@ export function App() {
     for (const e of list) {
       const item = e.domPath ? await c.find(e.domPath).catch(() => null) : null;
       const id = item?.id ?? e.id;
-      if (e.kind === 'text') out.push({ kind: 'text', id, text: e.text });
-      else if (e.kind === 'prop') out.push({ kind: 'island-prop', id, prop: e.prop, value: e.value });
+      // The exact copy that was edited, when the element is repeated by a loop.
+      const domPath = item ? e.domPath : undefined;
+      if (e.kind === 'text') out.push({ kind: 'text', id, text: e.text, domPath });
+      else if (e.kind === 'prop') out.push({ kind: 'island-prop', id, prop: e.prop, value: e.value, domPath });
       else {
-        out.push({ kind: 'style', id, prop: e.property, value: e.value });
+        out.push({ kind: 'style', id, prop: e.property, value: e.value, domPath });
         const fam = e.property === 'font-family' ? /^\s*["']([^"']+)["']/.exec(e.value)?.[1] : null;
-        if (fam) out.push({ kind: 'font', id, family: fam });
+        if (fam) out.push({ kind: 'font', id, family: fam, domPath });
       }
     }
     return out;
@@ -448,6 +458,7 @@ export function App() {
             {inspection && <p className="where"><code>{inspection.file}:{inspection.line}</code>{selected.count > 1 ? ` · ${selected.count} copies on this page` : ''}</p>}
             {inspection && <p className="reason">{inspection.labelReason}</p>}
             {inspectError && <p className="error-text">{inspectError}</p>}
+            {inspection && !inspection.island && unconfirmed && <p className="error-text">The preview did not confirm which styles apply to this element (it may have been reloading), so style edits are not offered. Select the element again.</p>}
             {(!inspection || inspection.label === 'shared' || inspection.label === 'read only' || inspection.label === 'needs agent') && (
               <button type="button" onClick={() => setHandoff({ open: true, request: '', markdown: '', busy: false })}>Copy handoff for an agent</button>
             )}
@@ -498,16 +509,16 @@ export function App() {
                         <div className="prop-block" key={prop}>
                           <div className="row">
                             <span className="prop">{prop}</span>
-                            {r.editable
+                            {r.editable && !unconfirmed
                               ? <ValueInput key={`${selected.id}-${prop}-${media}-${level?.key}-${editsVersion}-${pendingEdit?.value ?? sourceValue(r, level)}`} initial={pendingEdit?.value ?? sourceValue(r, level)} label={prop} onCommit={commit} />
-                              : <span className="hint">{r.reason}</span>}
-                            {r.editable && (prop === 'color' || prop === 'background-color') && <input type="color" aria-label={`Pick ${prop}`} value={toHex(selected.computed[prop] ?? '')} onChange={(e) => commit(e.target.value)} />}
+                              : <span className="hint">{unconfirmed && r.editable ? 'Not confirmed by the browser yet. Select the element again.' : r.reason}</span>}
+                            {r.editable && !unconfirmed && (prop === 'color' || prop === 'background-color') && <input type="color" aria-label={`Pick ${prop}`} value={toHex(selected.computed[prop] ?? '')} onChange={(e) => commit(e.target.value)} />}
                           </div>
                           <div className="src">
                             <span title={r.target}>{sourceText(r)}</span> <span className="computed">now {selected.computed[prop] || '-'}</span>
                             {usesToken && <button type="button" className="link" onClick={() => void showTokenUsers(r.token!.name)}>who uses {r.token!.name}?</button>}
                           </div>
-                          {r.editable && !media && r.levels.length > 1 && (
+                          {r.editable && !unconfirmed && !media && r.levels.length > 1 && (
                             <div className="row level">
                               <span className="prop">Change</span>
                               <select value={level?.key ?? ''} onChange={(ev) => setLevelChoice((x) => ({ ...x, [prop]: ev.target.value }))} aria-label={`Where the ${prop} change goes`}>

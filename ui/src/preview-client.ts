@@ -16,11 +16,12 @@ export interface Selected {
 
 export interface Overrides {
   tokens: { name: string; value: string }[];
-  rules: { id: string; prop: string; value: string; media?: string | null }[];
+  rules: { id: string; prop: string; value: string; media?: string | null; has?: string[]; not?: string[] }[];
   texts: { id: string; text: string }[];
 }
 
-type Check = { kind: 'style'; id: string; prop: string; value: string } | { kind: 'text'; id: string; text: string } | { kind: 'island-prop'; id: string; prop: string; value: string } | { kind: 'font'; id?: string; family: string };
+// domPath picks the exact copy when one source element is rendered several times (a loop).
+type Check = ({ kind: 'style'; id: string; prop: string; value: string } | { kind: 'text'; id: string; text: string } | { kind: 'island-prop'; id: string; prop: string; value: string } | { kind: 'font'; id?: string; family: string }) & { domPath?: number[] };
 export type VerifyCheck = Check;
 export interface VerifyResult { check: Check; ok: boolean; actual: unknown; expected: unknown }
 
@@ -124,6 +125,6 @@ export class PreviewClient {
   /** Finds the element at the same place in the page structure, e.g. after a reload. */
   find(domPath: number[]) { return this.request<{ item: Selected | null }>('find', { domPath }).then((r) => r.item); }
   /** The rules the browser applies to the exact copy at domPath, used to confirm Studio's source answer. */
-  matchRules(id: string, domPath: number[]) { return this.request<{ observed: ObservedRules | null }>('match-rules', { id, domPath }).then((r) => r.observed); }
+  matchRules(id: string, domPath: number[], timeoutMs = 8000) { return this.request<{ observed: ObservedRules | null }>('match-rules', { id, domPath }, timeoutMs).then((r) => r.observed); }
   query(id: string) { return this.request<{ item: Selected | null }>('query', { id }).then((r) => r.item); }
 }

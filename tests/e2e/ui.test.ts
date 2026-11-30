@@ -228,11 +228,17 @@ test('browser confirmation: the real browser\'s matched rules are sent, and a ru
   const sent: Record<string, unknown>[] = [];
   const onReq = (r: import('playwright').Request) => { if (r.url().endsWith('/inspect') && r.method() === 'POST') { try { sent.push(JSON.parse(r.postData() ?? '{}')); } catch { /* ignore */ } } };
   page.on('request', onReq);
+  const answered = page.waitForResponse((r) => r.url().endsWith('/inspect') && r.request().method() === 'POST' && r.url().includes('/projects/'));
   await frame.locator('section.hero h1').click();
+  await answered;
   await page.waitForFunction(() => document.querySelector('.where code')?.textContent?.endsWith(':16'));
   const observed = sent.at(-1)?.observed as { classes: string[]; rules: Record<string, { file: string; selector: string }[]> } | undefined;
   evidence.observedForHeading = observed;
-  assert.ok(observed, 'the inspect request carries the browser observation');
+  if (!observed) {
+    await page.getByRole('tab', { name: 'Browser errors' }).click().catch(() => {});
+    const errs = await page.locator('.bottom').textContent().catch(() => '');
+    assert.fail(`no observation. inspect bodies: ${JSON.stringify(sent.map((x) => ({ id: x.id, observed: !!x.observed })))}; errors panel: ${errs?.slice(0, 1500)}`);
+  }
   assert.ok(observed.rules['font-size'].some((r) => r.selector === 'h1' && /src\/styles\/global\.css$/.test(r.file)), JSON.stringify(observed.rules['font-size']));
   assert.equal(await page.getByLabel('font-size', { exact: true }).count(), 1, 'agreement: font-size is editable');
   // A script adds a style rule the source files don't contain (as CSS-in-JS would).
@@ -246,6 +252,42 @@ test('browser confirmation: the real browser\'s matched rules are sent, and a ru
   assert.equal(await page.getByLabel('font-size', { exact: true }).count(), 0, 'not editable while source and browser disagree');
   page.off('request', onReq);
   await page.screenshot({ path: join(RUN, '06-browser-disagrees.png') });
+});
+
+test('loop copies: a variant edit is previewed and verified on the copy that was clicked, not every copy', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const pageFile = join(WORK, 'src/pages/index.astro');
+  const bg = (i: number) => frame.locator('span.chip').nth(i).evaluate((el) => getComputedStyle(el).backgroundColor);
+  const firstBefore = await bg(0);
+  await frame.locator('span.chip').nth(1).click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<span>');
+  const block = page.locator('.prop-block', { has: page.getByLabel('background-color', { exact: true }) });
+  await block.locator('select').waitFor({ timeout: 15_000 });
+  const options = await block.locator('select').locator('option').allTextContents();
+  evidence.loopVariantLevels = options;
+  assert.ok(options.some((o) => /^Only the --chip-bg value set by "\.chip--alt"/.test(o)), options.join(' | '));
+  await block.locator('select').selectOption({ label: options.find((o) => /^Only the --chip-bg value/.test(o))! });
+  await page.getByLabel('background-color', { exact: true }).fill('#a7f3d0');
+  await page.getByLabel('background-color', { exact: true }).press('Enter');
+  await page.waitForTimeout(500);
+  const preview = { first: await bg(0), second: await bg(1) };
+  evidence.loopPreview = preview;
+  assert.deepEqual(preview, { first: firstBefore, second: 'rgb(167, 243, 208)' }, 'only the clicked kind of copy changes in the preview');
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForSelector('.diff-file');
+  const diff = (await page.locator('.diff-file').allTextContents()).join('\n');
+  assert.ok(diff.includes('-    --chip-bg: #fde68a;') && diff.includes('+    --chip-bg: #a7f3d0;'), diff);
+  const ack = page.getByLabel(/I have read what Studio could not determine/);
+  if (await ack.count()) await ack.check();
+  await page.getByRole('button', { name: 'Approve and write' }).click();
+  await page.waitForSelector('.verify li', { timeout: 60_000 });
+  const checks = await page.locator('.verify li').allTextContents();
+  evidence.loopChecks = checks;
+  assert.ok(checks.length > 0 && checks.every((c) => c.startsWith('Verified')), checks.join('\n'));
+  assert.equal(await bg(0), firstBefore, 'the other copy keeps its colour');
+  assert.equal(await bg(1), 'rgb(167, 243, 208)');
+  assert.ok(readFileSync(pageFile, 'utf8').includes('--chip-bg: #a7f3d0;'));
+  await page.screenshot({ path: join(RUN, '07-loop-variant.png') });
 });
 
 test('emergency stop stops the dev server', async () => {

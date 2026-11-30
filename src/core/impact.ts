@@ -11,7 +11,11 @@ import type { ProjectFiles, SourceFile } from './project.ts';
 
 export type ImpactScope = 'element' | 'rule' | 'token';
 
-export interface AffectedElement { id: string; file: string; line: number; tag: string; classes: string[]; note?: string }
+export interface AffectedElement {
+  id: string; file: string; line: number; tag: string; classes: string[]; note?: string;
+  /** For a loop where only some copies are affected: the class sets that are (has) and the classes they lack (not). */
+  onlyCopies?: { has: string[]; not: string[] }[];
+}
 export interface SourceLocation { file: string; line: number; selector: string; media: string | null; prop: string; value: string; kind: 'scoped' | 'file' }
 
 export interface Impact {
@@ -113,8 +117,10 @@ export function elementsForRule(model: ProjectModel, src: ProjectSource, rule: R
       if (el.classVariants && el.classVariants.length > 1) {
         const per = el.classVariants.map((v) => ({ v, r: anyOf(withClasses(ctx, v)) }));
         if (per.every((p) => p.r === 'yes' || p.r === 'no') && per.some((p) => p.r === 'yes')) {
-          const which = per.filter((p) => p.r === 'yes').map((p) => `"${p.v.join(' ')}"`).join(' or ');
-          elements.push(affected(file, index, el, `only copies with class ${which}`));
+          const yes = per.filter((p) => p.r === 'yes').map((p) => p.v);
+          const all = [...new Set(el.classVariants.flat())];
+          const which = yes.map((v) => `"${v.join(' ')}"`).join(' or ');
+          elements.push({ ...affected(file, index, el, `only copies with class ${which}`), onlyCopies: yes.map((v) => ({ has: v, not: all.filter((c) => !v.includes(c)) })) });
           continue;
         }
       }

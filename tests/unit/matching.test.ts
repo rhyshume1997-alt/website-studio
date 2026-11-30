@@ -64,6 +64,8 @@ test('loop classes: the browser says which copy was selected, and the edit goes 
   const op = style(loopId(), 'background-color', '#eeeeee', { observed: ghost });
   assert.match(op.summary, /"\.btn--ghost"/);
   assert.ok(op.impact.elements.some((e) => /only copies with class "btn btn--ghost"/.test(e.note ?? '')), JSON.stringify(op.impact.elements));
+  // Structured, so the temporary preview only changes the copies the rule reaches.
+  assert.deepEqual(op.impact.elements.find((e) => e.onlyCopies)?.onlyCopies, [{ has: ['btn', 'btn--ghost'], not: [] }]);
   const op1 = style(loopId(), 'background-color', '#eeeeee', { observed: first });
   assert.equal(op1.impact.scope, 'token', 'the plain copy uses the brand token');
   assert.throws(() => style(loopId(), 'background-color', '#eeeeee', { observed: { classes: ['other'], rules: {} } }), /did not predict/);

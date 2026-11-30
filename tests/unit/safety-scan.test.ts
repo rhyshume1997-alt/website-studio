@@ -79,10 +79,11 @@ test('findings never repeat secret-looking values or full outside URLs', () => {
     'src/lib/config.ts': `export const api_key = "${value}";`,
     'src/pages/contact.astro': '<form action="https://forms.example.net/f/abc123XYZ?ref=site"></form>\n<script src="https://cdn.example.org/tag.js?id=G-12345"></script>',
     'src/lib/send.ts': 'await fetch("https://api.example.net/v1/messages/secretpath")',
+    'src/pages/join.astro': '<form data-x action="https://formspree.io/f/xyzFORM9"></form>',
   });
   const text = JSON.stringify(scanProject(root).findings);
   assert.ok(!text.includes(value), text);
-  for (const leaked of ['abc123XYZ', 'ref=site', 'G-12345', 'secretpath', '/f/', '/v1/']) assert.ok(!text.includes(leaked), `${leaked} leaked: ${text}`);
+  for (const leaked of ['abc123XYZ', 'ref=site', 'G-12345', 'secretpath', '/f/', '/v1/', 'xyzFORM9']) assert.ok(!text.includes(leaked), `${leaked} leaked: ${text}`);
   for (const host of ['forms.example.net', 'cdn.example.org', 'api.example.net']) assert.ok(text.includes(host), `${host} is kept so the warning stays useful`);
   assert.match(text, /\[redacted\]/);
 });

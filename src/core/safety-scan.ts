@@ -64,6 +64,8 @@ const DATA_FILES = /\.(csv|tsv|xlsx?|ods|sqlite3?|db|sql|mbox|eml|vcf|bak|dump)$
 export function redactSnippet(text: string): string {
   return text
     .replace(/\b(https?:)?\/\/([A-Za-z0-9.-]+)(:\d+)?[^\s"'`<>)]*/g, (_all, scheme: string | undefined, host: string, port: string | undefined) => `${scheme ?? ''}//${host}${port ?? ''}/[path redacted]`)
+    // A bare domain followed by a path (no scheme), e.g. a form-service ID after its host name.
+    .replace(/(?<![\w./-])((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})\/(?!\[path redacted\])[^\s"'`<>)]+/g, '$1/[path redacted]')
     .replace(/(["'`])(?![a-z]*:?\/\/)([^"'`\s]{6,})\1/g, '$1[redacted]$1')
     .replace(/(?<!https?)([:=]\s*)(?!["'`]|\/\/)([A-Za-z0-9_\-+/=.]{12,})/g, '$1[redacted]')
     .slice(0, 120);

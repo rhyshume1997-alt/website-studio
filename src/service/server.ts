@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, sta
 import { join, extname, resolve, relative, sep } from 'node:path';
 import { canonicalRoot, isInside, PathRefused } from '../core/paths.ts';
 import { ProjectFiles, detectAstroProject } from '../core/project.ts';
-import { inspect, planEdit, tokenUsage, validObserved, EditRefused, type EditRequest } from '../core/styles.ts';
+import { inspect, planEdit, planEdits, tokenUsage, validObserved, EditRefused, type EditRequest } from '../core/styles.ts';
 import { ChangeStore, StaleWrite, FileLocked, HistoryIncomplete, type Proposal } from '../core/changes.ts';
 import { buildHandoff } from '../core/handoff.ts';
 import { AdapterRegistry, PromptStore, GateRefused, SANDBOX_STATUS } from '../core/gates.ts';
@@ -233,14 +233,17 @@ export async function startStudio(opts: StudioOptions) {
     const p = project(params[0]);
     if (!Array.isArray(body.edits) || body.edits.length === 0 || body.edits.length > 20) throw new HttpError(400, 'bad_input', 'edits must be a list of 1 to 20 edits');
     const files = new ProjectFiles(p.root);
-    const ops = (body.edits as EditRequest[]).map((e) => planEdit(files, e));
+    // Planned together: declarations added to the same rule in one batch become one rule.
+    const ops = planEdits(files, body.edits as EditRequest[]);
     return { proposals: changesFor(p.id).propose(p.id, files, ops).map(publicProposal) };
   });
 
   // Impact of one edit, before anything is proposed. Refuses (409) when the source is ambiguous.
   route('POST', '/api/projects/:id/impact', ({ params, body }) => {
-    const op = planEdit(new ProjectFiles(project(params[0]).root), body.edit as EditRequest);
-    return { file: op.file, summary: op.summary, impact: op.impact };
+    // 'impact' mode: no browser confirmation yet. The target says exactly which declaration the
+    // edit would change, so the UI can ask the browser to confirm it before the edit is kept.
+    const op = planEdit(new ProjectFiles(project(params[0]).root), body.edit as EditRequest, 'impact');
+    return { file: op.file, summary: op.summary, impact: op.impact, target: op.target ?? null };
   });
 
   route('POST', '/api/projects/:id/proposals/:pid/apply', async ({ params }) => {

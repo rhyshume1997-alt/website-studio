@@ -22,6 +22,10 @@ function ids(tag: string, cls?: string, rel = PAGE) {
 }
 const id = (tag: string, cls?: string, rel = PAGE) => ids(tag, cls, rel)[0];
 const style = (elId: string, property: string, value: string, extra: Record<string, unknown> = {}) => planEdit(files, { kind: 'style', id: elId, property, value, media: null, ...extra } as never);
+/** Planning only (no browser confirmation yet), as the UI does before asking the browser. */
+const planOnly = (elId: string, property: string, value: string, extra: Record<string, unknown> = {}) => planEdit(files, { kind: 'style', id: elId, property, value, media: null, ...extra } as never, 'impact');
+const absPath = (rel: string) => `${root.replace(/\\/g, '/')}/${rel}`;
+const scoped = (rel: string) => `${absPath(rel)}?astro&type=style&index=0&lang.css`;
 const applied = (op: { file: string; splices: { start: number; end: number; text: string }[] }) => {
   let t = rd(op.file);
   for (const sp of [...op.splices].sort((a, b) => b.start - a.start)) t = t.slice(0, sp.start) + sp.text + t.slice(sp.end);
@@ -59,16 +63,18 @@ test('loop classes: Studio knows the possible class lists and refuses until it k
 
 test('loop classes: the browser says which copy was selected, and the edit goes to the rule that copy uses', () => {
   addLoopButtons();
-  const ghost: Observed = { classes: ['btn', 'btn--ghost'], rules: {} };
-  const first: Observed = { classes: ['btn'], rules: {} };
-  const op = style(loopId(), 'background-color', '#eeeeee', { observed: ghost });
+  const btnBg = { file: scoped(PAGE), selector: '.btn[data-astro-cid-x]', media: null, prop: 'background', value: 'var(--color-brand)', important: false };
+  const ghostBg = { file: scoped(PAGE), selector: '.btn--ghost[data-astro-cid-x]', media: null, prop: 'background', value: 'transparent', important: false };
+  const ghost: Observed = { classes: ['btn', 'btn--ghost'], rules: { 'background-color': [btnBg, ghostBg] } };
+  const first: Observed = { classes: ['btn'], rules: { 'background-color': [btnBg] } };
+  const op = planOnly(loopId(), 'background-color', '#eeeeee', { observed: ghost });
   assert.match(op.summary, /"\.btn--ghost"/);
   assert.ok(op.impact.elements.some((e) => /only copies with class "btn btn--ghost"/.test(e.note ?? '')), JSON.stringify(op.impact.elements));
   // Structured, so the temporary preview only changes the copies the rule reaches.
   assert.deepEqual(op.impact.elements.find((e) => e.onlyCopies)?.onlyCopies, [{ has: ['btn', 'btn--ghost'], not: [] }]);
-  const op1 = style(loopId(), 'background-color', '#eeeeee', { observed: first });
+  const op1 = planOnly(loopId(), 'background-color', '#eeeeee', { observed: first });
   assert.equal(op1.impact.scope, 'token', 'the plain copy uses the brand token');
-  assert.throws(() => style(loopId(), 'background-color', '#eeeeee', { observed: { classes: ['other'], rules: {} } }), /did not predict/);
+  assert.throws(() => planOnly(loopId(), 'background-color', '#eeeeee', { observed: { classes: ['other'], rules: { 'background-color': [btnBg] } } }), /did not predict/);
 });
 
 // ---- P0-3: layout- and usage-dependent rules ---------------------------------------------------
@@ -109,7 +115,7 @@ test('browser confirmation: agreement allows the edit; a rule only the browser s
   const abs = (rel: string) => `${root.replace(/\\/g, '/')}/${rel}`;
   const agree: Observed = { classes: ['btn'], rules: { padding: [{ file: `${abs(PAGE)}?astro&type=style&index=0&lang.css`, selector: '.btn[data-astro-cid-j7pv25f6]', media: null, prop: 'padding', value: '0.75rem 1.25rem', important: false }] } };
   assert.equal(inspect(files, id('a', 'btn'), agree).styles.padding.editable, true);
-  assert.equal(style(id('a', 'btn'), 'padding', '1rem', { observed: agree }).file, PAGE);
+  assert.equal(planOnly(id('a', 'btn'), 'padding', '1rem', { observed: agree }).file, PAGE);
   const extra: Observed = { classes: ['btn'], rules: { padding: [...agree.rules.padding, { file: abs('src/styles/other.css'), selector: 'a.btn', media: null, prop: 'padding', value: '0', important: false }] } };
   const r = inspect(files, id('a', 'btn'), extra).styles.padding;
   assert.equal(r.editable, false);
@@ -119,6 +125,35 @@ test('browser confirmation: agreement allows the edit; a rule only the browser s
   assert.match(inspect(files, id('a', 'btn'), missing).styles.padding.reason ?? '', /expected "\.btn" .* but the browser doesn't/);
   const inline: Observed = { classes: ['btn'], rules: { padding: [...agree.rules.padding, { file: null, selector: 'style attribute', media: null, prop: 'padding', value: '0', important: false }] } };
   assert.equal(inspect(files, id('a', 'btn'), inline).styles.padding.editable, false);
+});
+
+test('browser confirmation: an observation that does not cover the property is incomplete, and refused', () => {
+  const partial: Observed = { classes: ['btn'], rules: { color: [] } };
+  const r = inspect(files, id('a', 'btn'), partial).styles.padding;
+  assert.equal(r.editable, false);
+  assert.match(r.reason ?? '', /report doesn't cover padding/);
+  assert.throws(() => planOnly(id('a', 'btn'), 'padding', '1rem', { observed: partial }), /doesn't cover padding/);
+});
+
+test('winning declaration: a browser-backed edit needs the browser to confirm exactly the planned declaration', () => {
+  const agree: Observed = { classes: ['btn'], rules: { padding: [{ file: scoped(PAGE), selector: '.btn[data-astro-cid-x]', media: null, prop: 'padding', value: '0.75rem 1.25rem', important: false }] } };
+  const planned = planOnly(id('a', 'btn'), 'padding', '1rem', { observed: agree });
+  assert.ok(planned.target, 'the plan names the declaration to confirm');
+  assert.deepEqual({ action: planned.target!.action, selector: planned.target!.selector, prop: planned.target!.prop, expected: planned.target!.expected, property: planned.target!.property }, { action: 'set', selector: '.btn', prop: 'padding', expected: '0.75rem 1.25rem', property: 'padding' });
+  // Missing confirmation (e.g. the browser never answered): refused.
+  assert.throws(() => style(id('a', 'btn'), 'padding', '1rem', { observed: agree }), /has not confirmed/);
+  // The browser found a different declaration wins (specificity, order or !important changed): refused.
+  assert.throws(() => style(id('a', 'btn'), 'padding', '1rem', { observed: agree, confirm: { key: planned.target!.key, result: 'loses', detail: 'another declaration wins' } }), /could not confirm.*loses/);
+  // The browser's CSS no longer matches the file (stale): refused.
+  assert.throws(() => style(id('a', 'btn'), 'padding', '1rem', { observed: agree, confirm: { key: planned.target!.key, result: 'stale' } }), /could not confirm.*stale/);
+  // A confirmation for some other declaration: refused.
+  assert.throws(() => style(id('a', 'btn'), 'padding', '1rem', { observed: agree, confirm: { key: 'x'.repeat(64), result: 'wins' } }), /different declaration/);
+  // Confirmed: accepted.
+  assert.equal(style(id('a', 'btn'), 'padding', '1rem', { observed: agree, confirm: { key: planned.target!.key, result: 'wins' } }).file, PAGE);
+  // The stylesheet changed after the browser confirmed it: the old confirmation no longer counts.
+  wr(PAGE, rd(PAGE).replace('border-radius: 6px;\n    text-decoration: none;', 'border-radius: 6px;\n    text-decoration: underline;'));
+  const again = { ...agree };
+  assert.throws(() => style(id('a', 'btn'), 'padding', '1rem', { observed: again, confirm: { key: planned.target!.key, result: 'wins' } }), /different declaration, or the stylesheet changed/);
 });
 
 test('browser confirmation: malformed observations are rejected', () => {

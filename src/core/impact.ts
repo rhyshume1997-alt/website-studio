@@ -33,7 +33,8 @@ export interface Impact {
   notes: string[];
 }
 
-export interface ProjectSource { file: string; kind: 'scoped' | 'file'; base: number; css: string; fileContent: string; order: number }
+/** styleIndex: which <style> block of an .astro file (null for a .css file). */
+export interface ProjectSource { file: string; kind: 'scoped' | 'file'; base: number; css: string; fileContent: string; order: number; styleIndex: number | null }
 
 export interface ProjectModel {
   root: string;
@@ -51,13 +52,13 @@ export function projectModel(files: ProjectFiles): ProjectModel {
   let order = 0;
   for (const rel of files.globalCss()) {
     const f = files.read(rel);
-    sources.push({ file: f.rel, kind: 'file', base: 0, css: f.content, fileContent: f.content, order: order++ });
+    sources.push({ file: f.rel, kind: 'file', base: 0, css: f.content, fileContent: f.content, order: order++, styleIndex: null });
   }
   const astro = files.listAstro().map((rel) => files.index(rel));
   for (const { file, index } of astro) {
     for (const s of index.styles) {
       if (s.lang && s.lang !== 'css') { unreadableStyles.push(`${file.rel}:${lineOf(file.content, s.contentStart)}`); continue; }
-      sources.push({ file: file.rel, kind: s.isGlobal ? 'file' : 'scoped', base: s.contentStart, css: file.content.slice(s.contentStart, s.contentEnd), fileContent: file.content, order: order++ });
+      sources.push({ file: file.rel, kind: s.isGlobal ? 'file' : 'scoped', base: s.contentStart, css: file.content.slice(s.contentStart, s.contentEnd), fileContent: file.content, order: order++, styleIndex: s.index });
     }
   }
   const scriptFiles: string[] = [];

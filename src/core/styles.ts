@@ -6,11 +6,13 @@ import {
   listRules, findTokenDefs, singleTokenRef, selectorMatches, specificity, compareSpecificity,
   validateCssValue, validateProperty, validateTokenName, spliceDeclValue, spliceAddDecl,
   spliceAppendRule, spliceAddRuleInMedia, normaliseMedia, normaliseSelector, SHORTHANDS, INHERITED, tokenRefs,
-  type ElementDesc, type RuleLoc, type DeclLoc, type Splice,
+  spliceAddDecls, spliceAppendRuleDecls, spliceAddRuleInMediaDecls,
+  type ElementDesc, type RuleLoc, type DeclLoc, type Splice, type DeclPair,
 } from './css.ts';
+import { createHash } from 'node:crypto';
 import { parseId, lineOf, escapeAstroText, type ElementInfo, type AstroIndex } from './astro-source.ts';
 import type { ProjectFiles, SourceFile } from './project.ts';
-import { projectModel, tokenDefinitions, tokenImpact, tokenUsers, ruleImpact, elementImpact, locationOf, hasDynamicClass, ctxFor, type Impact, type ProjectModel, type SourceLocation } from './impact.ts';
+import { projectModel, tokenDefinitions, tokenImpact, tokenUsers, ruleImpact, elementImpact, locationOf, hasDynamicClass, ctxFor, elementsForRule, type Impact, type ProjectModel, type SourceLocation } from './impact.ts';
 import { matchIn, ancestorCtx, withClasses, type Ctx } from './context.ts';
 import { PathRefused } from './paths.ts';
 
@@ -21,7 +23,7 @@ export class EditRefused extends Error {
 
 export type Label = 'editable text' | 'style only' | 'shared' | 'read only' | 'needs agent' | 'island';
 
-export interface CssSource { file: string; kind: 'scoped' | 'file'; base: number; css: string; fileContent: string; order: number }
+export interface CssSource { file: string; kind: 'scoped' | 'file'; base: number; css: string; fileContent: string; order: number; styleIndex: number | null }
 
 export interface Located { file: string; line: number; selector: string; media: string | null; prop: string; value: string; kind: 'scoped' | 'file' }
 
@@ -85,11 +87,11 @@ export function cssSourcesFor(files: ProjectFiles, file: SourceFile, index: Astr
   let order = 0;
   for (const rel of files.globalCss()) {
     const f = files.read(rel);
-    out.push({ file: f.rel, kind: 'file', base: 0, css: f.content, fileContent: f.content, order: order++ });
+    out.push({ file: f.rel, kind: 'file', base: 0, css: f.content, fileContent: f.content, order: order++, styleIndex: null });
   }
   for (const s of index.styles) {
     if (s.lang && s.lang !== 'css') continue;
-    out.push({ file: file.rel, kind: s.isGlobal ? 'file' : 'scoped', base: s.contentStart, css: file.content.slice(s.contentStart, s.contentEnd), fileContent: file.content, order: order++ });
+    out.push({ file: file.rel, kind: s.isGlobal ? 'file' : 'scoped', base: s.contentStart, css: file.content.slice(s.contentStart, s.contentEnd), fileContent: file.content, order: order++, styleIndex: s.index });
   }
   return out;
 }
@@ -250,29 +252,66 @@ const isRootSelector = (sel: string) => sel.split(',').map((x) => x.trim()).ever
 // ---------------------------------------------------------------------------------------------
 // Edit levels: the places an edit can go, widest first. Default is token first (approved order).
 
-export type LevelKey = 'token' | 'variant' | 'rule' | 'new-rule';
+export type LevelKey = 'token' | 'variant' | 'rule' | 'new-rule' | 'shared';
+export const LEVEL_KEYS: LevelKey[] = ['token', 'variant', 'rule', 'new-rule', 'shared'];
 export interface EditLevel { key: LevelKey; label: string; file: string; line: number; selector: string; prop: string; currentValue: string | null }
 interface Level extends EditLevel { src: CssSource; ruleLoc: RuleLoc | null; decl: DeclLoc | null; addAfter?: DeclLoc; newSelector?: string }
 
-/** Where a new rule for this element would go: its component's style block, else the stylesheet its page imports. */
-function stylesheetFor(files: ProjectFiles, model: ProjectModel, file: SourceFile, index: AstroIndex, sources: CssSource[], ctx: Ctx): CssSource | null {
-  const scoped = sources.find((s) => s.kind === 'scoped' && s.file === file.rel);
+/** CSS files imported by a file (resolved, project-relative). */
+function importsOf(files: ProjectFiles, model: ProjectModel, rel: string): string[] {
+  const doc = model.astro.find((d) => d.file.rel === rel);
+  return (doc?.index.cssImports ?? []).map((spec) => files.resolveImport(rel, spec)).filter((x): x is string => !!x);
+}
+
+/**
+ * Stylesheets Studio may add to for this element: its own component's style blocks, and CSS files
+ * that are imported on every route to the element (by its file or the layouts around it). A file
+ * imported on only some routes is left out, so a new rule can't silently miss some pages.
+ */
+function writableSheets(files: ProjectFiles, model: ProjectModel, file: SourceFile, sources: CssSource[], ctx: Ctx): CssSource[] {
+  const own = sources.filter((s) => s.kind === 'scoped' && s.file === file.rel);
+  const perChain = (ctx.chains.length ? ctx.chains : [{ ancestors: [], complete: false }]).map((c) => {
+    const fs = [file.rel, ...new Set(c.ancestors.map((x) => x.file))];
+    return new Set(fs.flatMap((f) => importsOf(files, model, f)));
+  });
+  const common = [...perChain[0]].filter((rel) => perChain.every((set) => set.has(rel)));
+  const css = common.map((rel) => sources.find((s) => s.kind === 'file' && s.file === rel && s.styleIndex === null)).filter((x): x is CssSource => !!x);
+  return [...own, ...css];
+}
+
+/** Where a brand-new rule goes: the component's own style block, else the nearest stylesheet imported on every route. */
+function newRuleSheet(files: ProjectFiles, model: ProjectModel, file: SourceFile, writable: CssSource[], ctx: Ctx): CssSource | null {
+  const scoped = writable.find((s) => s.kind === 'scoped');
   if (scoped) return scoped;
-  // CSS imported by this file or by the layouts it sits in (nearest first), else any global file.
-  const chainFiles = [file.rel, ...new Set((ctx.chains[0]?.ancestors ?? []).map((a) => a.file))];
-  for (const f of chainFiles) {
-    const doc = model.astro.find((d) => d.file.rel === f);
-    for (const spec of [...(doc?.index.cssImports ?? [])].reverse()) {
-      const rel = files.resolveImport(f, spec);
-      const src = rel ? sources.find((s) => s.kind === 'file' && s.file === rel && s.base === 0) : undefined;
+  const order = [file.rel, ...new Set((ctx.chains[0]?.ancestors ?? []).map((a) => a.file))];
+  for (const f of order) {
+    for (const rel of [...importsOf(files, model, f)].reverse()) {
+      const src = writable.find((s) => s.kind === 'file' && s.file === rel);
       if (src) return src;
     }
   }
-  return sources.filter((s) => s.kind === 'file' && s.base === 0).pop() ?? null;
+  return null;
 }
 
-/** A selector for a new rule aimed at this element: its class, its id, or nearest classed ancestor + tag. */
-function newRuleSelector(ctx: Ctx, el: ElementInfo): string | null {
+const sameSet = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join(' ') === [...b].sort().join(' ');
+
+/**
+ * For an element repeated by a loop with different class lists: the class lists of the OTHER
+ * copies. Unknown (null) when Studio doesn't know which copy was selected.
+ */
+function otherCopies(ctx: Ctx, el: ElementInfo): string[][] | null {
+  if (!el.classVariants || el.classVariants.length < 2) return [];
+  if (ctx.desc.classVariants !== undefined) return null;
+  return el.classVariants.filter((v) => !sameSet(v, ctx.desc.classes));
+}
+
+/** A selector for a new rule that reaches this element (and, for a loop, only copies like it). */
+function newRuleSelector(ctx: Ctx, el: ElementInfo, others: string[][] | null): string | null {
+  if (others === null) return null;
+  if (others.length) {
+    const own = ctx.desc.classes.filter((c) => others.every((o) => !o.includes(c)));
+    return own.length ? `.${own[0]}` : null;
+  }
   if (el.classes.length) return `.${el.classes[0]}`;
   if (el.idAttr && /^[A-Za-z][\w-]*$/.test(el.idAttr)) return `#${el.idAttr}`;
   for (const a of ctx.chains[0]?.ancestors ?? []) {
@@ -283,12 +322,36 @@ function newRuleSelector(ctx: Ctx, el: ElementInfo): string | null {
   return null;
 }
 
-interface Targets { analysis: Analysis; levels: Level[]; ambiguity: string | null; inheritedFrom?: string; notes: string[] }
+/** True when the selector's last part names the element by class or id (not `*`, `p` or `main h1`). */
+function namesElement(selector: string): boolean {
+  const flat = selector.replace(/\([^()]*\)/g, '()').replace(/\[[^\]]*\]/g, '[]');
+  const subject = flat.split(/\s*[\s>+~]\s*/).filter(Boolean).pop() ?? '';
+  return /[.#][\w-]/.test(subject);
+}
+
+interface AddCandidate { src: CssSource; rule: RuleLoc; count: number; spec: [number, number, number]; shared: boolean }
+
+/** Existing rules that certainly reach this element and could hold a new declaration. */
+function addCandidates(model: ProjectModel, writable: CssSource[], ctx: Ctx, others: string[][] | null): AddCandidate[] {
+  const out: AddCandidate[] = [];
+  for (const src of writable) {
+    for (const rule of listRules(src.css)) {
+      if (rule.media || rule.unsupportedNesting || rule.selectors.length !== 1 || !namesElement(rule.selector)) continue;
+      if (matchIn(rule.selector, src.kind, src.file, ctx) !== 'yes') continue;
+      const shared = others === null ? true : others.some((v) => matchIn(rule.selector, src.kind, src.file, withClasses(ctx, v)) !== 'no');
+      out.push({ src, rule, count: elementsForRule(model, src, rule).elements.length, spec: specificity(rule.selector), shared });
+    }
+  }
+  // Narrowest first: fewest elements, then most specific, then latest.
+  return out.sort((x, y) => x.count - y.count || compareSpecificity(y.spec, x.spec) || (y.src.order - x.src.order) || (y.rule.start - x.rule.start));
+}
+
+interface Targets { analysis: Analysis; levels: Level[]; defaultKey: LevelKey | null; ambiguity: string | null; inheritedFrom?: string; notes: string[] }
 
 function targetsFor(files: ProjectFiles, model: ProjectModel, file: SourceFile, index: AstroIndex, el: ElementInfo, sources: CssSource[], ctx: Ctx, property: string): Targets {
   const a = analyse(model, sources, ctx, el, property);
   const notes: string[] = [];
-  if (a.ambiguity) return { analysis: a, levels: [], ambiguity: a.ambiguity, notes };
+  if (a.ambiguity) return { analysis: a, levels: [], defaultKey: null, ambiguity: a.ambiguity, notes };
   const levels: Level[] = [];
   const w = a.winner;
   if (w) {
@@ -312,21 +375,49 @@ function targetsFor(files: ProjectFiles, model: ProjectModel, file: SourceFile, 
     levels.push(...tokens.slice(-1), ...variants);
     if (w.decl.prop !== property) levels.push({ key: 'rule', label: `This rule "${w.selector}" only (adds ${property} after its ${w.decl.prop} shorthand)`, file: w.src.file, line, selector: w.rule.selector, prop: property, currentValue: null, src: w.src, ruleLoc: w.rule, decl: null, addAfter: w.decl });
     else levels.push({ key: 'rule', label: `This rule "${w.selector}" only`, file: w.src.file, line, selector: w.rule.selector, prop: property, currentValue: w.decl.value, src: w.src, ruleLoc: w.rule, decl: w.decl });
-    return { analysis: a, levels, ambiguity: null, notes };
+    return { analysis: a, levels, defaultKey: levels[0].key, ambiguity: null, notes };
   }
-  // Nothing sets the property on the element: add to an existing rule for it, or create one.
+  // Nothing sets the property on the element. Prefer the narrowest existing rule that certainly
+  // reaches it (and, for a loop, only copies like the selected one); else a new narrow rule. A rule
+  // that also reaches the other copies is offered separately as "shared", never as the default.
   const inheritedFrom = INHERITED.has(property) ? inheritedSource(model, sources, ctx, el, property) : undefined;
-  const selector = newRuleSelector(ctx, el);
-  const sheet = stylesheetFor(files, model, file, index, sources, ctx);
-  if (!selector || !sheet) {
-    return { analysis: a, levels: [], ambiguity: !sheet ? 'No stylesheet Studio can write to for this element (no style block and no imported CSS file).' : 'Studio can\'t name this element in a new rule (no class, id, or classed parent in this file) and will not add inline styles.', inheritedFrom, notes };
+  const writable = writableSheets(files, model, file, sources, ctx);
+  const others = otherCopies(ctx, el);
+  const cands = addCandidates(model, writable, ctx, others);
+  const narrow = cands.filter((c) => !c.shared);
+  const shared = cands.filter((c) => c.shared);
+  const lineAt = (src: CssSource, off: number) => lineOf(src.fileContent, src.base + off);
+  const reasons: string[] = [];
+  if (narrow.length) {
+    const [best, next] = narrow;
+    if (next && next.count === best.count && compareSpecificity(next.spec, best.spec) === 0 && next.rule.selector !== best.rule.selector) {
+      reasons.push(`Two existing rules fit equally well ("${best.rule.selector}" and "${next.rule.selector}"), so Studio will not choose one for you.`);
+    } else {
+      levels.push({ key: 'rule', label: `Add ${property} to "${best.rule.selector}" (${best.count === 1 ? 'only this element' : `${best.count} elements`})`, file: best.src.file, line: lineAt(best.src, best.rule.start), selector: best.rule.selector, prop: property, currentValue: null, src: best.src, ruleLoc: best.rule, decl: null });
+    }
+  } else {
+    const selector = newRuleSelector(ctx, el, others);
+    const sheet = newRuleSheet(files, model, file, writable, ctx);
+    if (selector && sheet) {
+      levels.push({ key: 'new-rule', label: `Create a new rule "${selector} { ${property}: … }" in ${sheet.file}`, file: sheet.file, line: lineAt(sheet, sheet.css.length), selector, prop: property, currentValue: null, src: sheet, ruleLoc: null, decl: null, newSelector: selector });
+    } else if (!sheet) {
+      reasons.push('No stylesheet is loaded on every page that shows this element (no style block of its own), so Studio won\'t guess where a new rule would take effect.');
+    } else if (others === null) {
+      reasons.push('This element is repeated by a loop with different classes, and Studio doesn\'t know which copy was selected.');
+    } else if (others.length) {
+      reasons.push('This copy has no class of its own that the other copies lack, so a new rule would change them too.');
+    } else {
+      reasons.push('Studio can\'t name this element in a new rule (no class, id, or classed parent in this file) and will not add inline styles.');
+    }
   }
-  const existing = listRules(sheet.css).find((r) => !r.media && !r.unsupportedNesting && r.selectors.length === 1 && r.selector === selector);
-  const line = existing ? lineOf(sheet.fileContent, sheet.base + existing.start) : lineOf(sheet.fileContent, sheet.base + sheet.css.length);
-  levels.push(existing
-    ? { key: 'rule', label: `Add ${property} to the existing rule "${selector}"`, file: sheet.file, line, selector, prop: property, currentValue: null, src: sheet, ruleLoc: existing, decl: null }
-    : { key: 'new-rule', label: `Create a new rule "${selector} { ${property}: … }" in ${sheet.file}`, file: sheet.file, line, selector, prop: property, currentValue: null, src: sheet, ruleLoc: null, decl: null, newSelector: selector });
-  return { analysis: a, levels, ambiguity: null, inheritedFrom, notes };
+  if (shared.length && others !== null && others.length) {
+    const sc = shared[0];
+    levels.push({ key: 'shared', label: `Shared: add to "${sc.rule.selector}", which also changes the other copies of this element (${sc.count} element${sc.count === 1 ? '' : 's'})`, file: sc.src.file, line: lineAt(sc.src, sc.rule.start), selector: sc.rule.selector, prop: property, currentValue: null, src: sc.src, ruleLoc: sc.rule, decl: null });
+  }
+  if (!levels.length) return { analysis: a, levels, defaultKey: null, ambiguity: reasons[0] ?? 'Studio found no safe place to add this.', inheritedFrom, notes };
+  const defaultKey = levels.find((l) => l.key !== 'shared')?.key ?? null;
+  if (!defaultKey) notes.push(reasons[0] ?? 'Only a shared rule can hold this change.', 'Choose the shared option explicitly if you want every copy to change.');
+  return { analysis: a, levels, defaultKey, ambiguity: null, inheritedFrom, notes };
 }
 
 const publicLevel = (l: Level): EditLevel => ({ key: l.key, label: l.label, file: l.file, line: l.line, selector: l.selector, prop: l.prop, currentValue: l.currentValue });
@@ -356,8 +447,9 @@ function narrowToObserved(ctx: Ctx, el: ElementInfo, observed: Observed | undefi
 /** Compares the source answer with what the browser matched. Any difference means refuse. */
 function disagreement(property: string, a: Analysis, observed: Observed | undefined, toRel: (f: string | null) => string | null): string | null {
   if (observed?.unreadable) return `The browser has ${observed.unreadable} stylesheet(s) Studio can't read, so it can't confirm which rules apply. Studio won't edit.`;
-  const seen = observed?.rules?.[property];
-  if (!seen) return null;
+  if (!observed) return null;
+  const seen = observed.rules?.[property];
+  if (!seen) return `The browser's report doesn't cover ${property}, so Studio can't confirm which rules apply. Select the element again.`;
   const props = [property, ...(SHORTHANDS[property] ?? [])];
   const browser = new Set(seen.filter((r) => r.media === null && props.includes(r.prop)).map((r) => `${toRel(r.file) ?? '(inline or unknown stylesheet)'}|${canonicalSelector(r.selector)}`));
   const source = new Set(a.matched.map((c) => `${c.src.file}|${canonicalSelector(c.rule.selector)}`));
@@ -393,7 +485,7 @@ export function resolveProperty(files: ProjectFiles, file: SourceFile, index: As
     property, declared: winner ? locate(winner) : null, token: null, inherited: false, target: '', editable: true,
     overriddenAt: mediaOverrides(sources, ctx, property),
     others: t.analysis.matched.slice(0, -1).map(locate), uncertain: t.analysis.uncertain.map(locate),
-    levels: t.levels.map(publicLevel), defaultLevel: t.levels[0]?.key ?? null, notes: t.notes,
+    levels: t.levels.map(publicLevel), defaultLevel: t.defaultKey, notes: t.notes,
   };
   const tok = t.levels.find((l) => l.key === 'token');
   if (tok) base.token = { name: tok.prop, file: tok.file, line: tok.line, value: tok.currentValue ?? '' };
@@ -408,7 +500,7 @@ export function resolveProperty(files: ProjectFiles, file: SourceFile, index: As
     return base;
   }
   if (!winner && INHERITED.has(property)) { base.inherited = true; base.inheritedFrom = t.inheritedFrom; }
-  base.target = t.levels[0].label;
+  base.target = t.levels.find((l) => l.key === t.defaultKey)?.label ?? 'Choose where the change goes: only a shared rule can hold it.';
   return base;
 }
 
@@ -473,19 +565,60 @@ export function inspect(files: ProjectFiles, id: string, observed?: Observed): I
 // ---------------------------------------------------------------------------------------------
 // Typed edit operations. Each produces splices against one file. Nothing is written here.
 
-export interface PlannedOp { file: string; splices: Splice[]; summary: string; kind: 'text' | 'token' | 'declaration' | 'prop'; impact: Impact }
+/**
+ * What a CSS edit does, in terms Studio can undo without line positions: set an existing
+ * declaration, add one to an existing rule, or create a rule. `ordinal` tells same-selector rules apart.
+ */
+export interface CssOp { file: string; styleIndex: number | null; kind: 'set' | 'add' | 'new-rule'; selector: string; media: string | null; ordinal: number; prop: string; value: string; from?: string; createdMedia?: boolean }
+
+/** A pending insertion; several for the same place are written as one (see planEdits). */
+interface InsertPlan { key: string; base: number; css: string; mode: 'add' | 'new' | 'media-rule'; rule?: RuleLoc; after?: DeclLoc; selector: string; media: string | null; decls: DeclPair[] }
+
+/**
+ * The exact declaration an edit will change, for the browser check (probe): the bridge sets a test
+ * value there and confirms the element really changes. `key` ties the check to the file contents.
+ */
+export interface EditTarget {
+  key: string; file: string; styleIndex: number | null; action: 'set' | 'add' | 'new-rule';
+  selector: string; media: string | null; ordinal: number; prop: string; expected: string | null;
+  /** The element's property that should change (e.g. background-color when --b-bg is edited). */
+  property: string; inMedia: boolean;
+  /** A component-scoped style block (Astro adds a scope attribute to its selectors). */
+  scoped: boolean;
+  /** The declaration is added after a shorthand in the same rule (e.g. background-color after background). */
+  afterShorthand: boolean;
+}
+
+export interface PlannedOp {
+  file: string; splices: Splice[]; summary: string; kind: 'text' | 'token' | 'declaration' | 'prop'; impact: Impact;
+  impacts?: Impact[]; cssOps?: CssOp[]; insert?: InsertPlan; target?: EditTarget;
+}
 
 export type EditRequest =
   | { kind: 'text'; id: string; text: string }
-  | { kind: 'style'; id: string; property: string; value: string; media?: string | null; level?: LevelKey; observed?: Observed }
+  | { kind: 'style'; id: string; property: string; value: string; media?: string | null; level?: LevelKey; observed?: Observed; confirm?: Confirmation }
   | { kind: 'token'; file: string; name: string; value: string }
   | { kind: 'prop'; id: string; prop: string; value: string };
 
-export function planEdit(files: ProjectFiles, req: EditRequest): PlannedOp {
+/** The browser's answer for one EditTarget (bridge.js probe). */
+export interface Confirmation { key: string; result: 'wins' | 'loses' | 'not-found' | 'stale' | 'error'; detail?: string }
+
+/**
+ * 'propose': a browser-backed style edit (one with `observed`) must carry a confirmation for exactly
+ * the planned target, or it is refused. 'impact': planning only, to show impact and get the target.
+ */
+export type PlanMode = 'propose' | 'impact';
+
+export function planEdit(files: ProjectFiles, req: EditRequest, mode: PlanMode = 'propose'): PlannedOp {
   if (!req || typeof req !== 'object') throw new EditRefused('Malformed edit');
   switch (req.kind) {
     case 'text': return planText(files, req.id, req.text);
-    case 'style': return planStyle(files, req.id, req.property, req.value, req.media ?? null, req.level, validObserved(req.observed));
+    case 'style': {
+      const observed = validObserved(req.observed);
+      const op = planStyle(files, req.id, req.property, req.value, req.media ?? null, req.level, observed);
+      if (observed && mode === 'propose') checkConfirmation(op, req.confirm);
+      return op;
+    }
     case 'token': return planToken(files, req.file, req.name, req.value);
     case 'prop': return planProp(files, req.id, req.prop, req.value);
     default: throw new EditRefused('Unknown edit kind');
@@ -557,12 +690,104 @@ function otherDefinitionsNote(model: ProjectModel, name: string, editedFile: str
   return others.length ? `${name} is also set by ${others.map((d) => `"${d.selector}"${d.media ? ` @media ${d.media}` : ''} (${d.file}:${d.line})`).join('; ')}; those values are not changed.` : null;
 }
 
+const sha = (t: string) => createHash('sha256').update(t).digest('hex');
+
+/** Position of a rule among rules with the same selector and media in its stylesheet. */
+function ordinalOf(css: string, rule: RuleLoc): number {
+  return listRules(css).filter((r) => r.selector === rule.selector && r.media === rule.media).findIndex((r) => r.start === rule.start);
+}
+const countSame = (css: string, selector: string, media: string | null) => listRules(css).filter((r) => r.selector === selector && r.media === media).length;
+
+function makeTarget(src: CssSource, t: Omit<EditTarget, 'key' | 'file' | 'styleIndex' | 'scoped' | 'afterShorthand'> & { afterShorthand?: boolean }): EditTarget {
+  const body = { file: src.file, styleIndex: src.styleIndex, scoped: src.kind === 'scoped', ...t, afterShorthand: t.afterShorthand ?? false };
+  return { key: sha(JSON.stringify([sha(src.fileContent), body])), ...body };
+}
+
+const COLOUR_PROPS = new Set(['color', 'background-color', 'border-color']);
+function normValue(v: string): string {
+  let x = v.trim().toLowerCase().replace(/\s+/g, ' ');
+  const m = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(x);
+  if (m) x = `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}`;
+  return x;
+}
+
+/**
+ * Prefer the site's own design tokens: if the new value is exactly the value of one global token
+ * of the right kind (a colour, a spacing or a radius token), write var(--token) instead of repeating it.
+ */
+function preferToken(model: ProjectModel, property: string, v: string): { value: string; note: string | null } {
+  if (/var\(/i.test(v)) return { value: v, note: null };
+  const want = normValue(v);
+  const kind = COLOUR_PROPS.has(property) ? 'colour' : /^(padding|margin|gap|row-gap|column-gap)(-|$)/.test(property) ? 'spacing' : property === 'border-radius' ? 'radius' : null;
+  if (!kind) return { value: v, note: null };
+  if (kind === 'colour' && !/^(#[0-9a-f]{3,8}|rgba?\(|hsla?\(|[a-z]+$)/.test(want)) return { value: v, note: null };
+  const nameOk = (n: string) => kind === 'colour' || (kind === 'spacing' ? /space|spacing|gap|gutter|pad/i.test(n) : /radius|round|corner/i.test(n));
+  const hits = new Set<string>();
+  for (const src of model.sources) {
+    if (src.kind !== 'file') continue;
+    for (const r of listRules(src.css)) {
+      if (r.media || !isRootSelector(r.selector)) continue;
+      for (const d of r.decls) if (d.prop.startsWith('--') && normValue(d.value) === want && nameOk(d.prop)) hits.add(d.prop);
+    }
+  }
+  if (hits.size !== 1) return { value: v, note: null };
+  const name = [...hits][0];
+  if (tokenDefinitions(model, name).length !== 1) return { value: v, note: null };
+  return { value: `var(${name})`, note: `${v} is the value of the existing token ${name}, so Studio writes var(${name}) instead of repeating it.` };
+}
+
+function buildInsert(ins: InsertPlan): Splice {
+  if (ins.mode === 'add') return spliceAddDecls(ins.css, ins.rule!, ins.decls, ins.after);
+  if (ins.mode === 'media-rule') return spliceAddRuleInMediaDecls(ins.css, ins.media!, ins.selector, ins.decls)!;
+  return spliceAppendRuleDecls(ins.css, ins.selector, ins.decls, ins.media);
+}
+
+function insertOp(src: CssSource, ins: Omit<InsertPlan, 'key' | 'base' | 'css'>, rest: Omit<PlannedOp, 'splices' | 'insert' | 'file' | 'kind'>): PlannedOp {
+  const plan: InsertPlan = { key: [src.file, src.base, ins.mode, ins.selector, ins.media, ins.rule?.start ?? -1, ins.after?.start ?? -1].join('|'), base: src.base, css: src.css, ...ins };
+  return { file: src.file, kind: 'declaration', splices: [shift(buildInsert(plan), src.base)], insert: plan, ...rest };
+}
+
+/**
+ * Plans several edits together. Declarations added to the same rule, or to the same new rule, in
+ * one batch are written as one rule with several declarations (not one rule each).
+ */
+export function planEdits(files: ProjectFiles, reqs: EditRequest[], mode: PlanMode = 'propose'): PlannedOp[] {
+  const ops = reqs.map((r) => planEdit(files, r, mode));
+  const out: PlannedOp[] = [];
+  const groups = new Map<string, PlannedOp[]>();
+  for (const op of ops) {
+    if (!op.insert) { out.push(op); continue; }
+    const g = groups.get(op.insert.key);
+    if (g) g.push(op); else { groups.set(op.insert.key, [op]); out.push(op); }
+  }
+  return out.map((op) => {
+    const g = op.insert ? groups.get(op.insert.key)! : null;
+    if (!g || g.length === 1) return op;
+    const decls = new Map<string, string>();
+    for (const o of g) for (const [p, v] of o.insert!.decls) { decls.delete(p); decls.set(p, v); }
+    const plan = { ...op.insert!, decls: [...decls.entries()] as DeclPair[] };
+    return {
+      ...op, insert: plan, splices: [shift(buildInsert(plan), plan.base)],
+      summary: g.map((o) => o.summary).join('; '), impacts: g.map((o) => o.impact),
+      cssOps: g.flatMap((o) => o.cssOps ?? []).map((c, i) => (i > 0 && c.kind === 'new-rule' ? { ...c, kind: 'add' as const } : c)),
+    };
+  });
+}
+
+/** A browser-backed edit is written only if the browser confirmed exactly this target, against these file contents. */
+function checkConfirmation(op: PlannedOp, confirm: Confirmation | undefined): void {
+  if (!op.target) return;
+  if (!confirm || typeof confirm !== 'object' || typeof confirm.key !== 'string') throw new EditRefused('The browser has not confirmed which declaration this edit changes. Select the element and make the change again.');
+  if (confirm.key !== op.target.key) throw new EditRefused('The browser confirmed a different declaration, or the stylesheet changed since it was checked. Select the element and make the change again.');
+  if (confirm.result !== 'wins') throw new EditRefused(`The browser could not confirm this declaration takes effect on the element (${String(confirm.result).slice(0, 20)}${confirm.detail ? `: ${String(confirm.detail).slice(0, 200)}` : ''}). Studio won't edit it.`);
+}
+
 function planStyle(files: ProjectFiles, id: string, property: string, value: string, media: string | null, levelKey?: LevelKey, observed?: Observed): PlannedOp {
   validateProperty(property);
   const v = validateCssValue(value);
   const mediaNorm = media == null ? null : normaliseMedia(String(media));
   if (mediaNorm !== null && !/^\((max|min)-width: \d{3,4}px\)$/.test(mediaNorm)) throw new EditRefused('Only (max-width: Npx) or (min-width: Npx) breakpoints are supported');
-  if (levelKey !== undefined && !['token', 'variant', 'rule', 'new-rule'].includes(levelKey)) throw new EditRefused('Unknown edit level');
+  if (levelKey !== undefined && !LEVEL_KEYS.includes(levelKey)) throw new EditRefused('Unknown edit level');
   const { file, index, el } = loadElement(files, id);
   if (el.isIsland) throw new EditRefused('Styles inside a React island need an agent');
   const model = projectModel(files);
@@ -576,68 +801,95 @@ function planStyle(files: ProjectFiles, id: string, property: string, value: str
   if (problem) throw new EditRefused(problem);
   const overriddenAt = mediaOverrides(sources, ctx, property);
   const winner = t.analysis.winner;
+  const key = levelKey ?? t.defaultKey;
+  const level = key ? t.levels.find((l) => l.key === key) : undefined;
+  const opOf = (src: CssSource, rule: RuleLoc, k: CssOp['kind'], prop: string, val: string, extra: Partial<CssOp> = {}): CssOp => ({ file: src.file, styleIndex: src.styleIndex, kind: k, selector: rule.selector, media: rule.media, ordinal: ordinalOf(src.css, rule), prop, value: val, ...extra });
 
   if (mediaNorm === null) {
-    const level = levelKey ? t.levels.find((l) => l.key === levelKey) : t.levels[0];
-    if (!level) throw new EditRefused(levelKey ? `That level (${levelKey}) isn't available for ${property} on this element.` : 'Studio found no safe place to make this change.');
-    if (level.key === 'token') {
-      // Edits the definition that applies to this element. Other definitions (other selectors or
-      // breakpoints) are listed in the impact and left unchanged.
-      const impact = tokenImpact(model, level.prop, { file: level.file, line: level.line, selector: level.selector, media: null, prop: level.prop, value: level.currentValue ?? '', kind: 'file' });
-      const note = otherDefinitionsNote(model, level.prop, level.file, level.line);
-      if (note) impact.notes.push(note);
+    if (!key) throw new EditRefused(`${t.notes.join(' ')} Choose where the change goes.`.trim());
+    if (!level) throw new EditRefused(`That level (${key}) isn't available for ${property} on this element.`);
+    if (level.key === 'token' || level.key === 'variant' || (level.key === 'rule' && level.decl)) {
+      const d = level.decl!;
+      const rule = level.ruleLoc!;
+      const pref = level.key === 'token' ? { value: v, note: null } : preferToken(model, property, v);
+      const target = makeTarget(level.src, { action: 'set', selector: rule.selector, media: null, ordinal: ordinalOf(level.src.css, rule), prop: d.prop, expected: d.value, property, inMedia: false });
+      const cssOps = [opOf(level.src, rule, 'set', d.prop, pref.value, { from: d.value })];
+      const splices = [shift(spliceDeclValue(d, pref.value), level.src.base)];
+      let impact: Impact;
+      if (level.key === 'token') {
+        impact = tokenImpact(model, level.prop, { file: level.file, line: level.line, selector: level.selector, media: null, prop: level.prop, value: level.currentValue ?? '', kind: 'file' });
+      } else if (level.key === 'variant') {
+        impact = ruleImpact(model, level.src, rule, locationOf(level.src, rule, d.start, level.prop, d.value), `Sets ${level.prop} to ${pref.value} for "${level.selector}" only; the global palette is not changed.`);
+      } else {
+        const tokenNote = singleTokenRef(d.value) ? ` (replaces ${d.value} in this rule; the token itself is not changed)` : '';
+        impact = ruleImpact(model, level.src, rule, locationOf(level.src, rule, d.start, d.prop, d.value), `Changes ${property} from ${d.value} to ${pref.value}${tokenNote}.`);
+      }
+      if (level.key !== 'rule') { const note = otherDefinitionsNote(model, level.prop, level.file, level.line); if (note) impact.notes.push(note); }
+      if (pref.note) impact.notes.push(pref.note);
       withOverrides(impact, overriddenAt, null);
-      return { file: level.file, kind: 'token', summary: `Token ${level.prop} in ${level.file}:${level.line}`, splices: [shift(spliceDeclValue(level.decl!, v), level.src.base)], impact };
+      const summary = level.key === 'token' ? `Token ${level.prop} in ${level.file}:${level.line}` : `${d.prop} in "${level.selector}" (${level.file}:${level.line})`;
+      return { file: level.file, kind: level.key === 'token' ? 'token' : 'declaration', summary, splices, impact, cssOps, target };
     }
-    if (level.key === 'variant') {
-      const loc = locationOf(level.src, level.ruleLoc!, level.decl!.start, level.prop, level.decl!.value);
-      const impact = ruleImpact(model, level.src, level.ruleLoc!, loc, `Sets ${level.prop} to ${v} for "${level.selector}" only; the global palette is not changed.`);
-      impact.scope = 'rule';
-      const note = otherDefinitionsNote(model, level.prop, level.file, level.line);
-      if (note) impact.notes.push(note);
-      withOverrides(impact, overriddenAt, null);
-      return { file: level.file, kind: 'declaration', summary: `${level.prop} in "${level.selector}" (${level.file}:${level.line})`, splices: [shift(spliceDeclValue(level.decl!, v), level.src.base)], impact };
+    // Adding a declaration: to an existing rule (after a shorthand, the narrowest rule, or a chosen shared one), or a new rule.
+    const pref = preferToken(model, property, v);
+    const src = level.src;
+    if (level.ruleLoc) {
+      const rule = level.ruleLoc;
+      const loc = locationOf(src, rule, level.addAfter?.start ?? rule.start, property, pref.value);
+      const what = level.addAfter ? `Adds ${property}: ${pref.value} after the ${level.addAfter.prop} shorthand.` : `Adds ${property}: ${pref.value} to the existing rule "${rule.selector}".`;
+      const impact = withOverrides(ruleImpact(model, src, rule, loc, what), overriddenAt, null);
+      if (pref.note) impact.notes.push(pref.note);
+      if (t.inheritedFrom) impact.notes.push(`Currently ${t.inheritedFrom}.`);
+      if (level.key === 'shared') impact.notes.push('This is the shared option: it also changes the other copies of this element.');
+      const target = makeTarget(src, { action: 'add', selector: rule.selector, media: null, ordinal: ordinalOf(src.css, rule), prop: property, expected: null, property, inMedia: false, afterShorthand: !!level.addAfter });
+      return insertOp(src, { mode: 'add', rule, after: level.addAfter, selector: rule.selector, media: null, decls: [[property, pref.value]] },
+        { summary: `${property} added to "${rule.selector}" (${src.file})`, impact, cssOps: [opOf(src, rule, 'add', property, pref.value)], target });
     }
-    if (level.key === 'rule' && level.decl) {
-      const loc = locationOf(level.src, level.ruleLoc!, level.decl.start, level.decl.prop, level.decl.value);
-      const tokenNote = singleTokenRef(level.decl.value) ? ` (replaces ${level.decl.value} in this rule; the token itself is not changed)` : '';
-      const impact = withOverrides(ruleImpact(model, level.src, level.ruleLoc!, loc, `Changes ${property} from ${level.decl.value} to ${v}${tokenNote}.`), overriddenAt, null);
-      return { file: level.file, kind: 'declaration', summary: `${property} in "${level.selector}" (${loc.file}:${loc.line})`, splices: [shift(spliceDeclValue(level.decl, v), level.src.base)], impact };
-    }
-    if (level.key === 'rule' && level.addAfter) {
-      const loc = locationOf(level.src, level.ruleLoc!, level.addAfter.start, level.addAfter.prop, level.addAfter.value);
-      const impact = withOverrides(ruleImpact(model, level.src, level.ruleLoc!, loc, `Adds ${property}: ${v} after the ${level.addAfter.prop} shorthand.`), overriddenAt, null);
-      return { file: level.file, kind: 'declaration', summary: `Add ${property} after ${level.addAfter.prop} in "${level.selector}" (${level.file})`, splices: [shift(spliceAddDecl(level.src.css, level.ruleLoc!, property, v, level.addAfter), level.src.base)], impact };
-    }
-    // Add to an existing rule for this element, or create a new one (shown in the diff).
-    const sel = level.selector;
-    const existing = level.ruleLoc;
-    const splice = existing ? spliceAddDecl(level.src.css, existing, property, v) : spliceAppendRule(level.src.css, sel, property, v, null);
-    const loc: SourceLocation = { file: level.file, line: lineOf(level.src.fileContent, level.src.base + splice.start), selector: sel, media: null, prop: property, value: v, kind: level.src.kind };
-    const impact = withOverrides(ruleImpact(model, level.src, existing ?? virtualRule(sel, null), loc, existing ? `Adds ${property}: ${v} to the existing rule.` : `Creates a new rule "${sel} { ${property}: ${v} }".`), overriddenAt, null);
+    const sel = level.newSelector!;
+    const loc: SourceLocation = { file: src.file, line: lineOf(src.fileContent, src.base + src.css.length), selector: sel, media: null, prop: property, value: pref.value, kind: src.kind };
+    const impact = withOverrides(ruleImpact(model, src, virtualRule(sel, null), loc, `Creates a new rule "${sel} { ${property}: ${pref.value} }".`), overriddenAt, null);
+    if (pref.note) impact.notes.push(pref.note);
     if (t.inheritedFrom) impact.notes.push(`Currently ${t.inheritedFrom}. The new declaration overrides that only for elements matching "${sel}".`);
-    return { file: level.file, kind: 'declaration', summary: existing ? `${property} added to "${sel}" (${level.file})` : `New rule "${sel}" with ${property} (${level.file})`, splices: [shift(splice, level.src.base)], impact };
+    const ordinal = countSame(src.css, sel, null);
+    const target = makeTarget(src, { action: 'new-rule', selector: sel, media: null, ordinal, prop: property, expected: null, property, inMedia: false });
+    return insertOp(src, { mode: 'new', selector: sel, media: null, decls: [[property, pref.value]] },
+      { summary: `New rule "${sel}" with ${property} (${src.file})`, impact, cssOps: [{ file: src.file, styleIndex: src.styleIndex, kind: 'new-rule', selector: sel, media: null, ordinal, prop: property, value: pref.value }], target });
   }
 
-  // Breakpoint override: same selector as the base rule, inside @media, in the same stylesheet.
-  const fallback = t.levels.find((l) => l.key === 'new-rule' || (l.key === 'rule' && !l.decl && !l.addAfter));
-  const selector = winner && winner.rule.selectors.length === 1 ? winner.selector : fallback ? fallback.selector : null;
-  if (!selector) throw new EditRefused('No selector to target for a breakpoint override');
-  // The override lives in the same stylesheet as the base rule, so it sits after it in the cascade.
-  const src: CssSource | undefined = winner ? winner.src : fallback?.src;
-  if (!src) throw new EditRefused('No style block or CSS file to hold the breakpoint override');
-  const existing = listRules(src.css).find((r) => r.media === mediaNorm && !r.unsupportedNesting && r.selectors.length === 1 && r.selector === selector);
-  let splice: Splice;
+  // Breakpoint override: the base rule's selector inside @media, in the same stylesheet.
+  let selector: string | null = null;
+  let src: CssSource | undefined;
+  if (winner && winner.rule.selectors.length === 1) { selector = winner.selector; src = winner.src; } else if (!winner && level && level.key !== 'token' && level.key !== 'variant') { selector = level.ruleLoc?.selector ?? level.newSelector ?? null; src = level.src; }
+  if (!selector || !src) throw new EditRefused(!winner && !key ? `${t.notes.join(' ')} Choose where the change goes.`.trim() : 'No single selector to target for a breakpoint override');
+  const pref = preferToken(model, property, v);
+  const existing = listRules(src.css).filter((r) => r.media === mediaNorm && !r.unsupportedNesting && r.selectors.length === 1 && r.selector === selector).pop();
+  const what = `Sets ${property}: ${pref.value} only at screen widths matching ${mediaNorm}.`;
+  let op: PlannedOp;
   if (existing) {
     const decl = existing.decls.filter((d) => d.prop === property).pop();
-    splice = decl ? spliceDeclValue(decl, v) : spliceAddDecl(src.css, existing, property, v);
+    const loc = locationOf(src, existing, decl?.start ?? existing.start, property, pref.value);
+    const impact = ruleImpact(model, src, existing, loc, what);
+    const ordinal = ordinalOf(src.css, existing);
+    if (decl) {
+      op = { file: src.file, kind: 'declaration', summary: `${property} on "${selector}" at @media ${mediaNorm} (${src.file})`, splices: [shift(spliceDeclValue(decl, pref.value), src.base)], impact,
+        cssOps: [opOf(src, existing, 'set', property, pref.value, { from: decl.value })], target: makeTarget(src, { action: 'set', selector, media: mediaNorm, ordinal, prop: property, expected: decl.value, property, inMedia: true }) };
+    } else {
+      op = insertOp(src, { mode: 'add', rule: existing, selector, media: mediaNorm, decls: [[property, pref.value]] },
+        { summary: `${property} on "${selector}" at @media ${mediaNorm} (${src.file})`, impact, cssOps: [opOf(src, existing, 'add', property, pref.value)], target: makeTarget(src, { action: 'add', selector, media: mediaNorm, ordinal, prop: property, expected: null, property, inMedia: true }) });
+    }
   } else {
-    splice = spliceAddRuleInMedia(src.css, mediaNorm, selector, property, v) ?? spliceAppendRule(src.css, selector, property, v, mediaNorm);
+    const inBlock = spliceAddRuleInMediaDecls(src.css, mediaNorm, selector, [[property, pref.value]]);
+    const loc: SourceLocation = { file: src.file, line: lineOf(src.fileContent, src.base + (inBlock?.start ?? src.css.length)), selector, media: mediaNorm, prop: property, value: pref.value, kind: src.kind };
+    const impact = ruleImpact(model, src, virtualRule(selector, mediaNorm), loc, what);
+    const ordinal = countSame(src.css, selector, mediaNorm);
+    op = insertOp(src, { mode: inBlock ? 'media-rule' : 'new', selector, media: mediaNorm, decls: [[property, pref.value]] },
+      { summary: `${property} on "${selector}" at @media ${mediaNorm} (${src.file})`, impact,
+        cssOps: [{ file: src.file, styleIndex: src.styleIndex, kind: 'new-rule', selector, media: mediaNorm, ordinal, prop: property, value: pref.value, createdMedia: !inBlock }],
+        target: makeTarget(src, { action: 'new-rule', selector, media: mediaNorm, ordinal, prop: property, expected: null, property, inMedia: true }) });
   }
-  const loc: SourceLocation = { file: src.file, line: lineOf(src.fileContent, src.base + splice.start), selector, media: mediaNorm, prop: property, value: v, kind: src.kind };
-  const impact = ruleImpact(model, src, existing ?? virtualRule(selector, mediaNorm), loc, `Sets ${property}: ${v} only at screen widths matching ${mediaNorm}.`);
-  impact.notes.push(`Wider or narrower screens outside ${mediaNorm} are not affected.`);
-  return { file: src.file, kind: 'declaration', summary: `${property} on "${selector}" at @media ${mediaNorm} (${src.file})`, splices: [shift(splice, src.base)], impact };
+  op.impact.notes.push(`Wider or narrower screens outside ${mediaNorm} are not affected.`);
+  if (pref.note) op.impact.notes.push(pref.note);
+  return op;
 }
 
 function planProp(files: ProjectFiles, id: string, prop: string, value: unknown): PlannedOp {

@@ -13,7 +13,9 @@ export type TempEdit =
       /** For a variant edit: the custom property previewed on the affected elements. */
       previewProp?: string;
       /** The browser's matched rules for the selected copy, sent so the service can confirm. */
-      observed?: unknown }
+      observed?: unknown;
+      /** The browser's confirmation that the planned declaration decides the value (see probe). */
+      confirm?: { key: string; result: string; detail?: string } }
   | { kind: 'prop'; id: string; prop: string; value: string; label: string; domPath?: number[] };
 
 export class EditSession {
@@ -60,6 +62,6 @@ export class EditSession {
     return this.effective().map((e) =>
       e.kind === 'text' ? { kind: 'text', id: e.id, text: e.text }
         : e.kind === 'prop' ? { kind: 'prop', id: e.id, prop: e.prop, value: e.value }
-          : { kind: 'style', id: e.id, property: e.property, value: e.value, media: e.media, ...(e.level && !e.media ? { level: e.level } : {}), ...(e.observed ? { observed: e.observed } : {}) });
+          : { kind: 'style', id: e.id, property: e.property, value: e.value, media: e.media, ...(e.level && !e.media ? { level: e.level } : {}), ...(e.observed ? { observed: e.observed } : {}), ...(e.confirm ? { confirm: e.confirm } : {}) });
   }
 }

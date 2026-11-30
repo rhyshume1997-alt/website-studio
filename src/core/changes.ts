@@ -20,7 +20,8 @@ import { indexAstro } from './astro-source.ts';
 import { parseCss, type Splice } from './css.ts';
 import { replaceIfUnchanged, resolveInside, withFileLock, FileChangedError, FileLockedError, type ReplaceHooks } from './paths.ts';
 import { sha256, type ProjectFiles } from './project.ts';
-import { EditRefused, type PlannedOp } from './styles.ts';
+import { EditRefused, type PlannedOp, type CssOp } from './styles.ts';
+import { semanticRevert, removeEmptyCreated } from './css-revert.ts';
 import type { Impact } from './impact.ts';
 
 export interface Hunk {
@@ -52,6 +53,8 @@ export interface Proposal {
   createdAt: string;
   /** What each edit in this proposal affects, worked out before approval. */
   impacts: Impact[];
+  /** Studio's CSS operations, so a later revert can undo them declaration by declaration. */
+  cssOps: CssOp[];
 }
 
 export interface ChangeEntry {
@@ -66,6 +69,8 @@ export interface ChangeEntry {
   hunks: Hunk[];
   revertOf: string | null;
   proposalId: string;
+  /** Studio's CSS operations in this change (absent in logs written before they were recorded). */
+  cssOps?: CssOp[];
   /** What is known about whether this change reached the file. */
   status: ChangeStatus;
   statusDetail: string;
@@ -234,18 +239,18 @@ export class ChangeStore {
       const newContent = s.toString();
       if (newContent === f.content) throw new EditRefused('That value is already in the source; nothing to change');
       validateContent(rel, newContent);
-      out.push(this.store({ projectId, file: f.rel, baseHash: f.hash, oldContent: f.content, newContent, summaries: fileOps.map((o) => o.summary), kind: 'edit', revertOf: null, impacts: fileOps.map((o) => o.impact) }));
+      out.push(this.store({ projectId, file: f.rel, baseHash: f.hash, oldContent: f.content, newContent, summaries: fileOps.map((o) => o.summary), kind: 'edit', revertOf: null, impacts: fileOps.flatMap((o) => o.impacts ?? [o.impact]), cssOps: fileOps.flatMap((o) => o.cssOps ?? []) }));
     }
     return out;
   }
 
-  private store(p: { projectId: string; file: string; baseHash: string; oldContent: string; newContent: string; summaries: string[]; kind: 'edit' | 'revert'; revertOf: string | null; impacts: Impact[] }): Proposal {
+  private store(p: { projectId: string; file: string; baseHash: string; oldContent: string; newContent: string; summaries: string[]; kind: 'edit' | 'revert'; revertOf: string | null; impacts: Impact[]; cssOps: CssOp[] }): Proposal {
     const diff = createTwoFilesPatch(`a/${p.file}`, `b/${p.file}`, p.oldContent, p.newContent, '', '', { context: 3 });
     const body = diff.split('\n').filter((l) => !l.startsWith('---') && !l.startsWith('+++'));
     const proposal: Proposal = {
       id: randomUUID(), projectId: p.projectId, file: p.file, baseHash: p.baseHash, newHash: sha256(p.newContent), newContent: p.newContent, diff,
       linesRemoved: body.filter((l) => l.startsWith('-')).length, linesAdded: body.filter((l) => l.startsWith('+')).length,
-      summaries: p.summaries, kind: p.kind, revertOf: p.revertOf, createdAt: new Date().toISOString(), impacts: p.impacts,
+      summaries: p.summaries, kind: p.kind, revertOf: p.revertOf, createdAt: new Date().toISOString(), impacts: p.impacts, cssOps: p.cssOps,
     };
     this.proposals.set(proposal.id, proposal);
     return proposal;
@@ -280,7 +285,7 @@ export class ChangeStore {
       }
       const base = {
         id: randomUUID(), projectId, time: new Date().toISOString(), kind: p.kind, file: p.file, baseHash: p.baseHash, resultHash: p.newHash,
-        summaries: p.summaries, hunks: computeHunks(current, p.newContent), revertOf: p.revertOf, proposalId: p.id,
+        summaries: p.summaries, hunks: computeHunks(current, p.newContent), revertOf: p.revertOf, proposalId: p.id, cssOps: p.cssOps,
       };
       this.inFlight.add(base.id);
       try {
@@ -389,10 +394,28 @@ export class ChangeStore {
     if (entry.status !== 'saved' && entry.status !== 'saved-recovered') throw new EditRefused(`That change was not confirmed as saved (${entry.statusDetail}), so there is nothing safe to revert`);
     if (hist.some((e) => e.revertOf === changeId && (e.status === 'saved' || e.status === 'saved-recovered' || e.status === 'in-progress'))) throw new EditRefused('That change was already reverted');
     const f = files.read(entry.file);
-    const reverted = reverseHunks(f.content, entry.hunks);
+    // Line by line first (restores the exact text). If a later change touched the same lines, undo
+    // Studio's own CSS operations instead: restore values it set, remove declarations it added.
+    let reverted: string;
+    let how: string;
+    try {
+      reverted = reverseHunks(f.content, entry.hunks);
+      how = `Restores the lines Studio changed in ${entry.file} to what they were before (${entry.hunks.length} place(s)).`;
+    } catch (e) {
+      if (!entry.cssOps?.length) throw e;
+      // If Studio's own declarations can't be found exactly either, keep the line-based reason.
+      try { reverted = semanticRevert(f.content, entry.file, entry.cssOps); } catch { throw e; }
+      how = `Undoes Studio's ${entry.cssOps.length} CSS change(s) in ${entry.file} declaration by declaration, because later changes share the same lines.`;
+    }
+    // Rules Studio created, in this file, that this revert leaves empty are removed too.
+    const created = hist.filter((h) => h.kind === 'edit' && h.file === entry.file).flatMap((h) => (h.cssOps ?? []).filter((o) => o.kind === 'new-rule'));
+    const cleaned = created.length ? removeEmptyCreated(f.content, reverted, entry.file, created) : { content: reverted, removed: [] };
+    reverted = cleaned.content;
+    if (reverted === f.content) throw new EditRefused('Nothing to revert: the file already has the earlier values');
     validateContent(entry.file, reverted);
-    return this.store({ projectId, file: f.rel, baseHash: f.hash, oldContent: f.content, newContent: reverted, summaries: [`Revert: ${entry.summaries.join('; ')}`], kind: 'revert', revertOf: changeId,
-      impacts: [{ scope: 'rule', summary: `Restores the lines Studio changed in ${entry.file} to what they were before (${entry.hunks.length} place(s)). Nothing else in the file changes.`, rules: [], elements: [], certainty: 'known', unknowns: [], overriddenAt: [], notes: [] }] });
+    const tail = cleaned.removed.length ? ` Also removes the now-empty rule(s) Studio had created: ${cleaned.removed.join(', ')}.` : '';
+    return this.store({ projectId, file: f.rel, baseHash: f.hash, oldContent: f.content, newContent: reverted, summaries: [`Revert: ${entry.summaries.join('; ')}`], kind: 'revert', revertOf: changeId, cssOps: [],
+      impacts: [{ scope: 'rule', summary: `${how}${tail} Nothing else in the file changes.`, rules: [], elements: [], certainty: 'known', unknowns: [], overriddenAt: [], notes: [] }] });
   }
 }
 

@@ -240,14 +240,27 @@ export function App() {
     // Style edits: ask the service what this would really change before previewing it. Ambiguous
     // sources are refused here, and rule edits are previewed on every affected element (D-012).
     if (e.kind === 'style' && project) {
+      let se = e;
       try {
-        const r = await api.post<{ impact: Impact }>(`/api/projects/${project.id}/impact`, { edit: { kind: 'style', id: e.id, property: e.property, value: e.value, media: e.media, ...(e.level && !e.media ? { level: e.level } : {}), ...(e.observed ? { observed: e.observed } : {}) } });
-        if (r.impact.scope === 'rule') e = { ...e, previewIds: r.impact.elements.map((x) => x.id), previewFilters: Object.fromEntries(r.impact.elements.filter((x) => x.onlyCopies?.length).map((x) => [x.id, x.onlyCopies!])) };
-        e = { ...e, label: `${e.label} [${SCOPE_TEXT[r.impact.scope]}${r.impact.scope === 'element' ? '' : `, ${r.impact.elements.length} known element(s)`}${r.impact.certainty === 'partial' ? ', impact partly unknown' : ''}]` };
+        if (!se.observed) throw new Error('the preview has not confirmed which styles apply to this element. Select it again.');
+        const r = await api.post<{ impact: Impact; target: Record<string, unknown> | null }>(`/api/projects/${project.id}/impact`, { edit: { kind: 'style', id: se.id, property: se.property, value: se.value, media: se.media, ...(se.level && !se.media ? { level: se.level } : {}), observed: se.observed } });
+        // Ask the real browser whether the declaration Studio would change really decides this
+        // element's value here (specificity, order, !important, breakpoints). If not, refuse.
+        if (r.target) {
+          const c = clientRef.current;
+          const probe = c && se.domPath ? await c.probe(se.id, se.domPath, { ...r.target, fileAbs: `${project.root.replace(/\\/g, '/').replace(/\/$/, '')}/${String(r.target.file)}` }).catch(() => null) : null;
+          if (!probe || probe.key !== r.target.key || probe.result !== 'wins') {
+            throw new Error(`the browser could not confirm that this is the declaration that decides ${se.property} here${probe ? ` (${probe.result}${probe.detail ? `: ${probe.detail}` : ''})` : ' (no answer from the preview)'}. Nothing was changed.`);
+          }
+          se = { ...se, confirm: { key: probe.key as string, result: probe.result } };
+        }
+        if (r.impact.scope === 'rule') se = { ...se, previewIds: r.impact.elements.map((x) => x.id), previewFilters: Object.fromEntries(r.impact.elements.filter((x) => x.onlyCopies?.length).map((x) => [x.id, x.onlyCopies!])) };
+        se = { ...se, label: `${se.label} [${SCOPE_TEXT[r.impact.scope]}${r.impact.scope === 'element' ? '' : `, ${r.impact.elements.length} known element(s)`}${r.impact.certainty === 'partial' ? ', impact partly unknown' : ''}]` };
       } catch (err) {
         setNotice({ kind: 'error', text: `Not changed: ${(err as Error).message}` });
         return;
       }
+      e = se;
     }
     edits.add(e); setEditsVersion((v) => v + 1); setProposals([]); setVerify(null); setTab('changes');
     if (beforeRef.current) { beforeRef.current = false; setShowBefore(false); }
@@ -509,19 +522,20 @@ export function App() {
                         <div className="prop-block" key={prop}>
                           <div className="row">
                             <span className="prop">{prop}</span>
-                            {r.editable && !unconfirmed
+                            {r.editable && !unconfirmed && (media || level)
                               ? <ValueInput key={`${selected.id}-${prop}-${media}-${level?.key}-${editsVersion}-${pendingEdit?.value ?? sourceValue(r, level)}`} initial={pendingEdit?.value ?? sourceValue(r, level)} label={prop} onCommit={commit} />
-                              : <span className="hint">{unconfirmed && r.editable ? 'Not confirmed by the browser yet. Select the element again.' : r.reason}</span>}
-                            {r.editable && !unconfirmed && (prop === 'color' || prop === 'background-color') && <input type="color" aria-label={`Pick ${prop}`} value={toHex(selected.computed[prop] ?? '')} onChange={(e) => commit(e.target.value)} />}
+                              : <span className="hint">{unconfirmed && r.editable ? 'Not confirmed by the browser yet. Select the element again.' : r.editable ? 'Only a shared rule can hold this. Choose it below if every copy should change.' : r.reason}</span>}
+                            {r.editable && !unconfirmed && (media || level) && (prop === 'color' || prop === 'background-color') && <input type="color" aria-label={`Pick ${prop}`} value={toHex(selected.computed[prop] ?? '')} onChange={(e) => commit(e.target.value)} />}
                           </div>
                           <div className="src">
                             <span title={r.target}>{sourceText(r)}</span> <span className="computed">now {selected.computed[prop] || '-'}</span>
                             {usesToken && <button type="button" className="link" onClick={() => void showTokenUsers(r.token!.name)}>who uses {r.token!.name}?</button>}
                           </div>
-                          {r.editable && !unconfirmed && !media && r.levels.length > 1 && (
+                          {r.editable && !unconfirmed && !media && (r.levels.length > 1 || !r.defaultLevel) && (
                             <div className="row level">
                               <span className="prop">Change</span>
                               <select value={level?.key ?? ''} onChange={(ev) => setLevelChoice((x) => ({ ...x, [prop]: ev.target.value }))} aria-label={`Where the ${prop} change goes`}>
+                                {!level && <option value="" disabled>Choose where the change goes…</option>}
                                 {r.levels.map((l) => <option key={l.key} value={l.key}>{l.label}</option>)}
                               </select>
                             </div>

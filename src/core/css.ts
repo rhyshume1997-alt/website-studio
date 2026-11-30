@@ -421,24 +421,55 @@ export function detectEol(text: string): string {
   return text.includes('\r\n') ? '\r\n' : '\n';
 }
 
-/** Adds "prop: value;" as the last declaration of an existing rule. */
-export function spliceAddDecl(css: string, rule: RuleLoc, prop: string, value: string, after?: DeclLoc): Splice {
-  const eol = detectEol(css);
-  const decls = rule.rule.nodes?.filter((n): n is Declaration => n.type === 'decl') ?? [];
-  const ref = after ?? (decls.length ? declLoc(css, decls[decls.length - 1]) : null);
-  const ruleIndent = indentOf(rule.rule.raws.before, '');
-  const declIndent = decls.length ? indentOf(decls[0].raws.before, ruleIndent + '  ') : ruleIndent + '  ';
-  if (ref) {
-    const hasSemi = css[ref.end - 1] === ';';
-    return { start: ref.end, end: ref.end, text: `${hasSemi ? '' : ';'}${eol}${declIndent}${prop}: ${value};` };
-  }
-  // Empty rule: insert before the closing brace.
-  const close = rule.end - 1;
-  return { start: close, end: close, text: `${eol}${declIndent}${prop}: ${value};${eol}${ruleIndent}` };
+export type DeclPair = [string, string];
+
+/** True when the rule is written on one line, e.g. `.btn { padding: 1rem; }`. */
+export function isOneLine(css: string, rule: RuleLoc): boolean {
+  return !css.slice(rule.start, rule.end).includes('\n');
 }
 
-/** Appends a new rule (optionally wrapped in @media) after the last node of the stylesheet. */
-export function spliceAppendRule(css: string, selector: string, prop: string, value: string, media: string | null): Splice {
+/** The stylesheet's own habit: most rules written on one line, or across several lines. */
+export function prefersOneLine(css: string): boolean {
+  let one = 0;
+  let multi = 0;
+  for (const r of listRules(css)) { if (r.unsupportedNesting) continue; if (isOneLine(css, r)) one++; else multi++; }
+  return one > multi;
+}
+
+const declText = (decls: DeclPair[], sep: string) => decls.map(([p, v]) => `${p}: ${v};`).join(sep);
+
+/** Adds declarations at the end of an existing rule (or after `after`), in the rule's own layout. */
+export function spliceAddDecls(css: string, rule: RuleLoc, decls: DeclPair[], after?: DeclLoc): Splice {
+  const eol = detectEol(css);
+  const nodes = rule.rule.nodes?.filter((n): n is Declaration => n.type === 'decl') ?? [];
+  const ref = after ?? (nodes.length ? declLoc(css, nodes[nodes.length - 1]) : null);
+  if (isOneLine(css, rule)) {
+    if (ref) {
+      const hasSemi = css[ref.end - 1] === ';';
+      return { start: ref.end, end: ref.end, text: `${hasSemi ? '' : ';'} ${declText(decls, ' ')}` };
+    }
+    const close = rule.end - 1;
+    const before = css.slice(rule.start, close);
+    return { start: close, end: close, text: `${/\s$/.test(before) ? '' : ' '}${declText(decls, ' ')} ` };
+  }
+  const ruleIndent = indentOf(rule.rule.raws.before, '');
+  const declIndent = nodes.length ? indentOf(nodes[0].raws.before, ruleIndent + '  ') : ruleIndent + '  ';
+  const lines = decls.map(([p, v]) => `${eol}${declIndent}${p}: ${v};`).join('');
+  if (ref) {
+    const hasSemi = css[ref.end - 1] === ';';
+    return { start: ref.end, end: ref.end, text: `${hasSemi ? '' : ';'}${lines}` };
+  }
+  const close = rule.end - 1;
+  return { start: close, end: close, text: `${lines}${eol}${ruleIndent}` };
+}
+
+/** Adds "prop: value;" as the last declaration of an existing rule. */
+export function spliceAddDecl(css: string, rule: RuleLoc, prop: string, value: string, after?: DeclLoc): Splice {
+  return spliceAddDecls(css, rule, [[prop, value]], after);
+}
+
+/** Appends a new rule (optionally wrapped in @media) after the last node, in the stylesheet's own layout. */
+export function spliceAppendRuleDecls(css: string, selector: string, decls: DeclPair[], media: string | null): Splice {
   const eol = detectEol(css);
   const root = parseCss(css);
   const firstRule = root.nodes.find((n: ChildNode) => n.type === 'rule' || n.type === 'atrule');
@@ -447,25 +478,39 @@ export function spliceAppendRule(css: string, selector: string, prop: string, va
   const lastNode = root.nodes[root.nodes.length - 1];
   const insertAt = lastNode?.source?.end?.offset ?? css.trimEnd().length;
   let block: string;
-  if (media) {
-    block = `${eol}${eol}${base}@media ${media} {${eol}${base}${step}${selector} {${eol}${base}${step}${step}${prop}: ${value};${eol}${base}${step}}${eol}${base}}`;
+  if (prefersOneLine(css)) {
+    const rule = `${selector} { ${declText(decls, ' ')} }`;
+    block = `${eol}${eol}${base}${media ? `@media ${media} { ${rule} }` : rule}`;
+  } else if (media) {
+    block = `${eol}${eol}${base}@media ${media} {${eol}${base}${step}${selector} {${decls.map(([p, v]) => `${eol}${base}${step}${step}${p}: ${v};`).join('')}${eol}${base}${step}}${eol}${base}}`;
   } else {
-    block = `${eol}${eol}${base}${selector} {${eol}${base}${step}${prop}: ${value};${eol}${base}}`;
+    block = `${eol}${eol}${base}${selector} {${decls.map(([p, v]) => `${eol}${base}${step}${p}: ${v};`).join('')}${eol}${base}}`;
   }
   return { start: insertAt, end: insertAt, text: block };
 }
 
-/** Adds a rule inside an existing top-level @media block. */
-export function spliceAddRuleInMedia(css: string, mediaParams: string, selector: string, prop: string, value: string): Splice | null {
+export function spliceAppendRule(css: string, selector: string, prop: string, value: string, media: string | null): Splice {
+  return spliceAppendRuleDecls(css, selector, [[prop, value]], media);
+}
+
+/** Adds a rule inside the last top-level @media block with these params, in that block's layout. */
+export function spliceAddRuleInMediaDecls(css: string, mediaParams: string, selector: string, decls: DeclPair[]): Splice | null {
   const root = parseCss(css);
   const eol = detectEol(css);
   let target: AtRule | null = null;
   root.each((n) => { if (n.type === 'atrule' && n.name === 'media' && normaliseMedia(n.params) === mediaParams) target = n; });
   if (!target) return null;
   const t = target as AtRule;
-  const base = indentOf(t.raws.before, '');
   const last = t.nodes?.[t.nodes.length - 1];
   const at = last?.source?.end?.offset ?? (t.source!.end!.offset - 1);
+  if (!css.slice(t.source!.start!.offset, t.source!.end!.offset).includes('\n')) {
+    return { start: at, end: at, text: ` ${selector} { ${declText(decls, ' ')} }` };
+  }
+  const base = indentOf(t.raws.before, '');
   const inner = last ? indentOf(last.raws.before, base + '  ') : base + '  ';
-  return { start: at, end: at, text: `${eol}${inner}${selector} {${eol}${inner}  ${prop}: ${value};${eol}${inner}}` };
+  return { start: at, end: at, text: `${eol}${inner}${selector} {${decls.map(([p, v]) => `${eol}${inner}  ${p}: ${v};`).join('')}${eol}${inner}}` };
+}
+
+export function spliceAddRuleInMedia(css: string, mediaParams: string, selector: string, prop: string, value: string): Splice | null {
+  return spliceAddRuleInMediaDecls(css, mediaParams, selector, [[prop, value]]);
 }

@@ -361,8 +361,110 @@
     return { classes, rules, unreadable };
   }
 
+  // ---------------------------------------------------------------- winning-declaration probe
+  // Confirms that the exact declaration Studio plans to change is the one that decides the
+  // element's value here. It sets a test value in that declaration (or inserts the planned rule),
+  // reads the element's computed value, and restores everything at once. Studio's own preview
+  // styles and the element's transitions are switched off during the check so they can't mask it.
+  const PROBE = {
+    'color': ['rgb(1, 2, 3)', 'rgb(4, 5, 6)'], 'background-color': ['rgb(1, 2, 3)', 'rgb(4, 5, 6)'],
+    'font-size': ['13.37px', '14.73px'], 'font-weight': ['123', '321'], 'line-height': ['12.5px', '13.5px'],
+    'font-family': ['ws-probe-a', 'ws-probe-b'], 'padding': ['1.5px 2.5px 3.5px 4.5px', '4.5px 3.5px 2.5px 1.5px'],
+    'margin': ['1.5px 2.5px 3.5px 4.5px', '4.5px 3.5px 2.5px 1.5px'], 'gap': ['3.5px', '4.5px'], 'border-radius': ['3.5px', '4.5px'],
+    'width': ['123.5px', '132.5px'], 'max-width': ['123.5px', '132.5px'], 'display': ['flow-root', 'table-caption'],
+  };
+  const canonSel = (sel) => String(sel)
+    .replace(/\[data-astro-cid-[\w-]+\]/g, '').replace(/:where\(\.astro-[\w-]+\)/g, '')
+    .replace(/\[\s*([\w-]+)\s*([~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\]\s]+))\s*(i|s)?\s*\]/g, (_m, n, op, a, b, c, f) => '[' + n + op + '"' + (a ?? b ?? c) + '"' + (f ? ' ' + f : '') + ']')
+    .replace(/(^|[^:]):(before|after|first-line|first-letter)\b/g, '$1::$2')
+    .replace(/\s+/g, ' ').replace(/\s*([>+~,])\s*/g, '$1').trim();
+  const canonMedia = (m) => String(m).replace(/\s+/g, ' ').replace(/\(\s+/g, '(').replace(/\s+\)/g, ')').replace(/\s*:\s*/g, ': ').trim();
+  const scratch = document.createElement('div').style;
+  const normVal = (prop, v) => { scratch.cssText = ''; scratch.setProperty(prop, v); return (scratch.getPropertyValue(prop) || v).replace(/\s+/g, ' ').trim(); };
+  const sheetFile = (sheet) => {
+    const owner = sheet.ownerNode;
+    let f = (owner && owner.dataset && owner.dataset.viteDevId) || (sheet.href ? new URL(sheet.href).pathname : '');
+    const index = /[?&]index=(\d+)/.exec(f);
+    f = f.split('?')[0].replace(/\\/g, '/');
+    try { f = decodeURIComponent(f); } catch { /* keep */ }
+    if (f.startsWith('/@fs/')) f = f.slice(4);
+    if (/^\/[A-Za-z]:\//.test(f)) f = f.slice(1);
+    return { file: f, index: index ? Number(index[1]) : null };
+  };
+  function validTarget(t) {
+    return t && typeof t === 'object' && typeof t.key === 'string' && /^[0-9a-f]{64}$/.test(t.key)
+      && typeof t.fileAbs === 'string' && t.fileAbs.length <= 600 && (t.styleIndex === null || (Number.isInteger(t.styleIndex) && t.styleIndex >= 0 && t.styleIndex < 100))
+      && ['set', 'add', 'new-rule'].includes(t.action) && typeof t.selector === 'string' && t.selector.length <= 600 && !/[{};@]/.test(t.selector)
+      && (t.media === null || (typeof t.media === 'string' && t.media.length <= 200 && !/[{};]/.test(t.media))) && Number.isInteger(t.ordinal) && t.ordinal >= 0 && t.ordinal < 10000
+      && SAFE_PROP.test(t.prop) && Object.prototype.hasOwnProperty.call(PROBE, t.property) && (t.expected === null || (typeof t.expected === 'string' && t.expected.length <= 2000)) && typeof t.scoped === 'boolean' && typeof t.afterShorthand === 'boolean';
+  }
+  function probe(el, t) {
+    const same = (a, b) => (/^[A-Za-z]:\//.test(a) ? a.toLowerCase() === b.toLowerCase() : a === b);
+    const want = t.fileAbs.replace(/\\/g, '/');
+    const sheets = Array.from(document.styleSheets).filter((sh) => sh.ownerNode !== styleEl).filter((sh) => { const f = sheetFile(sh); return same(f.file, want) && (t.styleIndex === null || f.index === t.styleIndex); });
+    if (sheets.length !== 1) return { result: 'not-found', detail: sheets.length ? 'more than one stylesheet matches' : 'the stylesheet is not loaded in this page' };
+    const sheet = sheets[0];
+    let list;
+    try { list = sheet.cssRules; } catch { return { result: 'not-found', detail: 'the stylesheet cannot be read' }; }
+    // Rules with this selector at the top level, or directly inside a top-level @media with these params.
+    const found = [];
+    let lastMedia = null;
+    for (const r of Array.from(list)) {
+      if (t.media === null && r instanceof CSSStyleRule && canonSel(r.selectorText) === t.selector) found.push(r);
+      if (t.media !== null && r instanceof CSSMediaRule && canonMedia(r.media.mediaText) === t.media) {
+        lastMedia = r;
+        for (const x of Array.from(r.cssRules)) if (x instanceof CSSStyleRule && canonSel(x.selectorText) === t.selector) found.push(x);
+      }
+    }
+    if (t.action === 'new-rule' ? found.length !== t.ordinal : !found[t.ordinal]) return { result: 'stale', detail: 'the rules in the browser differ from the file (reload the preview)' };
+    const rule = found[t.ordinal];
+    if (t.action === 'set' && t.expected !== null && normVal(t.prop, rule.style.getPropertyValue(t.prop)) !== normVal(t.prop, t.expected)) return { result: 'stale', detail: 'the browser has a different value for ' + t.prop + ' than the file' };
+    if (t.action === 'add' && !t.afterShorthand && rule.style.getPropertyValue(t.prop)) return { result: 'stale', detail: 'the rule already sets ' + t.prop + ' in the browser' };
+    let selector = t.selector;
+    if (t.action === 'new-rule' && t.scoped) {
+      const cids = new Set();
+      for (const r of Array.from(list)) { const m = r.selectorText && /\[data-astro-cid-([\w-]+)\]/.exec(r.selectorText); if (m) cids.add(m[1]); }
+      if (!cids.size) for (const a of Array.from(el.attributes)) { const m = /^data-astro-cid-([\w-]+)$/.exec(a.name); if (m) cids.add(m[1]); }
+      if (cids.size !== 1) return { result: 'not-found', detail: 'the component scope could not be identified' };
+      const attr = '[data-astro-cid-' + Array.from(cids)[0] + ']';
+      selector = selector.split(/(\s*[>+~]\s*|\s+)/).map((part, i) => (i % 2 === 0 && part ? part + attr : part)).join('');
+    }
+    const cs = getComputedStyle(el);
+    const before = cs.getPropertyValue(t.property);
+    const sentinel = PROBE[t.property].find((v) => v !== before) || PROBE[t.property][0];
+    const prevT = [el.style.getPropertyValue('transition'), el.style.getPropertyPriority('transition')];
+    const previewSheet = styleEl.sheet;
+    let after = null;
+    let undo = null;
+    try {
+      el.style.setProperty('transition', 'none', 'important');
+      if (previewSheet) previewSheet.disabled = true;
+      void getComputedStyle(el).getPropertyValue(t.property);
+      if (t.action === 'new-rule') {
+        const body = selector + ' { ' + t.prop + ': ' + sentinel + ' }';
+        if (t.media !== null && lastMedia) { const i = lastMedia.insertRule(body, lastMedia.cssRules.length); undo = () => lastMedia.deleteRule(i); }
+        else if (t.media !== null) { const i = sheet.insertRule('@media ' + t.media + ' { ' + body + ' }', sheet.cssRules.length); undo = () => sheet.deleteRule(i); }
+        else { const i = sheet.insertRule(body, sheet.cssRules.length); undo = () => sheet.deleteRule(i); }
+      } else {
+        const saved = rule.style.cssText;
+        rule.style.setProperty(t.prop, sentinel, t.action === 'set' ? rule.style.getPropertyPriority(t.prop) : '');
+        undo = () => { rule.style.cssText = saved; };
+      }
+      after = getComputedStyle(el).getPropertyValue(t.property);
+    } catch (e) {
+      return { result: 'error', detail: String(e && e.message || e).slice(0, 200) };
+    } finally {
+      try { if (undo) undo(); } catch { /* the page will be reloaded after any save */ }
+      void getComputedStyle(el).getPropertyValue(t.property);
+      if (previewSheet) previewSheet.disabled = false;
+      if (prevT[0]) el.style.setProperty('transition', prevT[0], prevT[1]); else el.style.removeProperty('transition');
+    }
+    if (after === sentinel) return { result: 'wins', detail: '' };
+    return { result: 'loses', detail: 'at this preview width another declaration decides ' + t.property + ' for this element (a more specific, later, !important or breakpoint rule)' };
+  }
+
   // ---------------------------------------------------------------- incoming messages
-  const TYPES = new Set(['mode', 'overrides', 'select', 'verify', 'token-users', 'tree', 'query', 'find', 'match-rules']);
+  const TYPES = new Set(['mode', 'overrides', 'select', 'verify', 'token-users', 'tree', 'query', 'find', 'match-rules', 'probe']);
   addEventListener('message', async (e) => {
     if (e.source !== window.parent || e.origin !== ORIGIN) return;
     const m = e.data;
@@ -401,6 +503,15 @@
         const okPath = Array.isArray(m.domPath) && m.domPath.length <= 60 && m.domPath.every((x) => Number.isInteger(x) && x >= 0 && x < 10000);
         const el = okPath && typeof m.id === 'string' ? byPath(m.domPath) : null;
         reply('match-rules-result', { observed: el && el.getAttribute(ID_ATTR) === m.id ? matchRules(el) : null });
+        break;
+      }
+      case 'probe': {
+        const okPath = Array.isArray(m.domPath) && m.domPath.length <= 60 && m.domPath.every((x) => Number.isInteger(x) && x >= 0 && x < 10000);
+        const el = okPath && typeof m.id === 'string' ? byPath(m.domPath) : null;
+        if (!el || el.getAttribute(ID_ATTR) !== m.id) { reply('probe-result', { key: null, result: 'not-found', detail: 'the selected element is no longer in the page' }); break; }
+        if (!validTarget(m.target)) { reply('probe-result', { key: null, result: 'error', detail: 'malformed target' }); break; }
+        const r = probe(el, m.target);
+        reply('probe-result', { key: m.target.key, result: r.result, detail: String(r.detail || '').slice(0, 300) });
         break;
       }
       case 'query': {

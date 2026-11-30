@@ -4,7 +4,12 @@ A local visual editor for Astro websites. Open a real Astro site, click an eleme
 
 Client sites stay ordinary repositories. Studio writes nothing of its own into them: its dev-only tagging is added through a wrapper config kept outside the project, and the production build contains no trace of Studio.
 
-**Status:** Phase 0 (feasibility proof) and Phase 1 (minimal UI shell) are built and tested on a synthetic Astro 7.4.13 site. See [docs/TESTING.md](docs/TESTING.md) for results. The master spec is [docs/MASTER-PROMPT.md](docs/MASTER-PROMPT.md); the approved plan is [docs/PHASE0-REPORT.md](docs/PHASE0-REPORT.md).
+**Status (30 Nov 2026):**
+- **Phase 0** (feasibility proof): accepted by independent review.
+- **Phase 1** (minimal UI shell): accepted with conditions. Still outstanding are Windows testing, the owner's own review of the interface, and wider real-site compatibility.
+- **First real-site trial:** run on an isolated copy of a real Astro 7.4.13 site. The workflow held up: 10 of 12 checks passed. The other two were refused safely, and that sets the next priorities (DECISIONS D-021).
+
+Results: [docs/TESTING.md](docs/TESTING.md). The master spec is [docs/MASTER-PROMPT.md](docs/MASTER-PROMPT.md); the approved plan is [docs/PHASE0-REPORT.md](docs/PHASE0-REPORT.md).
 
 ## What works now
 

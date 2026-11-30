@@ -2,7 +2,13 @@
 
 Every result here was produced by actually running the command shown. Anything not run is listed under **NOT RUN** with the reason. Evidence (suite outputs, result files, diffs, screenshots) is in [`docs/evidence/d7d502f/`](evidence/d7d502f/). Earlier runs are kept in `docs/evidence/fc3070c/` for history.
 
-Phase 0 acceptance and Phase 1 acceptance are reported separately below. **Phase 1 acceptance is the owner's decision and is pending.** The tests show the workflow works; they don't accept it.
+Phase 0 acceptance and Phase 1 acceptance are reported separately below.
+
+**Review status (30 Nov 2026):**
+- **Phase 0:** ACCEPTED by the second independent review (app commit `d7d502f`).
+- **Phase 1:** ACCEPTED WITH CONDITIONS. Windows testing, the owner's own review of the interface, and wider real-site compatibility are still outstanding.
+
+The real-site trial is summarised at the end.
 
 ## Environment for the recorded run
 
@@ -64,7 +70,7 @@ I can't prove that was the cause, because it happened once.
 | T15 | Security | **PASS** | Outside path 403/409; symlink (directory link) escape 403; no key 401, bad Origin 403, bad CSRF 403, spoofed Host 421; four kinds of bad preview message rejected and logged; malicious prompt inert; paid adapter needs the exact price text; unknown cost refused; sandbox unavailable (503) |
 | T16 | No outside effects | **PASS** | 339 browser requests, all local; every network guard log empty; no git use in `src/` |
 
-## Phase 1 acceptance: PENDING OWNER
+## Phase 1 acceptance: accepted with conditions (review of `d7d502f`)
 
 What the end-to-end suite demonstrates on `d7d502f` (`tests/e2e/ui.test.ts`):
 
@@ -102,7 +108,49 @@ What the end-to-end suite demonstrates on `d7d502f` (`tests/e2e/ui.test.ts`):
 | Firefox and WebKit | Only Chromium is installed; the target is Chrome or Edge |
 | Real file locks held by another program | Simulated in unit tests only; real Windows locks are check W5 in WINDOWS-TESTING.md |
 | Real touch input, physical devices, reduced-motion mode | Not in Phase 0 or 1 scope |
-| Any real client site | Not authorised. The isolation procedure is ready; the first trial needs the owner's go-ahead. |
+| Other real client sites | Only the one authorised trial below has been run |
 | Library milestone tests (prompts, components, insertion) | Phase 2+ |
 | Long sessions, several projects at once, large sites | Not tested |
 | Manual visual review by a person | I reviewed the screenshots; the owner's review is still needed |
+
+## Code commit `afaf46d`: full re-run
+
+`afaf46d` adds safety-check redaction (including bare domains) to the reviewed code. Every suite was re-run on it with a clean tree; outputs are in [`docs/evidence/afaf46d/`](evidence/afaf46d/).
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run licences`, `npm run build:ui` | Pass |
+| `npm test` (unit) | **45 pass, 0 fail** |
+| `npm run test:phase0` | **16 pass, 0 fail** |
+| `npm run test:e2e` | **4 pass, 0 fail** |
+| `npm run test:isolation` | **4 pass, 0 fail** |
+| `npm run test:platform` | **6 pass, 0 fail** |
+
+Each suite recorded commit `afaf46dab82fc12abb307b89b8b1fb9f0b191b44` with 0 uncommitted files. Environment as above (Linux x64, Node 22.23.5, Chromium 158). Windows: NOT RUN.
+
+## First real-site trial (30 Nov 2026, Studio `35a6877`, which had the first redaction step only)
+
+Run through Studio's real interface, with the owner's authorisation, on an isolated and sanitised copy of a real Astro 7.4.13 site. Isolation is described in ISOLATION.md. The site, its source, screenshots and detailed evidence are kept privately by the owner and are **not** in this public repository. Only generic results are recorded here.
+
+| # | Check | Result |
+| --- | --- | --- |
+| G1 | Import and render the copy | PASS |
+| G2 | Click a real heading; exact source location | PASS |
+| G3 | Heading to a locally available licensed font; font confirmed loaded | PASS |
+| G4 | Heading size; diff inspected | PASS |
+| G5 | Brand colour with impact review | **FAIL: refused safely**, nothing written (D-021 priority 1) |
+| G6 | Button padding, colour or radius; action intact | **FAIL: refused safely**, nothing written; the button's action was unaffected (D-021 priorities 1 and 2) |
+| G7 | Mobile-only typography; desktop unchanged | PASS |
+| G8 | Reject an edit; all source hashes unchanged | PASS |
+| G9 | Approve; restart Studio and the dev server; change persists | PASS |
+| G10 | Outside edit between proposal and approval is refused and kept | PASS |
+| G11 | Revert keeps unrelated changes | PASS |
+| G12 | Build succeeds; functions intact; no Studio code in the build | PASS |
+
+**Also verified:**
+- the original repository was unchanged;
+- the network was off at the operating-system level, and no outside request was attempted by Studio, the dev server or the preview;
+- no client material went into this repository.
+
+**Read-only sweep of the copy:** colour, background and radius were editable on 0 of 159 elements, padding on 4, and font size on 41. The causes and the next priorities are in DECISIONS D-021.
+

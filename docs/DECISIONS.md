@@ -178,3 +178,34 @@ Owner's decision (29 Nov 2026, repository now public): **leave git history as it
 **Owner's own files:**
 - The private claude.ai artifact link was removed from `docs/PHASE0-REPORT.md` at the owner's request. It remains in earlier commits, since history is left as is.
 - Owner's decision: keep the client business names in `docs/MASTER-PROMPT.md` and the author email on the two initial commits as they are.
+
+## D-021 First real-site trial: findings and next priorities
+
+**What happened:** on 30 Nov 2026, Studio `35a6877` was used through its real interface on an isolated, sanitised copy of a real client prototype site, with the owner's authorisation. The site uses Astro 7.4.13 in a pnpm workspace. The site, its source and the detailed evidence are kept privately by the owner and are not in this repository.
+
+**Isolation used:**
+- standalone export with no history, remote or links;
+- dependencies installed from the lockfile with install scripts disabled (none needed one);
+- every run inside a Linux network namespace with loopback only, an empty environment, and credential and other-client folders hidden;
+- the original repository was verified unchanged.
+
+**Results:** 10 of 12 checks passed.
+- **Passed:** import and render; exact source of a heading; heading font (via the token, with the font confirmed loaded); heading size; a mobile-only override; reject leaves files unchanged; persistence across restarts; outside edit refused; revert keeps unrelated changes; the build has no Studio code and functions are intact.
+- **Refused safely (nothing written):** a brand-colour change, and a button's padding, colour or radius.
+
+**Next priorities**, from what the owner would reasonably expect to edit but Studio refused:
+
+1. **Evaluate attribute selectors** (`[data-x]`, `:not(...)`) against each element's static attributes from source. One such rule made colour, background, radius and nearly all padding refusable on every element of the site.
+2. **Classes built in a loop** (e.g. a template literal choosing `card` or `card card--featured`). Recognise a fixed class prefix, or offer the shared rule with an explicit choice.
+3. **Descendant rules whose ancestor is in another file** (e.g. `.intro h1`, where `.intro` is in the layout). Resolve through the page's layout chain instead of treating it as unknown.
+4. **No class or no scoped style block.** Offer to create a named class rule in the site stylesheet, with the diff shown, instead of refusing.
+5. **Per-variant custom properties** (e.g. `--variant-bg` set by several button variants). Ask which variant to change.
+6. **Shared workspace components** outside the app folder stay unsupported until a workspace-aware project root is designed.
+7. **React island internals** need an agent, as now.
+
+**Approval:** priorities await the owner.
+
+## D-022 Safety-check findings are redacted
+
+Findings appear on screen and in logs, so they never repeat matched values. Quoted or long values become `[redacted]`. Outside URLs, including bare domains followed by a path, keep only their host. Unit-tested with synthetic values.
+

@@ -62,6 +62,22 @@ Studio edits files. It refuses a save if the file changed since Studio read it, 
 | Preview frame | `sandbox` without `allow-popups` or `allow-top-navigation`. Studio's own page only allows frames from `127.0.0.1`. | Pop-up windows, navigating Studio itself, framing outside sites | `tests/isolation/` |
 | Dev server and Studio service (Node) | Network guard (`--import netguard.mjs`) | Node `net`, `tls` and `dns` connections to non-loopback hosts, which covers http, https, fetch and undici | `tests/isolation/`, T16 |
 
+## Stronger isolation used in the first real-site trial (Linux)
+
+The first trial didn't rely only on Studio's guards. After installing dependencies, every command ran through a small wrapper that:
+
+- used a fresh **network namespace** (`unshare --net`) with only the loopback interface and no routes, so nothing could reach the internet whatever the code did;
+- started from an **empty environment** (`env -i`): no proxy settings, tokens or keys;
+- **hid** the user's home folder and any folder holding other client sites behind empty mounts.
+
+Proof checks before the trial showed:
+- only `lo` exists, with 0 routes;
+- an outside `fetch` fails;
+- the hidden folders are empty;
+- no proxy or token variables are set.
+
+On Windows, the closest equivalents are Windows Sandbox or a VM with networking switched off. These are not tested.
+
 ## Limits: the network guard is not an operating-system sandbox
 
 The guard is a small piece of JavaScript loaded into Node processes. It is a safety net against accidents and is not security isolation:

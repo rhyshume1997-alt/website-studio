@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 (30 Nov 2026), not released
+
+- **Safety-check privacy:** findings no longer repeat secret-looking values. Outside web addresses keep only the host name, with paths, form IDs and query strings removed. This also covers bare domains without `https://`; that gap was found while checking this round's evidence and is now unit-tested.
+- **Real-site trial:** first trial on an isolated copy of a real site, outside network cut off at the operating-system level. 10 of 12 checks passed; 2 were refused safely. Details are kept privately; the generic findings and next priorities are in DECISIONS D-021.
+
 ## 0.2.0 (29 Nov 2026), response to the independent review of `5577be3`, not released
 
 - **Saving:**

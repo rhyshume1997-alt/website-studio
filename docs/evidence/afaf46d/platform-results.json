@@ -1,0 +1,70 @@
+{
+  "meta": {
+    "commit": "afaf46dab82fc12abb307b89b8b1fb9f0b191b44",
+    "dirtyFiles": 0,
+    "node": "v22.23.5",
+    "platform": "linux x64",
+    "chromium": "158.0.8127.36",
+    "viewport": "1700x1000, preview 1440",
+    "projectFolder": "/home/user/website-studio/test-artifacts/platform-2026-11-30T08-44-02-402Z/Studio Test Sites/café copy",
+    "command": "npm run test:platform"
+  },
+  "evidence": {
+    "spacesAndAccents": {
+      "folder": "/home/user/website-studio/test-artifacts/platform-2026-11-30T08-44-02-402Z/Studio Test Sites/café copy",
+      "command": "(in /home/user/website-studio/test-artifacts/platform-2026-11-30T08-44-02-402Z/Studio Test Sites/café copy)\n/opt/node22/bin/node --import file:///home/user/website-studio/src/service/netguard.mjs \"/home/user/website-studio/test-artifacts/platform-2026-11-30T08-44-02-402Z/Studio Test Sites/café copy/node_modules/astro/bin/astro.mjs\" dev --config \"<Studio wrapper config, outside your repo>\" --host 127.0.0.1 --port \"<free port chosen at start>\" --ignore-lock",
+      "selectedId": "src/pages/café.astro:76:5b3dc6d1",
+      "file": "src/pages/café.astro",
+      "line": 5,
+      "label": "editable text"
+    },
+    "crlf": {
+      "firstDiff": "===================================================================\n--- a/src/pages/index.astro\n+++ b/src/pages/index.astro\n@@ -42,7 +42,7 @@\n \r\n   .btn {\r\n     display: inline-block;\r\n-    padding: 0.75rem 1.25rem;\r\n+    padding: 1rem 2rem;\r\n     background: var(--color-brand);\r\n     color: var(--color-brand-ink);\r\n     border-radius: 6px;\r\n",
+      "linesRemoved": 1,
+      "linesAdded": 1,
+      "applied": [
+        200,
+        200
+      ],
+      "bareLfInFile": false
+    },
+    "simultaneous": {
+      "statuses": [
+        200,
+        409
+      ],
+      "codes": [
+        null,
+        "stale_write"
+      ],
+      "hasA": true,
+      "hasB": false
+    },
+    "outsideEdit": {
+      "status": 409,
+      "code": "stale_write"
+    },
+    "emergencyStop": {
+      "port": 4321,
+      "stopped": [
+        "c761e9e07ec1"
+      ],
+      "stillListening": false,
+      "statusAfter": "stopped",
+      "restartStatus": 200
+    },
+    "restart": {
+      "closeMs": 0,
+      "newSessionKey": true,
+      "projectKept": true,
+      "changesBefore": 3,
+      "changesAfter": 3,
+      "keptStatus": "saved",
+      "keptVerification": "recorded before restart",
+      "revertDiff": "===================================================================\n--- a/src/pages/index.astro\n+++ b/src/pages/index.astro\n@@ -42,7 +42,7 @@\n \r\n   .btn {\r\n     display: inline-block;\r\n-    padding: 1rem 2rem;\r\n+    padding: 0.75rem 1.25rem;\r\n     background: var(--color-brand);\r\n     color: var(--color-brand-ink);\r\n     border-radius: 6px;\r\n",
+      "revertApplied": 200,
+      "devStartAfterRestart": 200,
+      "bareLfAfterRevert": false
+    }
+  }
+}

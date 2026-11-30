@@ -1,0 +1,476 @@
+
+> website-studio@0.1.0 test
+> node --test --test-timeout=300000 --test-concurrency=1 tests/unit/*.test.ts
+
+TAP version 13
+# Subtest: every tagged element ID points at the exact "<tag" in the original source
+ok 1 - every tagged element ID points at the exact "<tag" in the original source
+  ---
+  duration_ms: 10.69824
+  type: 'test'
+  ...
+# Subtest: heading is editable text, loop card is shared, JSON text is read only, island has props
+ok 2 - heading is editable text, loop card is shared, JSON text is read only, island has props
+  ---
+  duration_ms: 72.603162
+  type: 'test'
+  ...
+# Subtest: button background resolves to the --color-brand token; padding to the .btn rule
+ok 3 - button background resolves to the --color-brand token; padding to the .btn rule
+  ---
+  duration_ms: 15.591778
+  type: 'test'
+  ...
+# Subtest: h1 font-size resolves through global.css to the --size-h1 token
+ok 4 - h1 font-size resolves through global.css to the --size-h1 token
+  ---
+  duration_ms: 12.72335
+  type: 'test'
+  ...
+# Subtest: one-line diffs for text, token, padding and prop; breakpoint adds one media block
+ok 5 - one-line diffs for text, token, padding and prop; breakpoint adds one media block
+  ---
+  duration_ms: 52.335837
+  type: 'test'
+  ...
+# Subtest: apply writes, stale write is refused, revert removes only Studio change
+ok 6 - apply writes, stale write is refused, revert removes only Studio change
+  ---
+  duration_ms: 45.243299
+  type: 'test'
+  ...
+# Subtest: refusals: unsupported text, bad values, outside paths, symlink escape
+ok 7 - refusals: unsupported text, bad values, outside paths, symlink escape
+  ---
+  duration_ms: 24.340965
+  type: 'test'
+  ...
+# Subtest: token usage lists every rule using --color-brand
+ok 8 - token usage lists every rule using --color-brand
+  ---
+  duration_ms: 3.600555
+  type: 'test'
+  ...
+# Subtest: Windows line endings (CRLF) are preserved by edits, inserted blocks and revert
+ok 9 - Windows line endings (CRLF) are preserved by edits, inserted blocks and revert
+  ---
+  duration_ms: 32.80456
+  type: 'test'
+  ...
+# Subtest: global design token: scope, every rule using it, the known elements
+ok 10 - global design token: scope, every rule using it, the known elements
+  ---
+  duration_ms: 33.133085
+  type: 'test'
+  ...
+# Subtest: token used by a global rule: all matching elements across files, and the React component stated as unknown
+ok 11 - token used by a global rule: all matching elements across files, and the React component stated as unknown
+  ---
+  duration_ms: 14.465399
+  type: 'test'
+  ...
+# Subtest: shared CSS rule: lists every element using it, not just the selected one
+ok 12 - shared CSS rule: lists every element using it, not just the selected one
+  ---
+  duration_ms: 10.367713
+  type: 'test'
+  ...
+# Subtest: duplicate token definitions: the definition that applies here is edited, the others are listed and unchanged
+ok 13 - duplicate token definitions: the definition that applies here is edited, the others are listed and unchanged
+  ---
+  duration_ms: 74.321531
+  type: 'test'
+  ...
+# Subtest: overlapping selectors with a clear winner: allowed, and the losing rule is not edited
+ok 14 - overlapping selectors with a clear winner: allowed, and the losing rule is not edited
+  ---
+  duration_ms: 32.712022
+  type: 'test'
+  ...
+# Subtest: overlapping selectors with equal priority in different stylesheets: refused
+ok 15 - overlapping selectors with equal priority in different stylesheets: refused
+  ---
+  duration_ms: 6.896772
+  type: 'test'
+  ...
+# Subtest: a rule Studio cannot evaluate that might win: refused
+ok 16 - a rule Studio cannot evaluate that might win: refused
+  ---
+  duration_ms: 6.222737
+  type: 'test'
+  ...
+# Subtest: inherited style: says where it is inherited from and that only the class rule changes
+ok 17 - inherited style: says where it is inherited from and that only the class rule changes
+  ---
+  duration_ms: 20.875149
+  type: 'test'
+  ...
+# Subtest: breakpoint overrides: a base edit says where it is overridden; a breakpoint edit says it only applies there
+ok 18 - breakpoint overrides: a base edit says where it is overridden; a breakpoint edit says it only applies there
+  ---
+  duration_ms: 31.577494
+  type: 'test'
+  ...
+# Subtest: computed classes: style edits refused when the class comes from a variable
+ok 19 - computed classes: style edits refused when the class comes from a variable
+  ---
+  duration_ms: 7.041677
+  type: 'test'
+  ...
+# Subtest: class written as a literal expression is followed (class={"lede"})
+ok 20 - class written as a literal expression is followed (class={"lede"})
+  ---
+  duration_ms: 7.645805
+  type: 'test'
+  ...
+# Subtest: text and prop edits are scoped to one element
+ok 21 - text and prop edits are scoped to one element
+  ---
+  duration_ms: 13.562824
+  type: 'test'
+  ...
+# Subtest: loop classes: Studio knows the possible class lists and refuses until it knows which copy
+ok 22 - loop classes: Studio knows the possible class lists and refuses until it knows which copy
+  ---
+  duration_ms: 75.055417
+  type: 'test'
+  ...
+# Subtest: loop classes: the browser says which copy was selected, and the edit goes to the rule that copy uses
+ok 23 - loop classes: the browser says which copy was selected, and the edit goes to the rule that copy uses
+  ---
+  duration_ms: 31.402607
+  type: 'test'
+  ...
+# Subtest: layout: a rule that depends on the layout (main h1) is matched through <slot />
+ok 24 - layout: a rule that depends on the layout (main h1) is matched through <slot />
+  ---
+  duration_ms: 20.442773
+  type: 'test'
+  ...
+# Subtest: layout: attribute selectors on layout elements are evaluated (a page head rule)
+ok 25 - layout: attribute selectors on layout elements are evaluated (a page head rule)
+  ---
+  duration_ms: 15.38239
+  type: 'test'
+  ...
+# Subtest: components: a global rule depending on where a component is used is matched at every usage, and refused if usages differ
+ok 26 - components: a global rule depending on where a component is used is matched at every usage, and refused if usages differ
+  ---
+  duration_ms: 27.875476
+  type: 'test'
+  ...
+# Subtest: browser confirmation: agreement allows the edit; a rule only the browser sees, or one only source sees, refuses
+ok 27 - browser confirmation: agreement allows the edit; a rule only the browser sees, or one only source sees, refuses
+  ---
+  duration_ms: 99.476285
+  type: 'test'
+  ...
+# Subtest: browser confirmation: an observation that does not cover the property is incomplete, and refused
+ok 28 - browser confirmation: an observation that does not cover the property is incomplete, and refused
+  ---
+  duration_ms: 26.14714
+  type: 'test'
+  ...
+# Subtest: winning declaration: a browser-backed edit needs the browser to confirm exactly the planned declaration
+ok 29 - winning declaration: a browser-backed edit needs the browser to confirm exactly the planned declaration
+  ---
+  duration_ms: 51.666458
+  type: 'test'
+  ...
+# Subtest: browser confirmation: malformed observations are rejected
+ok 30 - browser confirmation: malformed observations are rejected
+  ---
+  duration_ms: 2.944394
+  type: 'test'
+  ...
+# Subtest: new rule: when nothing sets the property, a rule for the element's class is created in its style block (never inline)
+ok 31 - new rule: when nothing sets the property, a rule for the element's class is created in its style block (never inline)
+  ---
+  duration_ms: 23.724017
+  type: 'test'
+  ...
+# Subtest: new rule: an element with no class uses its nearest classed parent in the same file
+ok 32 - new rule: an element with no class uses its nearest classed parent in the same file
+  ---
+  duration_ms: 18.226341
+  type: 'test'
+  ...
+# Subtest: new rule: added to an existing rule for the element when there is one
+ok 33 - new rule: added to an existing rule for the element when there is one
+  ---
+  duration_ms: 8.429883
+  type: 'test'
+  ...
+# Subtest: variant level: change one button variant's colour without changing the brand palette token
+ok 34 - variant level: change one button variant's colour without changing the brand palette token
+  ---
+  duration_ms: 38.826756
+  type: 'test'
+  ...
+# Subtest: browser confirmation: rules matching only because of hover or focus are compared like the source does (as states), not as base rules
+ok 35 - browser confirmation: rules matching only because of hover or focus are compared like the source does (as states), not as base rules
+  ---
+  duration_ms: 28.974198
+  type: 'test'
+  ...
+# Subtest: reviewer scenario: the edited rule is removed and an identical line remains elsewhere: revert refuses
+ok 36 - reviewer scenario: the edited rule is removed and an identical line remains elsewhere: revert refuses
+  ---
+  duration_ms: 57.213321
+  type: 'test'
+  ...
+# Subtest: identical line elsewhere, original still present: reverts the original, leaves the copy
+ok 37 - identical line elsewhere, original still present: reverts the original, leaves the copy
+  ---
+  duration_ms: 19.619717
+  type: 'test'
+  ...
+# Subtest: the same line duplicated inside the same parent: ambiguous, so revert refuses
+ok 38 - the same line duplicated inside the same parent: ambiguous, so revert refuses
+  ---
+  duration_ms: 44.210596
+  type: 'test'
+  ...
+# Subtest: kept: unrelated changes right next to the edit do not block a correct revert
+ok 39 - kept: unrelated changes right next to the edit do not block a correct revert
+  ---
+  duration_ms: 17.185876
+  type: 'test'
+  ...
+# Subtest: the enclosing rule was renamed: revert refuses rather than assume it is the same rule
+ok 40 - the enclosing rule was renamed: revert refuses rather than assume it is the same rule
+  ---
+  duration_ms: 12.446553
+  type: 'test'
+  ...
+# Subtest: a clean synthetic site has no findings
+ok 41 - a clean synthetic site has no findings
+  ---
+  duration_ms: 6.227521
+  type: 'test'
+  ...
+# Subtest: blocking: env files, keys, credential files and live-looking secrets
+ok 42 - blocking: env files, keys, credential files and live-looking secrets
+  ---
+  duration_ms: 1.966339
+  type: 'test'
+  ...
+# Subtest: warnings: forms, remote scripts and fonts, analytics, outside fetch, private env, data files, install scripts, remote packages, server code, deploy links
+ok 43 - warnings: forms, remote scripts and fonts, analytics, outside fetch, private env, data files, install scripts, remote packages, server code, deploy links
+  ---
+  duration_ms: 2.308372
+  type: 'test'
+  ...
+# Subtest: symbolic links are reported and never followed
+ok 44 - symbolic links are reported and never followed
+  ---
+  duration_ms: 0.703492
+  type: 'test'
+  ...
+# Subtest: the acknowledgement hash changes when the set of warnings changes
+ok 45 - the acknowledgement hash changes when the set of warnings changes
+  ---
+  duration_ms: 0.561571
+  type: 'test'
+  ...
+# Subtest: findings never repeat secret-looking values or full outside URLs
+ok 46 - findings never repeat secret-looking values or full outside URLs
+  ---
+  duration_ms: 0.727085
+  type: 'test'
+  ...
+# Subtest: two simultaneous Studio saves to the same file: exactly one wins, the other is refused, nothing is mixed
+ok 47 - two simultaneous Studio saves to the same file: exactly one wins, the other is refused, nothing is mixed
+  ---
+  duration_ms: 74.25386
+  type: 'test'
+  ...
+# Subtest: saves to different files at the same time both succeed
+ok 48 - saves to different files at the same time both succeed
+  ---
+  duration_ms: 36.09267
+  type: 'test'
+  ...
+# Subtest: an outside edit during the save (after Studio checked, before replacing) is detected; nothing is written
+ok 49 - an outside edit during the save (after Studio checked, before replacing) is detected; nothing is written
+  ---
+  duration_ms: 22.19639
+  type: 'test'
+  ...
+# Subtest: Windows-style lock: the hash is checked again before every retry, so an edit made while locked is kept
+ok 50 - Windows-style lock: the hash is checked again before every retry, so an edit made while locked is kept
+  ---
+  duration_ms: 143.49862
+  type: 'test'
+  ...
+# Subtest: a lock that never clears: refused after retries, original intact, reported as not saved
+ok 51 - a lock that never clears: refused after retries, original intact, reported as not saved
+  ---
+  duration_ms: 873.920539
+  type: 'test'
+  ...
+# Subtest: a lock that clears on the next try: saved
+ok 52 - a lock that clears on the next try: saved
+  ---
+  duration_ms: 69.805022
+  type: 'test'
+  ...
+# Subtest: interrupted after replacing the file but before logging it: reported, then recovered as saved and revertable
+ok 53 - interrupted after replacing the file but before logging it: reported, then recovered as saved and revertable
+  ---
+  duration_ms: 25.744231
+  type: 'test'
+  ...
+# Subtest: interrupted before replacing the file: recovered as not saved, and cannot be reverted
+ok 54 - interrupted before replacing the file: recovered as not saved, and cannot be reverted
+  ---
+  duration_ms: 1.21836
+  type: 'test'
+  ...
+# Subtest: interrupted, then the file changed again: reported as unknown, never guessed
+ok 55 - interrupted, then the file changed again: reported as unknown, never guessed
+  ---
+  duration_ms: 1.071157
+  type: 'test'
+  ...
+# Subtest: a proposal cannot be applied twice, even concurrently
+ok 56 - a proposal cannot be applied twice, even concurrently
+  ---
+  duration_ms: 16.172374
+  type: 'test'
+  ...
+# Subtest: attribute selectors: presence, every operator, the i flag, and absence
+ok 57 - attribute selectors: presence, every operator, the i flag, and absence
+  ---
+  duration_ms: 1.54685
+  type: 'test'
+  ...
+# Subtest: attributes Studio cannot see are unknown: computed values, spreads, Astro's own
+ok 58 - attributes Studio cannot see are unknown: computed values, spreads, Astro's own
+  ---
+  duration_ms: 0.225572
+  type: 'test'
+  ...
+# Subtest: :not, :is, :where and :empty
+ok 59 - :not, :is, :where and :empty
+  ---
+  duration_ms: 0.390802
+  type: 'test'
+  ...
+# Subtest: combinators: descendant and child are followed; siblings are unknown; incomplete ancestry stays unknown
+ok 60 - combinators: descendant and child are followed; siblings are unknown; incomplete ancestry stays unknown
+  ---
+  duration_ms: 0.165279
+  type: 'test'
+  ...
+# Subtest: class variants: a rule matches when every possible class list agrees
+ok 61 - class variants: a rule matches when every possible class list agrees
+  ---
+  duration_ms: 0.113214
+  type: 'test'
+  ...
+# Subtest: specificity follows CSS: :where is zero, :is/:not take their most specific argument
+ok 62 - specificity follows CSS: :where is zero, :is/:not take their most specific argument
+  ---
+  duration_ms: 0.756269
+  type: 'test'
+  ...
+# Subtest: ten saves of the same radius leave one declaration, not ten
+ok 63 - ten saves of the same radius leave one declaration, not ten
+  ---
+  duration_ms: 300.430133
+  type: 'test'
+  ...
+# Subtest: padding, radius and colour for an element with none: one rule with three declarations
+ok 64 - padding, radius and colour for an element with none: one rule with three declarations
+  ---
+  duration_ms: 28.867245
+  type: 'test'
+  ...
+# Subtest: an existing rule that already targets the element is reused instead of a new one
+ok 65 - an existing rule that already targets the element is reused instead of a new one
+  ---
+  duration_ms: 16.522494
+  type: 'test'
+  ...
+# Subtest: repeating a mobile edit reuses the same breakpoint and selector
+ok 66 - repeating a mobile edit reuses the same breakpoint and selector
+  ---
+  duration_ms: 32.953241
+  type: 'test'
+  ...
+# Subtest: revert removes the rule Studio created and restores the file exactly
+ok 67 - revert removes the rule Studio created and restores the file exactly
+  ---
+  duration_ms: 21.540256
+  type: 'test'
+  ...
+# Subtest: reverting out of order removes only Studio's declaration; the last revert removes the now-empty rule
+ok 68 - reverting out of order removes only Studio's declaration; the last revert removes the now-empty rule
+  ---
+  duration_ms: 42.4977
+  type: 'test'
+  ...
+# Subtest: one-line CSS stays one-line; out-of-order revert on the same line restores only Studio's value
+ok 69 - one-line CSS stays one-line; out-of-order revert on the same line restores only Studio's value
+  ---
+  duration_ms: 60.338945
+  type: 'test'
+  ...
+# Subtest: looped variants: a new declaration for one variant goes to its own rule; the shared rule is a separate, explicit choice
+ok 70 - looped variants: a new declaration for one variant goes to its own rule; the shared rule is a separate, explicit choice
+  ---
+  duration_ms: 58.222139
+  type: 'test'
+  ...
+# Subtest: unclear insertion targets are refused instead of guessed
+ok 71 - unclear insertion targets are refused instead of guessed
+  ---
+  duration_ms: 21.284046
+  type: 'test'
+  ...
+# Subtest: existing design tokens are preferred over repeating their values
+ok 72 - existing design tokens are preferred over repeating their values
+  ---
+  duration_ms: 21.012254
+  type: 'test'
+  ...
+# Subtest: refused edits change nothing
+ok 73 - refused edits change nothing
+  ---
+  duration_ms: 4.807006
+  type: 'test'
+  ...
+# Subtest: Windows-only path tricks are refused: data streams, device names, trailing dots and spaces, drive letters, UNC
+ok 74 - Windows-only path tricks are refused: data streams, device names, trailing dots and spaces, drive letters, UNC
+  ---
+  duration_ms: 1.517525
+  type: 'test'
+  ...
+# Subtest: backslashes and forward slashes both resolve inside the project
+ok 75 - backslashes and forward slashes both resolve inside the project
+  ---
+  duration_ms: 0.412129
+  type: 'test'
+  ...
+# Subtest: file and folder names with spaces and accents can be selected; unsafe characters cannot
+ok 76 - file and folder names with spaces and accents can be selected; unsafe characters cannot
+  ---
+  duration_ms: 3.704005
+  type: 'test'
+  ...
+# Subtest: wrapper config on another drive: no relative path exists, so Studio uses the fallback
+ok 77 - wrapper config on another drive: no relative path exists, so Studio uses the fallback
+  ---
+  duration_ms: 0.22144
+  type: 'test'
+  ...
+1..77
+# tests 77
+# suites 0
+# pass 77
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 4352.65633

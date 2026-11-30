@@ -7,8 +7,9 @@
 | What | Commit |
 | --- | --- |
 | Last code change | `bdbf0a5` |
-| Final tested commit (code as `bdbf0a5`, plus these documents) | `@@COMMIT@@` |
-| Evidence | [`docs/evidence/@@SHORT@@/`](evidence/@@SHORT@@/) |
+| Final tested commit (code as `bdbf0a5`, plus documents and one e2e test fix) | `f6f2bc712eaf16d94de501e69a5fea7322b29b73` |
+| This report and the evidence | the commits after it: documents, plus one code comment made generic (typecheck and unit suite rerun on them, see TESTING.md) |
+| Evidence | [`docs/evidence/f6f2bc7/`](evidence/f6f2bc7/) |
 
 ## Reviewer's final merge conditions
 
@@ -21,9 +22,20 @@
 | 3. No client material in the public repo; private evidence outside it | Done | below |
 | 3. Windows | **NOT RUN** | `docs/WINDOWS-TESTING.md` |
 
-## Automated suites on `@@SHORT@@`
+## Automated suites on `f6f2bc7`
 
-@@SUITES@@
+| Command | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run licences`, `npm run build:ui` | Pass (no dependency changes) |
+| `npm test` (unit) | **77 pass, 0 fail** |
+| `npm run test:phase0` | **16 pass, 0 fail** |
+| `npm run test:e2e` (`ui.test.ts` 6, `confirm.test.ts` 9) | **15 pass, 0 fail** |
+| `npm run test:isolation` | **4 pass, 0 fail** |
+| `npm run test:platform` | **6 pass, 0 fail** |
+
+Every result file records commit `f6f2bc712eaf16d94de501e69a5fea7322b29b73` with 0 uncommitted files.
+
+**A failed run, recorded:** the first evidence run, on `271c2bd`, had 1 e2e failure: the new hover test. After Studio correctly refused, the test clicked "Dismiss", which moved focus out of the value box. That re-committed the refused value, and the test then waited for a notice that never cleared. The test was fixed in `f6f2bc7` (it retries in the same box), and passed 3 runs in a row before the full run above. No Studio code changed.
 
 ## Real site (isolated, sanitised copy of the authorised commit; details kept privately)
 
@@ -51,7 +63,7 @@ Two diagnostic reruns found real issues, both fixed with tests before the final 
 
 Most of the gain comes from adding a declaration or a rule, which is now done tidily.
 
-**Note for the owner:** the client repository's branches on GitHub changed today between the trials. Its `grow/pr` branch no longer points to the authorised commit. This session has read-only access and did not cause it. The trials used the authorised commit, and the new one was not tested.
+**Note for the owner:** the client repository's branches on GitHub changed today between the trials. The authorised branch no longer points to the authorised commit. This session has read-only access and did not cause it. The trials used the authorised commit, and the new one was not tested.
 
 ## Public repository
 

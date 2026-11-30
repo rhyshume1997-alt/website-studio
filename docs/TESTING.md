@@ -1,6 +1,6 @@
 # Testing
 
-Every result here was produced by actually running the command shown. Anything not run is listed under **NOT RUN** with the reason. The latest full run is on `cf396ef`: [`docs/evidence/cf396ef/`](evidence/cf396ef/), described in "Code commit `cf396ef`" below. The reviewed run is in [`docs/evidence/d7d502f/`](evidence/d7d502f/). Earlier runs are kept in `docs/evidence/fc3070c/` and `docs/evidence/afaf46d/` for history.
+Every result here was produced by actually running the command shown. Anything not run is listed under **NOT RUN** with the reason. The latest full run is on `f6f2bc7`: [`docs/evidence/f6f2bc7/`](evidence/f6f2bc7/), described in "Final merge conditions" below. The earlier `cf396ef` run is in [`docs/evidence/cf396ef/`](evidence/cf396ef/). The reviewed run is in [`docs/evidence/d7d502f/`](evidence/d7d502f/). Earlier runs are kept in `docs/evidence/fc3070c/` and `docs/evidence/afaf46d/` for history.
 
 Phase 0 acceptance and Phase 1 acceptance are reported separately below.
 
@@ -241,11 +241,22 @@ Same site, commit, authorisation, sanitisation and OS-level isolation as the fir
 - the network was off at the OS level, and there were no outside requests from Studio, the dev server or the preview;
 - no client material is in this repository.
 
-## Final merge conditions (D-024): code `bdbf0a5`, tested on `@@SHORT@@`
+## Final merge conditions (D-024): code `bdbf0a5`, tested on `f6f2bc7`
 
-All suites were run on `@@COMMIT@@` with a clean tree. Outputs are in [`docs/evidence/@@SHORT@@/`](evidence/@@SHORT@@/).
+All suites were run on `f6f2bc712eaf16d94de501e69a5fea7322b29b73` with a clean tree. Outputs are in [`docs/evidence/f6f2bc7/`](evidence/f6f2bc7/).
 
-@@SUITES@@
+| Command | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run licences`, `npm run build:ui` | Pass (no dependency changes) |
+| `npm test` (unit) | **77 pass, 0 fail** |
+| `npm run test:phase0` | **16 pass, 0 fail** |
+| `npm run test:e2e` (`ui.test.ts` 6, `confirm.test.ts` 9) | **15 pass, 0 fail** |
+| `npm run test:isolation` | **4 pass, 0 fail** |
+| `npm run test:platform` | **6 pass, 0 fail** |
+
+Every result file records commit `f6f2bc712eaf16d94de501e69a5fea7322b29b73` with 0 uncommitted files.
+
+**A failed run, recorded:** the first evidence run, on `271c2bd`, had 1 e2e failure: the new hover test. After Studio correctly refused, the test clicked "Dismiss", which moved focus out of the value box. That re-committed the refused value, and the test then waited for a notice that never cleared. The test was fixed in `f6f2bc7` (it retries in the same box), and passed 3 runs in a row before the full run above. No Studio code changed.
 
 Environment: Linux x64, Node 22.23.5, Chromium 158 via Playwright 1.63.0 (headless). Viewports: unit n/a; Phase 0, isolation and platform as above; e2e 1600×1000 with the preview at 1440, and 390 where stated. Windows: NOT RUN.
 

@@ -581,7 +581,7 @@ interface InsertPlan { key: string; base: number; css: string; mode: 'add' | 'ne
 export interface EditTarget {
   key: string; file: string; styleIndex: number | null; action: 'set' | 'add' | 'new-rule';
   selector: string; media: string | null; ordinal: number; prop: string; expected: string | null;
-  /** The element's property that should change (e.g. background-color when --b-bg is edited). */
+  /** The element's property that should change (e.g. background-color when --card-bg is edited). */
   property: string; inMedia: boolean;
   /** A component-scoped style block (Astro adds a scope attribute to its selectors). */
   scoped: boolean;

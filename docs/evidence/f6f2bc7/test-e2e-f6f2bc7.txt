@@ -1,0 +1,106 @@
+
+> website-studio@0.1.0 test:e2e
+> node --test --test-timeout=300000 --test-concurrency=1 tests/e2e/ui.test.ts tests/e2e/confirm.test.ts
+
+TAP version 13
+# Subtest: baseline: the planned declaration is confirmed and the temporary edit is kept
+ok 1 - baseline: the planned declaration is confirmed and the temporary edit is kept
+  ---
+  duration_ms: 35726.849319
+  type: 'test'
+  ...
+# Subtest: changed value: the browser has a different value than the file, so Studio refuses
+ok 2 - changed value: the browser has a different value than the file, so Studio refuses
+  ---
+  duration_ms: 1468.133613
+  type: 'test'
+  ...
+# Subtest: changed priority: !important on a losing rule, or lower specificity, makes another rule win; Studio refuses
+ok 3 - changed priority: !important on a losing rule, or lower specificity, makes another rule win; Studio refuses
+  ---
+  duration_ms: 2836.554346
+  type: 'test'
+  ...
+# Subtest: changed order: two equal rules swap places in the browser; Studio refuses
+ok 4 - changed order: two equal rules swap places in the browser; Studio refuses
+  ---
+  duration_ms: 1395.653243
+  type: 'test'
+  ...
+# Subtest: responsive: where a breakpoint rule wins at this width, both the base edit and a too-weak mobile edit are refused
+ok 5 - responsive: where a breakpoint rule wins at this width, both the base edit and a too-weak mobile edit are refused
+  ---
+  duration_ms: 2885.440891
+  type: 'test'
+  ...
+# Subtest: missing observation: if the preview does not answer, style edits are not offered
+ok 6 - missing observation: if the preview does not answer, style edits are not offered
+  ---
+  duration_ms: 14555.0061
+  type: 'test'
+  ...
+# Subtest: stale confirmation: a stylesheet changed after the browser confirmed the edit, so the proposal is refused
+ok 7 - stale confirmation: a stylesheet changed after the browser confirmed the edit, so the proposal is refused
+  ---
+  duration_ms: 1413.528363
+  type: 'test'
+  ...
+# Subtest: looped variants in the interface: the plain copy has no narrow home, so the shared rule must be chosen explicitly
+ok 8 - looped variants in the interface: the plain copy has no narrow home, so the shared rule must be chosen explicitly
+  ---
+  duration_ms: 2473.9011
+  type: 'test'
+  ...
+# Subtest: hover state: while the pointer rests on the element its hover rule decides, so Studio refuses and says why; moving away fixes it
+ok 9 - hover state: while the pointer rests on the element its hover rule decides, so Studio refuses and says why; moving away fixes it
+  ---
+  duration_ms: 1417.00323
+  type: 'test'
+  ...
+# Evidence: /home/user/website-studio/test-artifacts/confirm-2026-11-30T14-34-20-050Z
+# Subtest: vertical slice: open fixture, click the button, change colour and padding, approve, verified after reload
+ok 10 - vertical slice: open fixture, click the button, change colour and padding, approve, verified after reload
+  ---
+  duration_ms: 7358.058079
+  type: 'test'
+  ...
+# Subtest: device presets, breakpoint option, E key, dark theme and no console errors
+ok 11 - device presets, breakpoint option, E key, dark theme and no console errors
+  ---
+  duration_ms: 510.987573
+  type: 'test'
+  ...
+# Subtest: impact is shown before approval; partly unknown impact needs an explicit tick before Approve
+ok 12 - impact is shown before approval; partly unknown impact needs an explicit tick before Approve
+  ---
+  duration_ms: 1866.957599
+  type: 'test'
+  ...
+# Subtest: browser confirmation: the real browser's matched rules are sent, and a rule only the browser sees makes Studio refuse
+ok 13 - browser confirmation: the real browser's matched rules are sent, and a rule only the browser sees makes Studio refuse
+  ---
+  duration_ms: 439.968975
+  type: 'test'
+  ...
+# Subtest: loop copies: a variant edit is previewed and verified on the copy that was clicked, not every copy
+ok 14 - loop copies: a variant edit is previewed and verified on the copy that was clicked, not every copy
+  ---
+  duration_ms: 5369.057449
+  type: 'test'
+  ...
+# Subtest: emergency stop stops the dev server
+ok 15 - emergency stop stops the dev server
+  ---
+  duration_ms: 80.714519
+  type: 'test'
+  ...
+# Evidence: /home/user/website-studio/test-artifacts/e2e-2026-11-30T14-35-25-454Z
+1..15
+# tests 15
+# suites 0
+# pass 15
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 82377.8642

@@ -78,9 +78,33 @@ The observation is untrusted input: the service checks its shape and size before
 1. **Token:** the winning value is `var(--x)` and the definition that applies here is on `:root` in a CSS file. Changes everything that uses it. Other definitions of the same token (another selector, inside `@media`) are listed and left unchanged.
 2. **Variant:** the definition of `--x` that applies here is on another rule (e.g. `.card--featured { --card-bg: ... }`). Changes only that variant. The global palette is not changed. Chains of variables are followed (up to 5).
 3. **Rule:** the winning declaration in its scoped `<style>` block or named CSS file. If the winner is a shorthand, a longhand is added after it.
-4. **New rule:** nothing sets the property. Studio adds it to an existing rule with exactly the element's selector, or creates one. The selector is the element's first class, else its `id`, else the nearest classed parent in the same file plus the tag. It goes in the element's scoped `<style>` block if there is one, else the stylesheet its page or layout imports. The new rule is shown in the diff and its impact is listed like any rule edit.
+4. **Adding a declaration** (nothing sets the property yet). In order of preference:
+   - **Narrowest existing rule.** Among existing rules that certainly reach the element and name it by class or id (not `*`, `p` or `main h1`), Studio picks the one that reaches the fewest elements. For a loop copy, the rule must not reach the other copies. Two equally good rules are refused, not guessed.
+   - **New rule.** Studio creates one only when no such rule exists. The selector is the copy's own class for a loop, else the element's first class, else its `id`, else its nearest classed parent in the same file plus the tag. It goes in the component's own `<style>` block, else in a stylesheet that is imported on every route to the element. If no stylesheet is certain to apply, Studio refuses.
+   - **Shared.** A rule that would also change the other copies of a looped element is offered separately, labelled with its real scope. It is never the default. If it is the only option, the person must choose it explicitly.
 
-Breakpoint overrides use the same selector inside `@media (max-width: Npx)` in the same stylesheet as the base rule (or the new-rule location). The rule is edited if it exists, else appended.
+Breakpoint overrides use the same selector inside `@media (max-width: Npx)` in the same stylesheet as the base rule (or the chosen insertion target). An existing rule there is edited or added to, an existing `@media` block with the same condition is reused, and otherwise one is appended.
+
+**Keeping the CSS tidy** (D-024):
+- New declarations and rules follow the stylesheet's own layout. In a file written with one rule per line, they are written on one line too.
+- Several new declarations for the same rule in one review are combined into one rule (`planEdits`).
+- Repeated edits find what the last edit wrote and change it in place.
+- A value equal to an existing global colour, spacing or radius token (and only one) is written as `var(--token)`.
+- Studio never reorders or reformats CSS it isn't changing.
+
+**Winning-declaration check** (D-024). Matching rules is not enough: before a temporary edit is kept, the interface asks the preview to confirm the exact declaration Studio plans to change. The service's plan names it (file, style block, selector, `@media`, position among same-selector rules, property, current value). The bridge:
+- sets a test value there (or inserts the planned rule at the same place, with the component's scope attribute);
+- checks the clicked element's computed value changes to it;
+- restores everything at once.
+
+Studio's own preview styles and the element's transitions are switched off during the check. It refuses when:
+- the browser's value differs from the file (stale);
+- another declaration wins at this width (specificity, order, `!important`, a breakpoint, or a hover or focus state, which it names);
+- the rule can't be found exactly.
+
+The proposal must carry the confirmation for the same target and the same file contents. Otherwise it is refused, for example if a stylesheet changed after the check. Edits without a browser observation (the API, tests) use the source analysis only; the interface never offers them.
+
+**Revert** restores the exact lines when it can. If a later change shares the lines (common in one-line CSS), it undoes Studio's own recorded operations instead: it restores a value Studio set, or removes a declaration Studio added. It refuses if any operation can't be found exactly once. Either way, rules and `@media` blocks that Studio created and that the revert leaves empty are removed. Empty rules that were already empty are left alone.
 
 Never inline `style=""`.
 

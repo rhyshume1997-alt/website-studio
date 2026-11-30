@@ -7,7 +7,7 @@ Phase 0 acceptance and Phase 1 acceptance are reported separately below.
 **Review status (30 Nov 2026):**
 - **Phase 0:** ACCEPTED by the second independent review (app commit `d7d502f`).
 - **Phase 1:** ACCEPTED WITH CONDITIONS. Windows testing, the owner's own review of the interface, and wider real-site compatibility are still outstanding.
-- **Real-site trial (30 Nov 2026):** the reviewer said "do not merge yet" because two checks (G5, G6) were refused. After the changes in D-023, a rerun on a fresh copy passed all 12 checks (trial 3, below). This still needs independent review and the owner's approval before merging.
+- **Real-site trial (30 Nov 2026):** the reviewer's verdict on the D-023 round was "merge with conditions". The final conditions (D-024) are done, and the final rerun on a fresh copy passed every check (trial 5, below). The merge summary is [MERGE-REPORT.md](MERGE-REPORT.md). PR #1 stays a draft until the owner approves.
 
 The real-site trial is summarised at the end.
 
@@ -239,5 +239,56 @@ Same site, commit, authorisation, sanitisation and OS-level isolation as the fir
 **Also verified:**
 - the original repository was unchanged (all remote refs identical; the reference clone has no changes);
 - the network was off at the OS level, and there were no outside requests from Studio, the dev server or the preview;
+- no client material is in this repository.
+
+## Final merge conditions (D-024): code `bdbf0a5`, tested on `@@SHORT@@`
+
+All suites were run on `@@COMMIT@@` with a clean tree. Outputs are in [`docs/evidence/@@SHORT@@/`](evidence/@@SHORT@@/).
+
+@@SUITES@@
+
+Environment: Linux x64, Node 22.23.5, Chromium 158 via Playwright 1.63.0 (headless). Viewports: unit n/a; Phase 0, isolation and platform as above; e2e 1600×1000 with the preview at 1440, and 390 where stated. Windows: NOT RUN.
+
+**New tests for the merge conditions:**
+
+| Condition | Tests |
+| --- | --- |
+| Ten saves of one radius leave one declaration | `tidy-css` "ten saves of the same radius" |
+| Padding, radius and colour on an element with none: one rule; an existing rule is reused | `tidy-css` "padding, radius and colour", "an existing rule ... is reused" |
+| Repeated mobile edits reuse the breakpoint and selector | `tidy-css` "repeating a mobile edit" |
+| Revert removes Studio's declarations and the empty rules it created, nothing else | `tidy-css` "revert removes the rule ...", "reverting out of order ...", "one-line CSS stays one-line ..." |
+| Looped variant: own rule by default; shared only when chosen | `tidy-css` "looped variants"; e2e `confirm` "looped variants in the interface" |
+| Unclear targets refused | `tidy-css` "unclear insertion targets" |
+| Existing tokens preferred; token values not rewritten | `tidy-css` "existing design tokens" |
+| Winning declaration confirmed; missing, wrong, losing or stale confirmations refused | `matching` "winning declaration" |
+| Incomplete observation refused | `matching` "does not cover the property" |
+| Changed value, `!important`, specificity, order, breakpoint, missing observation, stale confirmation, hover state | e2e `confirm` (real browser), one test each |
+
+## Real-site trials 4 and 5 (30 Nov 2026, fresh copies)
+
+Same site, authorised commit, sanitisation and OS-level isolation as before. The details are kept privately.
+
+**Trial 4 (diagnostic, `432114b`):** the new browser check refused one G6 step. The test's pointer was still resting on the button, and the site's hover colours really did win at that moment. Studio now says when hover or focus is the reason (`bdbf0a5`, with an e2e test), and the test driver moves the pointer away after selecting, as a person does.
+
+**Trial 5 (final, `bdbf0a5`, fresh copy):**
+
+| Check | Result |
+| --- | --- |
+| G1 to G12 | all PASS |
+| G5 brand colour | PASS |
+| G6 real hero button: padding, radius, and one variant's colour | PASS. Each declaration was confirmed by the browser before it was kept, the other hero button was unchanged, and the link still works. |
+| E1, E5 (heading smaller; gap smaller on mobile) | PASS |
+| E6 (another edit to the same one-line button rule) | PASS |
+| R1: revert G6 after E6 | PASS: Studio's three values restored declaration by declaration; E6 kept; only those two lines changed |
+| R2: revert the mobile gap | PASS: only that rule removed from the shared breakpoint block |
+| G12 | PASS: 0 Studio markers; the site's unit tests pass as at baseline; routes, functions and console identical to baseline; the only style differences are the kept approved edits |
+
+At the end, the site's stylesheet differs from the original by four changed lines and one new one-line `@media` block (plus the deliberate outside comment from G10). There are no stray rules or declarations.
+
+**Coverage, the same 159 elements** (source-only, `bdbf0a5`): colour 156, background 154, radius 154, padding 154, font size 156. Before D-023 these were 0, 0, 0, 4 and 41. Two to three fewer than trial 3, because loop copies with no class of their own no longer get a rule that would also change the other copies.
+
+**Also verified:**
+- the network was off at the OS level, and nothing made outside requests;
+- the local reference clone is unchanged. The client repository's refs on GitHub changed during the day; this session has read-only access and did not cause it (MERGE-REPORT.md);
 - no client material is in this repository.
 

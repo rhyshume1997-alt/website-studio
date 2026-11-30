@@ -7,7 +7,7 @@ Client sites stay ordinary repositories. Studio writes nothing of its own into t
 **Status (30 Nov 2026):**
 - **Phase 0** (feasibility proof): accepted by independent review.
 - **Phase 1** (minimal UI shell): accepted with conditions. Still outstanding are Windows testing, the owner's own review of the interface, and wider real-site compatibility.
-- **Real-site trials:** the first trial on an isolated copy of a real Astro 7.4.13 site passed 10 of 12 checks. The other two, a brand colour and a hero button, were refused safely. After the changes in DECISIONS D-023, a rerun on a fresh copy passed all 12. Editing coverage on the same 159 elements went from 0 to 154–156 for colour, background and radius, and from 4 to 155 for padding. The reviewer's verdict is still "do not merge yet" until this is independently reviewed and the owner approves.
+- **Real-site trials:** the first trial on an isolated copy of a real Astro 7.4.13 site passed 10 of 12 checks. The other two, a brand colour and a hero button, were refused safely. After D-023 and the merge conditions in D-024, the final rerun on a fresh copy passed all 12 checks, the everyday requests and two revert scenarios. Reviewer verdict: merge with conditions. The pull request stays a draft until the owner approves. Summary: [docs/MERGE-REPORT.md](docs/MERGE-REPORT.md).
 
 Results: [docs/TESTING.md](docs/TESTING.md). The master spec is [docs/MASTER-PROMPT.md](docs/MASTER-PROMPT.md); the approved plan is [docs/PHASE0-REPORT.md](docs/PHASE0-REPORT.md).
 
@@ -20,10 +20,12 @@ Results: [docs/TESTING.md](docs/TESTING.md). The master spec is [docs/MASTER-PRO
   - static text in `.astro`
   - a CSS token value
   - one CSS declaration on a known rule, for all sizes or "only up to N px"
-  - a new CSS rule for the element, when nothing sets the property yet
+  - a new declaration when nothing sets the property yet: added to the narrowest existing rule for the element, or a new rule, in the file's own layout
   - a plain string prop on a React island
 - Style edits go to the token first, then the component's `<style>` block, then a named CSS file. Never inline styles. You can choose a narrower level: one variant's value (for example one button style) instead of the whole palette token, or just the rule.
 - Studio works out which CSS applies to an element from source. It follows attribute selectors, class lists built in loops, layouts and every place a component is used. The running browser then confirms the answer. If the two disagree, Studio refuses.
+- Before an edit is kept, the browser also confirms that the exact declaration Studio will change is the one that decides the element's value at this width. If it isn't (a more specific rule, `!important`, a breakpoint, a hover style), Studio refuses and says why.
+- Revert removes only what Studio wrote, including rules it created that end up empty.
 - Temporary edits show in the preview only. You get undo, redo and a before/after view.
 - **Review diff**, then **Approve and write**. Studio refuses the write if the file changed underneath, writes atomically, reloads the preview and checks the computed values.
 - A change log that survives restarts, with **Revert** that removes only Studio's own change.

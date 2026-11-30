@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0 (30 Nov 2026), final merge conditions, not released
+
+- **Tidy CSS:**
+  - new declarations follow the file's own layout;
+  - several for one rule become one rule;
+  - repeated edits change the same declaration;
+  - breakpoints are reused;
+  - exact token values are written as `var(--token)`;
+  - the narrowest existing rule that names the element is preferred;
+  - for a looped variant, the other copies are never changed by default (the shared rule is a separate, explicit choice);
+  - unclear insertion targets are refused.
+- **Revert** undoes Studio's own declarations when a later change shares the same line, and removes empty rules Studio created.
+- **Winning-declaration check:** before an edit is kept, the browser confirms the exact declaration Studio will change really decides the element's value. Stale values, changed priority, breakpoints and hover states are refused, with the reason shown.
+- **Tests:**
+  - `tidy-css.test.ts` (11 tests);
+  - confirmation unit tests;
+  - `tests/e2e/confirm.test.ts` (9 real-browser tests), now part of `npm run test:e2e`.
+- **Real-site rerun** on a fresh copy: G1 to G12, the everyday requests and two revert scenarios all passed (TESTING.md, MERGE-REPORT.md).
+
 ## 0.3.0 (30 Nov 2026), response to the reviewer's "do not merge yet", not released
 
 - **Which CSS applies, in real Astro sites** (D-023):

@@ -229,3 +229,28 @@ Findings appear on screen and in logs, so they never repeat matched values. Quot
 **Limits that remain:** sibling combinators, structural pseudo-classes (`:nth-child`), nested CSS, `@layer`/`@supports`/`@container`, styles inside React components, shared workspace components outside the project root, and SCSS. All of these lead to refusal rather than a guess.
 
 **Approval:** awaiting the owner, together with the independent review of this change.
+
+## D-024 Tidy CSS and a winning-declaration check (merge conditions)
+
+**Why:** the reviewer's merge conditions on `cf396ef`/`a2def0d`. Most new editing opportunities added a declaration or a rule, so Studio must not leave messy CSS. Matching rules in the browser is not the same as confirming which declaration wins.
+
+**Decisions** (details in ARCHITECTURE):
+1. **Insertion targets.** The narrowest existing rule that names the element comes first. A new narrow rule is created only when none exists. A rule that also reaches the other copies of a looped element is a separate, explicit "shared" choice, never the default. Unclear targets are refused: two equally good rules, or no stylesheet loaded on every page that shows the element.
+2. **Tidiness.**
+   - The stylesheet's own layout is followed (one-line rules stay one-line).
+   - Several new declarations for one rule become one rule, and repeated edits change the same declaration.
+   - Exact token values are written as `var(--token)`.
+   - Unrelated CSS is never touched.
+   - There is no separate clean-up engine. Each change records what it did, so revert can undo it precisely.
+3. **Revert.**
+   - Line-based when possible.
+   - Otherwise it undoes Studio's own operations exactly, or refuses with the line-based reason.
+   - It removes rules and `@media` blocks Studio created once the revert leaves them empty.
+4. **Winning-declaration check.**
+   - The browser confirms that the exact planned declaration decides the clicked element's value at the current width.
+   - The proposal must carry that confirmation for the same target and file contents.
+   - Incomplete observations are refused.
+   - Rules that match only because of hover or focus are compared as states, as the source analysis does. If the element is hovered when the check runs, Studio refuses and says to move the pointer away.
+   - No source check was relaxed.
+
+**Approval:** awaiting independent review and the owner.

@@ -170,6 +170,8 @@ Run through Studio's real interface, with the owner's authorisation, on an isola
 
 Environment as above (Linux x64, Node 22.23.5, Chromium 158, viewports as listed). Windows: NOT RUN.
 
+`2ba0b3d` then changed names inside two tests (no code change), and `npm test` was rerun on it: **63 pass, 0 fail**.
+
 **Regression tests for each change:**
 
 | Change | Test |

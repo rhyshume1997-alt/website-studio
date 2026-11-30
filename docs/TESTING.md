@@ -1,12 +1,13 @@
 # Testing
 
-Every result here was produced by actually running the command shown. Anything not run is listed under **NOT RUN** with the reason. Evidence (suite outputs, result files, diffs, screenshots) is in [`docs/evidence/d7d502f/`](evidence/d7d502f/). Earlier runs are kept in `docs/evidence/fc3070c/` for history.
+Every result here was produced by actually running the command shown. Anything not run is listed under **NOT RUN** with the reason. The latest full run is on `cf396ef`: [`docs/evidence/cf396ef/`](evidence/cf396ef/), described in "Code commit `cf396ef`" below. The reviewed run is in [`docs/evidence/d7d502f/`](evidence/d7d502f/). Earlier runs are kept in `docs/evidence/fc3070c/` and `docs/evidence/afaf46d/` for history.
 
 Phase 0 acceptance and Phase 1 acceptance are reported separately below.
 
 **Review status (30 Nov 2026):**
 - **Phase 0:** ACCEPTED by the second independent review (app commit `d7d502f`).
 - **Phase 1:** ACCEPTED WITH CONDITIONS. Windows testing, the owner's own review of the interface, and wider real-site compatibility are still outstanding.
+- **Real-site trial (30 Nov 2026):** the reviewer said "do not merge yet" because two checks (G5, G6) were refused. After the changes in D-023, a rerun on a fresh copy passed all 12 checks (trial 3, below). This still needs independent review and the owner's approval before merging.
 
 The real-site trial is summarised at the end.
 
@@ -108,7 +109,7 @@ What the end-to-end suite demonstrates on `d7d502f` (`tests/e2e/ui.test.ts`):
 | Firefox and WebKit | Only Chromium is installed; the target is Chrome or Edge |
 | Real file locks held by another program | Simulated in unit tests only; real Windows locks are check W5 in WINDOWS-TESTING.md |
 | Real touch input, physical devices, reduced-motion mode | Not in Phase 0 or 1 scope |
-| Other real client sites | Only the one authorised trial below has been run |
+| Other real client sites | Only one authorised site has been tried (three trials, below) |
 | Library milestone tests (prompts, components, insertion) | Phase 2+ |
 | Long sessions, several projects at once, large sites | Not tested |
 | Manual visual review by a person | I reviewed the screenshots; the owner's review is still needed |
@@ -153,4 +154,88 @@ Run through Studio's real interface, with the owner's authorisation, on an isola
 - no client material went into this repository.
 
 **Read-only sweep of the copy:** colour, background and radius were editable on 0 of 159 elements, padding on 4, and font size on 41. The causes and the next priorities are in DECISIONS D-021.
+
+## Code commit `cf396ef`: full re-run
+
+`cf396ef` contains the D-023 changes (code in `ad8c495` and `f0d5141`) and their documents. Every suite was run on it with a clean tree. Outputs are in [`docs/evidence/cf396ef/`](evidence/cf396ef/); each result file records commit `cf396efc3a8aee2cba75f36ef3b8da74c4fe14fc` with 0 uncommitted files.
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run licences`, `npm run build:ui` | Pass (no dependency changes) |
+| `npm test` (unit) | **63 pass, 0 fail** (45 before; new: `selectors.test.ts`, `matching.test.ts`, and two impact tests) |
+| `npm run test:phase0` | **16 pass, 0 fail** |
+| `npm run test:e2e` | **6 pass, 0 fail** (new: browser confirmation, and loop copies) |
+| `npm run test:isolation` | **4 pass, 0 fail** |
+| `npm run test:platform` | **6 pass, 0 fail** |
+
+Environment as above (Linux x64, Node 22.23.5, Chromium 158, viewports as listed). Windows: NOT RUN.
+
+**Regression tests for each change:**
+
+| Change | Test |
+| --- | --- |
+| Attribute selectors, `:not`/`:is`/`:where`/`:empty`, combinators, specificity | `selectors.test.ts` (6 tests); `matching.test.ts` "layout: attribute selectors on layout elements" |
+| Class lists from loops and expressions | `selectors.test.ts` "class variants"; `matching.test.ts` "loop classes" (2 tests); `impact.test.ts` "class written as a literal expression" and "class comes from a variable" (still refused) |
+| Layout and component context | `matching.test.ts` "layout: main h1", "components: ... refused if usages differ" |
+| Browser confirmation | `matching.test.ts` (agreement, extra rule, missing rule, inline style, malformed input); e2e "browser confirmation" (a rule added by a script makes Studio refuse) |
+| New rules, never inline | `matching.test.ts` "new rule" (3 tests) |
+| Variant versus palette token | `matching.test.ts` "variant level"; `impact.test.ts` "duplicate token definitions" |
+| Check and preview the clicked loop copy | e2e "loop copies". It fails without the fix (run with the fix set aside: 2 failures, including this test). |
+
+**Test reliability:** while adding the e2e tests, three test-script timing faults (waiting for the wrong signal) made two tests fail intermittently. They were fixed in the tests, and the suite then passed 5 runs in a row before the recorded run. A real issue also showed up: if the preview can't answer while it is reloading, Studio used to fall back to source-only analysis. Now it asks again, and if the browser still can't confirm, style edits are not offered.
+
+## Real-site trials 2 and 3 (30 Nov 2026, same site, fresh copies)
+
+Same site, commit, authorisation, sanitisation and OS-level isolation as the first trial. Each trial used a new export of the same commit; the exports were byte-identical. The site, its source, screenshots and detailed evidence are kept privately by the owner, and only generic results are recorded here.
+
+**Trial 2 (diagnostic, code `ad8c495`):** 12 of 13 checks passed. G6 failed. The save was correct, but Studio's check after reload looked at a different copy of a button generated by a loop. That bug was fixed in `f0d5141`, and an e2e test was added.
+
+**Trial 3 (code `f0d5141`, fresh copy):**
+
+| # | Check | Result |
+| --- | --- | --- |
+| G1 | Import and render | PASS |
+| G2 | Click a real heading; exact source | PASS |
+| G3 | Heading font (token); font confirmed loaded | PASS |
+| G4 | Heading size; diff inspected | PASS |
+| G5 | Brand colour with impact review | **PASS**. The palette token was changed after Studio listed 14 rules (including 3 tokens built from it), 5 known elements and what it couldn't determine. Verified after reload. |
+| G6 | Real hero button: padding, colour and radius; action intact | **PASS**. The button is generated by a loop. Padding and radius were changed on the shared button rule. Background was changed for this button variant only, not the palette. The other hero button was unchanged in the preview and after saving. All three were verified on the edited copy. The button's link still works. |
+| G7 | Mobile-only typography | PASS |
+| G8 | Reject; hashes unchanged | PASS |
+| G9 | Restart; change persists | PASS |
+| G10 | Outside edit refused and kept | PASS |
+| G11 | Revert keeps unrelated changes (including G5, G6 and the everyday edits below) | PASS |
+| G12 | Build; functions intact; no Studio code | PASS: 0 Studio markers; the site's own unit tests pass as at baseline; routes and functions identical to baseline; every style difference is an approved change |
+
+**Everyday requests on the same site:** all PASS, each approved and verified in the browser.
+
+| Request | Check |
+| --- | --- |
+| Make that heading smaller | E1 |
+| Make this button more rounded | G6 |
+| Change this green to something softer | G5 |
+| Make the button wider | G6. At phone widths an existing mobile rule keeps the side padding, and Studio showed "Overridden at". |
+| Reduce this gap on mobile | E5. Only at 390 px and below; desktop unchanged. |
+| Change this heading's font | G3 |
+
+**Editing coverage, the same 159 source elements as the first trial** (read-only analysis of an unchanged copy; "before" is `7b7a319`, "after" is `f0d5141`):
+
+| Property | Before | After | At an existing declaration or token | By a new rule or added declaration (shown in the diff) |
+| --- | --- | --- | --- | --- |
+| Text colour | 0 | **156** | 46 | 110 |
+| Background | 0 | **154** | 28 | 126 |
+| Corner radius | 0 | **155** | 12 | 143 |
+| Padding | 4 | **155** | 41 | 114 |
+| Font size | 41 | **157** | 52 | 105 |
+
+**With browser confirmation** (what the interface offers): every item in the element list was clicked on 6 pages, 520 rendered elements in all. Editable: colour 514, background 506, radius 514, padding 514, font size 518. The browser's report and the source analysis disagreed on **0** of them.
+
+**Still refused:**
+- elements with no class, id or classed parent in the same file (Studio won't use inline styles);
+- rules whose selectors depend on attributes set by code.
+
+**Also verified:**
+- the original repository was unchanged (all remote refs identical; the reference clone has no changes);
+- the network was off at the OS level, and there were no outside requests from Studio, the dev server or the preview;
+- no client material is in this repository.
 

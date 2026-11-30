@@ -9,6 +9,8 @@
 - **Browser confirmation:** the preview reports the rules the browser really applies to the selected copy. Studio refuses a property if the browser and the source analysis disagree.
 - **New rules:** when nothing sets a property, Studio offers to add it to the element's rule or create one, shown in the diff. Never inline styles.
 - **Edit levels:** change the whole palette token, one variant's value, or just the rule. Token first stays the default.
+- **Check after reload** now checks the exact copy of a looped element that was edited. Temporary previews only change the copies a rule really reaches.
+- **Real-site rerun:** all 12 checks passed on a fresh copy, including the brand colour and a real hero button. Coverage and details are in TESTING.md.
 - **Tests:** new unit tests for selectors, loops, layouts, components, browser confirmation, new rules and variant edits. A new end-to-end test checks the browser observation is sent and that a script-added rule makes Studio refuse.
 
 ## 0.2.1 (30 Nov 2026), not released

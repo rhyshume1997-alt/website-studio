@@ -1,0 +1,38 @@
+
+> website-studio@0.1.0 test:isolation
+> node --test --test-timeout=300000 --test-concurrency=1 tests/isolation/isolation.test.ts
+
+TAP version 13
+# Subtest: a copy with an .env file cannot be approved; the safety scan explains why
+ok 1 - a copy with an .env file cannot be approved; the safety scan explains why
+  ---
+  duration_ms: 148.691895
+  type: 'test'
+  ...
+# Subtest: without the .env file: warnings must be acknowledged as an exact list before approval
+ok 2 - without the .env file: warnings must be acknowledged as an exact list before approval
+  ---
+  duration_ms: 21.622973
+  type: 'test'
+  ...
+# Subtest: outside requests from the preview are blocked by the browser and reported; server-side fetch blocked by the network guard
+ok 3 - outside requests from the preview are blocked by the browser and reported; server-side fetch blocked by the network guard
+  ---
+  duration_ms: 7980.800406
+  type: 'test'
+  ...
+# Subtest: re-checked before every start: a new .env file blocks start; new warnings need re-approval
+ok 4 - re-checked before every start: a new .env file blocks start; new warnings need re-approval
+  ---
+  duration_ms: 4780.998045
+  type: 'test'
+  ...
+1..4
+# tests 4
+# suites 0
+# pass 4
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 14130.093368

@@ -203,7 +203,7 @@ Owner's decision (29 Nov 2026, repository now public): **leave git history as it
 6. **Shared workspace components** outside the app folder stay unsupported until a workspace-aware project root is designed.
 7. **React island internals** need an agent, as now.
 
-**Approval:** priorities await the owner.
+**Approval:** priorities await the owner. Priorities 1 to 5 were addressed in D-023; 6 and 7 remain.
 
 ## D-022 Safety-check findings are redacted
 

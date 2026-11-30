@@ -57,7 +57,7 @@ Positions from `compiler-rs` are UTF-16 offsets, verified with curly apostrophes
 **What Studio knows about the element** (`astro-source.ts`, from source only):
 
 - tag, `id`, and every attribute written as a fixed value; attributes set by code are marked as unknown;
-- the class list. Class lists built from literals, template literals, `? :`, `&&`, `+` and `class:list` arrays or objects become a short list of possible class lists (variants), e.g. `` `btn${i === 0 ? '' : ' btn--ghost'}` `` gives `btn` or `btn btn--ghost`. A variable, function call or spread means "unknown";
+- the class list. Class lists built from literals, template literals, `? :`, `&&`, `+` and `class:list` arrays or objects become a short list of possible class lists (variants), e.g. `` `card${i === 0 ? '' : ' card--featured'}` `` gives `card` or `card card--featured`. A variable, function call or spread means "unknown";
 - whether it is empty (for `:empty`).
 
 **Where it sits** (`context.ts`). In Astro a page's markup is placed in a layout's `<slot />`, and a component's markup appears wherever the component is used. Studio follows both: a component usage leads to the matching slot (named or default) and the layout elements around it; the top of a component file leads to every place it is used. Each route to `<html>` is a chain of ancestors. If a chain can't be followed (a component from outside the project, no slot), it is marked incomplete.

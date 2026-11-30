@@ -47,10 +47,10 @@ test(':not, :is, :where and :empty', () => {
 
 test('combinators: descendant and child are followed; siblings are unknown; incomplete ancestry stays unknown', () => {
   const h = el('h1');
-  const main = el('main', { classes: ['page-head'] });
+  const main = el('main', { classes: ['intro'] });
   const body = el('body');
   const html = el('html');
-  assert.equal(m('.page-head h1', h, [main, body, html]), 'yes');
+  assert.equal(m('.intro h1', h, [main, body, html]), 'yes');
   assert.equal(m('body > main > h1', h, [main, body, html]), 'yes');
   assert.equal(m('body > h1', h, [main, body, html]), 'no');
   assert.equal(m('.other h1', h, [main, body, html]), 'no');

@@ -7,7 +7,7 @@ Client sites stay ordinary repositories. Studio writes nothing of its own into t
 **Status (30 Nov 2026):**
 - **Phase 0** (feasibility proof): accepted by independent review.
 - **Phase 1** (minimal UI shell): accepted with conditions. Still outstanding are Windows testing, the owner's own review of the interface, and wider real-site compatibility.
-- **First real-site trial:** run on an isolated copy of a real Astro 7.4.13 site. The workflow held up: 10 of 12 checks passed. The other two were refused safely, and that sets the next priorities (DECISIONS D-021).
+- **Real-site trials:** the first trial on an isolated copy of a real Astro 7.4.13 site passed 10 of 12 checks. The other two, a brand colour and a hero button, were refused safely. After the changes in DECISIONS D-023, a rerun on a fresh copy passed all 12. Editing coverage on the same 159 elements went from 0 to 154–156 for colour, background and radius, and from 4 to 155 for padding. The reviewer's verdict is still "do not merge yet" until this is independently reviewed and the owner approves.
 
 Results: [docs/TESTING.md](docs/TESTING.md). The master spec is [docs/MASTER-PROMPT.md](docs/MASTER-PROMPT.md); the approved plan is [docs/PHASE0-REPORT.md](docs/PHASE0-REPORT.md).
 
@@ -20,8 +20,10 @@ Results: [docs/TESTING.md](docs/TESTING.md). The master spec is [docs/MASTER-PRO
   - static text in `.astro`
   - a CSS token value
   - one CSS declaration on a known rule, for all sizes or "only up to N px"
+  - a new CSS rule for the element, when nothing sets the property yet
   - a plain string prop on a React island
-- Style edits go to the token first, then the component's `<style>` block, then a named CSS file. Never inline styles.
+- Style edits go to the token first, then the component's `<style>` block, then a named CSS file. Never inline styles. You can choose a narrower level: one variant's value (for example one button style) instead of the whole palette token, or just the rule.
+- Studio works out which CSS applies to an element from source. It follows attribute selectors, class lists built in loops, layouts and every place a component is used. The running browser then confirms the answer. If the two disagree, Studio refuses.
 - Temporary edits show in the preview only. You get undo, redo and a before/after view.
 - **Review diff**, then **Approve and write**. Studio refuses the write if the file changed underneath, writes atomically, reloads the preview and checks the computed values.
 - A change log that survives restarts, with **Revert** that removes only Studio's own change.

@@ -37,7 +37,7 @@ test('file and folder names with spaces and accents can be selected; unsafe char
 });
 
 test('wrapper config on another drive: no relative path exists, so Studio uses the fallback', () => {
-  assert.equal(configArgFor('D:\\Sites\\grow trial', 'C:\\Studio\\.studio-data\\run\\abc\\astro.studio.config.mjs', win32), null);
-  assert.equal(configArgFor('C:\\Sites\\grow trial', 'C:\\Studio\\.studio-data\\run\\abc\\astro.studio.config.mjs', win32), '..\\..\\Studio\\.studio-data\\run\\abc\\astro.studio.config.mjs');
+  assert.equal(configArgFor('D:\\Sites\\client trial', 'C:\\Studio\\.studio-data\\run\\abc\\astro.studio.config.mjs', win32), null);
+  assert.equal(configArgFor('C:\\Sites\\client trial', 'C:\\Studio\\.studio-data\\run\\abc\\astro.studio.config.mjs', win32), '..\\..\\Studio\\.studio-data\\run\\abc\\astro.studio.config.mjs');
   assert.equal(configArgFor('c:\\sites\\a', 'C:\\Studio\\w.mjs', win32), '..\\..\\Studio\\w.mjs', 'drive letter case does not matter');
 });

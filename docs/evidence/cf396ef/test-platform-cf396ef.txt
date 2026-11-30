@@ -1,0 +1,50 @@
+
+> website-studio@0.1.0 test:platform
+> node --test --test-timeout=300000 --test-concurrency=1 tests/platform/platform.test.ts
+
+TAP version 13
+# Subtest: a project folder with spaces and accents: approved, started, and an accented page file is selectable
+ok 1 - a project folder with spaces and accents: approved, started, and an accented page file is selectable
+  ---
+  duration_ms: 3923.992718
+  type: 'test'
+  ...
+# Subtest: CRLF files: edits and inserted blocks keep Windows line endings; diffs stay one line
+ok 2 - CRLF files: edits and inserted blocks keep Windows line endings; diffs stay one line
+  ---
+  duration_ms: 47.155689
+  type: 'test'
+  ...
+# Subtest: simultaneous saves to one file through the service: one saved, one refused, nothing mixed
+ok 3 - simultaneous saves to one file through the service: one saved, one refused, nothing mixed
+  ---
+  duration_ms: 117.329917
+  type: 'test'
+  ...
+# Subtest: an outside edit between review and approval: refused, outside edit kept
+ok 4 - an outside edit between review and approval: refused, outside edit kept
+  ---
+  duration_ms: 30.132475
+  type: 'test'
+  ...
+# Subtest: emergency stop ends the dev server; it can be started again
+ok 5 - emergency stop ends the dev server; it can be started again
+  ---
+  duration_ms: 4859.223865
+  type: 'test'
+  ...
+# Subtest: a full Studio restart keeps projects and the change log; revert still works
+ok 6 - a full Studio restart keeps projects and the change log; revert still works
+  ---
+  duration_ms: 2431.238922
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 12875.205525

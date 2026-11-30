@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 (30 Nov 2026), response to the reviewer's "do not merge yet", not released
+
+- **Which CSS applies, in real Astro sites** (D-023):
+  - attribute selectors, `:not`, `:is`, `:where` and `:empty` are evaluated from source;
+  - class lists built in loops and expressions are followed;
+  - rules that depend on the layout, or on where a component is used, are matched through `<slot />` and every usage.
+- **Browser confirmation:** the preview reports the rules the browser really applies to the selected copy. Studio refuses a property if the browser and the source analysis disagree.
+- **New rules:** when nothing sets a property, Studio offers to add it to the element's rule or create one, shown in the diff. Never inline styles.
+- **Edit levels:** change the whole palette token, one variant's value, or just the rule. Token first stays the default.
+- **Tests:** new unit tests for selectors, loops, layouts, components, browser confirmation, new rules and variant edits. A new end-to-end test checks the browser observation is sent and that a script-added rule makes Studio refuse.
+
 ## 0.2.1 (30 Nov 2026), not released
 
 - **Safety-check privacy:** findings no longer repeat secret-looking values. Outside web addresses keep only the host name, with paths, form IDs and query strings removed. This also covers bare domains without `https://`; that gap was found while checking this round's evidence and is now unit-tested.

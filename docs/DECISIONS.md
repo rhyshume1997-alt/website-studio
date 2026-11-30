@@ -209,3 +209,23 @@ Owner's decision (29 Nov 2026, repository now public): **leave git history as it
 
 Findings appear on screen and in logs, so they never repeat matched values. Quoted or long values become `[redacted]`. Outside URLs, including bare domains followed by a path, keep only their host. Unit-tested with synthetic values.
 
+
+## D-023 Working out which CSS applies in real Astro sites
+
+**Why:** the first real-site trial (D-021) refused every colour, background and radius edit, and most padding edits, because Studio could not evaluate attribute selectors, loop-built class lists, or rules that depend on the layout. The reviewer asked for general Astro compatibility, not site-specific fixes, and for refusal to remain the answer whenever scope is still uncertain.
+
+**Decisions** (details in ARCHITECTURE, "Where a style value comes from"):
+
+1. **Attribute selectors and `:not`/`:is`/`:where`/`:empty` are evaluated** against what the source says about each element. Attributes set by code, spreads, and Astro's own attributes stay unknown.
+2. **Class lists built in expressions are followed** as a short list of possible class lists (at most 32). A rule counts for a looped element only if every possible class list agrees, unless the browser says which copy was selected.
+3. **Layouts and component usages are followed** to find an element's real ancestors. If a component is used in places where a rule would and wouldn't match, the rule is unknown and edits that depend on it are refused.
+4. **The browser confirms.** The preview reports the rules it really applies to the selected copy. If that differs from Studio's source answer for a property, the property is not editable. This is a second check, not a replacement: a rule the source can't see (for example one added by a script) makes Studio refuse.
+5. **New rules are allowed, with approval.** When nothing sets a property, Studio offers to add it to an existing rule for the element or to create a named rule (class, id, or classed parent plus tag), shown in the diff. Never inline styles.
+6. **Edit levels.** Token (whole palette), variant (one rule's custom property), rule, or new rule. The default stays token first. The user can pick a narrower level.
+7. **Changed expectations, on purpose:**
+   - A token with more than one definition was refused before. Now the definition that applies to the selected element is edited, and the others are listed as not changed. Editing a token by name, without an element, still needs exactly one definition.
+   - `class={"lede"}` (a literal in braces) was treated as computed. It is now read as the class `lede`. A class from a variable is still refused.
+
+**Limits that remain:** sibling combinators, structural pseudo-classes (`:nth-child`), nested CSS, `@layer`/`@supports`/`@container`, styles inside React components, shared workspace components outside the project root, and SCSS. All of these lead to refusal rather than a guess.
+
+**Approval:** awaiting the owner, together with the independent review of this change.

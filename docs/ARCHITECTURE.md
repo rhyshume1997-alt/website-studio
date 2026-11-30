@@ -48,19 +48,39 @@ Positions from `compiler-rs` are UTF-16 offsets, verified with curly apostrophes
 
 ## Where a style value comes from
 
-`src/core/styles.ts`. For a property on an element, Studio collects the stylesheets:
+`src/core/styles.ts`, `css.ts`, `context.ts` and `impact.ts`. For a property on an element, Studio collects the stylesheets:
 
-- every CSS file imported from any `.astro` frontmatter, in order
-- the element's own file's `<style>` blocks (scoped, or `is:global`)
+- every CSS file imported from any `.astro` frontmatter, in order;
+- the element's own file's `<style>` blocks (scoped, or `is:global`);
+- the `is:global` blocks of the layouts and components the element sits inside.
 
-It matches selectors against what is known statically: tag, `class` (literal), `id` and ancestors in the same file. Supported selectors are simple compounds plus descendant and child combinators. State pseudo-classes are listed separately; anything else is reported as "uncertain" rather than guessed. The winner is chosen by `!important`, then specificity (scoped rules +1 class, matching Astro's `[data-astro-cid]`), then order.
+**What Studio knows about the element** (`astro-source.ts`, from source only):
 
-Edit target, in the approved order:
+- tag, `id`, and every attribute written as a fixed value; attributes set by code are marked as unknown;
+- the class list. Class lists built from literals, template literals, `? :`, `&&`, `+` and `class:list` arrays or objects become a short list of possible class lists (variants), e.g. `` `btn${i === 0 ? '' : ' btn--ghost'}` `` gives `btn` or `btn btn--ghost`. A variable, function call or spread means "unknown";
+- whether it is empty (for `:empty`).
 
-1. If the winning value is exactly `var(--token)` and the token is defined in `:root` of a CSS file, the **token** is edited.
-2. Otherwise the winning declaration is edited in place: the **scoped `<style>` block** or the **named CSS file**. If the winner is a shorthand (e.g. `background` for `background-color`), a longhand is added right after it.
-3. If nothing sets the property, a declaration is added to the element's first-class rule in its scoped block (created if needed).
-4. Breakpoint overrides: the same selector inside `@media (max-width: Npx)` in the same stylesheet as the base rule, edited if it exists, else appended.
+**Where it sits** (`context.ts`). In Astro a page's markup is placed in a layout's `<slot />`, and a component's markup appears wherever the component is used. Studio follows both: a component usage leads to the matching slot (named or default) and the layout elements around it; the top of a component file leads to every place it is used. Each route to `<html>` is a chain of ancestors. If a chain can't be followed (a component from outside the project, no slot), it is marked incomplete.
+
+**Matching** (`css.ts`). Selectors are parsed into compounds and combinators. Supported: type, class, id, attribute selectors with every operator and the `i` flag, `:not`, `:is`, `:where`, `:empty`, `:root`, `:link`, descendant and child combinators. Each test gives yes, no, state (hover, focus, pseudo-elements) or unknown. Siblings (`+`, `~`), structural pseudo-classes, attributes Studio can't see, and missing ancestors give unknown. A rule matches a looped element only if every class-list variant agrees. Scoped rules only reach elements of their own component. Global rules must give the same answer on every chain; if they don't, the answer depends on where a component is used, which is unknown.
+
+The winner is chosen by `!important`, then specificity (`:where` counts zero; `:is`/`:not` take their most specific argument; scoped rules +1 class, matching Astro's `[data-astro-cid]`), then order. Studio refuses when an unknown rule might win, when two equal-priority rules sit in different stylesheets, or when the class list comes from code.
+
+**Browser confirmation.** When an element is selected, the bridge reports which stylesheet rules the browser really applies to that exact copy, per property, and its class list. Studio's own preview styles are skipped. The service:
+
+- uses the class list to pick the loop variant that was clicked (refusing if it isn't one Studio predicted);
+- compares the browser's rules (file and selector, Astro's scoping attributes removed) with its own answer for each property. Any difference, an inline `style` attribute, a rule inside `@supports`/`@layer`, or a stylesheet the browser can't read makes that property not editable, with the reason shown.
+
+The observation is untrusted input: the service checks its shape and size before using it.
+
+**Edit levels**, widest first. The first is the default (token first, as approved). The UI shows a choice when there is more than one.
+
+1. **Token:** the winning value is `var(--x)` and the definition that applies here is on `:root` in a CSS file. Changes everything that uses it. Other definitions of the same token (another selector, inside `@media`) are listed and left unchanged.
+2. **Variant:** the definition of `--x` that applies here is on another rule (e.g. `.card--featured { --card-bg: ... }`). Changes only that variant. The global palette is not changed. Chains of variables are followed (up to 5).
+3. **Rule:** the winning declaration in its scoped `<style>` block or named CSS file. If the winner is a shorthand, a longhand is added after it.
+4. **New rule:** nothing sets the property. Studio adds it to an existing rule with exactly the element's selector, or creates one. The selector is the element's first class, else its `id`, else the nearest classed parent in the same file plus the tag. It goes in the element's scoped `<style>` block if there is one, else the stylesheet its page or layout imports. The new rule is shown in the diff and its impact is listed like any rule edit.
+
+Breakpoint overrides use the same selector inside `@media (max-width: Npx)` in the same stylesheet as the base rule (or the new-rule location). The rule is edited if it exists, else appended.
 
 Never inline `style=""`.
 

@@ -256,6 +256,8 @@ All suites were run on `f6f2bc712eaf16d94de501e69a5fea7322b29b73` with a clean t
 
 Every result file records commit `f6f2bc712eaf16d94de501e69a5fea7322b29b73` with 0 uncommitted files.
 
+`ff579bb` adds this evidence and changes one code comment (a property name in an example). Typecheck and `npm test` were rerun on it with a clean tree: pass, **77 pass, 0 fail**.
+
 **A failed run, recorded:** the first evidence run, on `271c2bd`, had 1 e2e failure: the new hover test. After Studio correctly refused, the test clicked "Dismiss", which moved focus out of the value box. That re-committed the refused value, and the test then waited for a notice that never cleared. The test was fixed in `f6f2bc7` (it retries in the same box), and passed 3 runs in a row before the full run above. No Studio code changed.
 
 Environment: Linux x64, Node 22.23.5, Chromium 158 via Playwright 1.63.0 (headless). Viewports: unit n/a; Phase 0, isolation and platform as above; e2e 1600×1000 with the preview at 1440, and 390 where stated. Windows: NOT RUN.

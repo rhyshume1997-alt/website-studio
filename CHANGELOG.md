@@ -2,6 +2,20 @@
 
 ## Phase 2 (in progress, not released)
 
+### P2-2 Prompt variables and context (branch `ag/p2-2-variables-context`, Checkpoint A)
+
+- **Variable engine & context extractor (`src/core/prompt-vars.ts`):**
+  - strict single-pass `{{UPPER_SNAKE_CASE}}` syntax with `{{!NAME}}` literal escaping; preserves code braces, `${...}`, `{{lowercase}}`, `{{ spaced }}` and prototype probes verbatim (no `eval`, no template engine, no recursive expansion);
+  - active-project context extraction: `CLIENT_NAME`, `FRAMEWORK`, `BUSINESS_TYPE`, `WEBSITE_URL`, `REPOSITORY`, CSS `:root` colour tokens (`BRAND_COLOURS`), typography tokens and `@font-face` rules (`FONT_SYSTEM`), bounded `APPROVED_REQUIREMENTS` excerpt, and `TEST_RESULTS`;
+  - selected-element context extraction (re-derived from disk): `SELECTED_ELEMENT`, bounded `SOURCE_CODE` excerpt, `VIEWPORT` and local `SCREENSHOT_REFERENCE`;
+  - secret refusal on variable values (`400 secret_refused`, reusing safety-scan patterns, never repeating the matched value);
+  - explicit review gate enforced in both UI and service (`POST /api/prompts/:id/copy-record`) for every bounded excerpt and the exact outgoing prompt;
+  - metadata-only context manifests recorded in `library/manifests.jsonl` (IDs, revision, sources and SHA-256 hashes only — never bodies or filled values);
+  - switching projects immediately clears selection, excerpts, manual values and review acknowledgements.
+- **Interface (`ui/src/PromptFillPane.tsx`):**
+  - **Use & fill** tab in the Prompt Library, **Use with prompt** shortcut in the Editor inspector, project context settings modal, live exact outgoing prompt preview, per-excerpt review cards and copy manifest history.
+- **Tests:** `tests/unit/prompt-vars.test.ts` (L3, L4, L16, L18, L19) and P2-2 real-browser E2E in `tests/e2e/prompts.test.ts` (L3, L4, L17, L18).
+
 ### P2-1 Prompt library (branch `ag/p2-1-prompt-library`)
 
 - **Plain-file prompt library (`src/core/prompt-library.ts`):**

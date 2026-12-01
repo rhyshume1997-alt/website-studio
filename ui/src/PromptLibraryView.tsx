@@ -3,6 +3,7 @@
 // categories, tags, favourites, duplication, Markdown import/export, project scope, and backup/restore.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, ApiError } from './api.ts';
+import { PromptFillPane } from './PromptFillPane.tsx';
 import type {
   PromptRecord,
   PromptVariableSpec,
@@ -12,6 +13,7 @@ import type {
   CollectionExportResult,
   VariableSource,
 } from '../../src/core/prompt-library.ts';
+import type { ProjectContextMeta, SelectionContextInput } from '../../src/core/prompt-vars.ts';
 
 const CATEGORIES = [
   'Creative Direction',
@@ -63,6 +65,9 @@ const VAR_SOURCES: { value: VariableSource; label: string }[] = [
 export interface PromptLibraryViewProps {
   projectId: string;
   projectName: string | null;
+  projectContext: ProjectContextMeta | null;
+  selectionContext: SelectionContextInput | null;
+  onProjectUpdated: () => Promise<unknown>;
   onNotice: (n: { kind: 'ok' | 'error' | 'info'; text: string } | null) => void;
 }
 
@@ -75,7 +80,7 @@ interface LibraryInfo {
   tags: string[];
 }
 
-type PromptTab = 'edit' | 'compare' | 'metadata';
+type PromptTab = 'use' | 'edit' | 'compare' | 'metadata';
 
 function downloadTextFile(filename: string, content: string, mime = 'text/markdown;charset=utf-8') {
   const blob = new Blob([content], { type: mime });
@@ -101,12 +106,39 @@ function detectVarsClient(body: string): string[] {
   return out;
 }
 
+function defaultSourceClient(name: string): VariableSource {
+  switch (name) {
+    case 'CLIENT_NAME':
+    case 'PROJECT_NAME': return 'project.name';
+    case 'BUSINESS_TYPE': return 'project.businessType';
+    case 'WEBSITE_URL': return 'project.websiteUrl';
+    case 'REPOSITORY': return 'project.repository';
+    case 'FRAMEWORK': return 'project.framework';
+    case 'BRAND_COLOURS': return 'project.brandColours';
+    case 'FONT_SYSTEM': return 'project.fontSystem';
+    case 'APPROVED_REQUIREMENTS': return 'project.approvedRequirements';
+    case 'SELECTED_ELEMENT': return 'selection.element';
+    case 'SOURCE_CODE': return 'selection.sourceCode';
+    case 'VIEWPORT': return 'selection.viewport';
+    case 'SCREENSHOT_REFERENCE': return 'selection.screenshotReference';
+    case 'TEST_RESULTS': return 'project.testResults';
+    default: return 'manual';
+  }
+}
+
 function scopeLabel(scope: PromptScope, projectName: string | null): string {
   if (scope.kind === 'global') return 'Global';
   return projectName ? `Project: ${projectName}` : `Project (${scope.projectId})`;
 }
 
-export function PromptLibraryView({ projectId, projectName, onNotice }: PromptLibraryViewProps) {
+export function PromptLibraryView({
+  projectId,
+  projectName,
+  projectContext,
+  selectionContext,
+  onProjectUpdated,
+  onNotice,
+}: PromptLibraryViewProps) {
   const [info, setInfo] = useState<LibraryInfo | null>(null);
   const [prompts, setPrompts] = useState<PromptRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -430,7 +462,7 @@ export function PromptLibraryView({ projectId, projectName, onNotice }: PromptLi
       const existing = new Set(prev.map((v) => v.name));
       const added: PromptVariableSpec[] = names
         .filter((n) => !existing.has(n))
-        .map((name) => ({ name, required: false, description: '', defaultSource: 'manual' }));
+        .map((name) => ({ name, required: false, description: '', defaultSource: defaultSourceClient(name) }));
       return [...prev, ...added];
     });
   };
@@ -613,6 +645,7 @@ export function PromptLibraryView({ projectId, projectName, onNotice }: PromptLi
 
             <div className="tabs" role="tablist" aria-label="Prompt views">
               <button type="button" role="tab" aria-selected={subTab === 'edit'} onClick={() => setSubTab('edit')}>Edit</button>
+              <button type="button" role="tab" aria-selected={subTab === 'use'} onClick={() => setSubTab('use')}>Use &amp; fill</button>
               <button type="button" role="tab" aria-selected={subTab === 'compare'} onClick={() => setSubTab('compare')}>
                 Compare revisions ({activePrompt.revisions.length})
               </button>
@@ -622,6 +655,19 @@ export function PromptLibraryView({ projectId, projectName, onNotice }: PromptLi
             </div>
 
             <div className="prompt-body-area">
+              {subTab === 'use' && (
+                <PromptFillPane
+                  key={`${projectId}-${activePrompt.id}-${viewRevision}`}
+                  prompt={activePrompt}
+                  revision={viewRevision}
+                  projectId={projectId}
+                  projectName={projectName}
+                  projectContext={projectContext}
+                  selectionContext={selectionContext}
+                  onProjectUpdated={onProjectUpdated}
+                  onNotice={onNotice}
+                />
+              )}
               {subTab === 'edit' && (
                 <div className="prompt-editor-pane">
                   {viewingRevMeta?.state === 'approved' && (
@@ -945,7 +991,7 @@ function CreatePromptModal({
     setBusy(true);
     try {
       const scope: PromptScope = scopeKind === 'project' && projectId ? { kind: 'project', projectId } : { kind: 'global' };
-      const detected = detectVarsClient(body).map((n) => ({ name: n, required: false, description: '', defaultSource: 'manual' }));
+      const detected = detectVarsClient(body).map((n) => ({ name: n, required: false, description: '', defaultSource: defaultSourceClient(n) }));
       const r = await api.post<{ prompt: PromptRecord }>('/api/prompts', {
         projectId: projectId || undefined,
         name,

@@ -143,12 +143,12 @@ temporary edit (browser only) → propose (service, in memory) → diff shown �
 | `netguard.log` | Any blocked non-local connection from a dev server (empty in all test runs) |
 | `run/<id>/astro.studio.config.mjs` | Generated wrapper config |
 | `settings.json` | Studio settings (such as a custom library folder path) |
-| `library/` (or `--library-dir`) | Prompt library (`library.json`, `prompts/<id>/prompt.json`, `prompts/<id>/revisions/<n>.md`, `log.jsonl`). Configurable folder outside client projects and this repository. See [PROMPTS.md](PROMPTS.md) |
+| `library/` (or `--library-dir`) | Prompt library (`library.json`, `prompts/<id>/prompt.json`, `prompts/<id>/revisions/<n>.md`, `log.jsonl`, `manifests.jsonl`). Configurable folder outside client projects and this repository. See [PROMPTS.md](PROMPTS.md) |
 | `screenshots/` | Handoff screenshots |
 
 There is no database: search over the prompt library uses an in-memory index rebuilt from files on startup (DECISIONS D-006, D-026).
 
-## Interface (Phase 1 and P2-1)
+## Interface (Phase 1, P2-1 and P2-2)
 
 Only working panels are shown:
 
@@ -156,11 +156,11 @@ Only working panels are shown:
 - **Editor workspace:**
   - **Left:** pages, element tree (tagged elements only).
   - **Centre:** Browse/Edit (E), presets 320 to 1920 plus custom width, before/after, reload, the live iframe.
-  - **Right:** label and reason, file:line, Text, island props, "Applies to" (all sizes or up to the current width), Typography, Colour, Spacing, Layout. Each property shows its value source, the current computed value and what an edit would change. "Who uses --token?" lists elements on the page and rules in source. There's a read-only source excerpt and a handoff button.
+  - **Right:** label and reason, file:line, Text, island props, "Applies to" (all sizes or up to the current width), Typography, Colour, Spacing, Layout. Each property shows its value source, the current computed value and what an edit would change. "Who uses --token?" lists elements on the page and rules in source. There's a read-only source excerpt, a handoff button and a **Use with prompt** shortcut.
   - **Bottom:** Diff (temporary changes, undo/redo, review, approve), Change log (with check status and revert), Browser errors (including rejected messages), Dev server output.
-- **Prompts workspace (P2-1):**
+- **Prompts workspace (P2-1 and P2-2):**
   - **Left:** search, scope/favourite/category/tag/state filters, create, Markdown import, collection export, library location and backup/restore.
-  - **Main:** revision selector, immutable approved revisions, Markdown editor, line-by-line revision comparison, metadata and variable declarations, duplication and individual export.
+  - **Main:** revision selector, immutable approved revisions, Markdown editor, **Use & fill** variables workbench (active project CSS tokens, selected element and bounded source/requirements excerpts, secret refusal, explicit review checkboxes, exact outgoing prompt preview and metadata-only context manifests), line-by-line revision comparison, metadata and variable declarations, duplication and individual export.
 
 Not built yet: resizable panels, contrast warnings, Monaco, side-by-side devices, touch emulation and reduced-motion modes, git status, undo of saved changes other than revert.
 

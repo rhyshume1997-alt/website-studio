@@ -178,3 +178,22 @@ pre.logs { margin: 0; white-space: pre-wrap; }
 .collection-pick-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer; }
 .collection-pick-row:hover { background: var(--panel-2); }
 
+/* P2-2 Variables & context fill pane */
+.fill-pane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.fill-context-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+.fill-columns { flex: 1; display: grid; grid-template-columns: minmax(300px, 1fr) minmax(360px, 1.35fr); gap: 12px; padding: 10px 12px; min-height: 0; overflow: auto; }
+.fill-vars-col, .fill-preview-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.var-card { border: 1px solid var(--line); border-radius: 4px; padding: 8px; display: flex; flex-direction: column; gap: 5px; background: var(--panel); }
+.var-card-missing { border-color: var(--err); background: color-mix(in srgb, var(--err) 5%, var(--panel)); }
+.var-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.var-card input, .var-card textarea { width: 100%; }
+.excerpt-review-list { border: 1px solid var(--line); border-radius: 4px; padding: 8px; background: var(--panel-2); display: flex; flex-direction: column; gap: 8px; }
+.excerpt-card { border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; }
+.excerpt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+.excerpt-code { max-height: 150px; font-size: 11px; }
+.outgoing-preview { width: 100%; min-height: 220px; padding: 10px; line-height: 1.5; background: var(--panel-2); resize: vertical; }
+.manifest-box { padding: 6px 10px; border: 1px solid var(--ok); border-radius: 4px; background: var(--add-bg); font-size: 12px; }
+.manifest-history { border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; background: var(--panel-2); }
+.manifest-history summary { cursor: pointer; font-weight: 600; font-size: 12px; }
+
+

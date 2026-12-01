@@ -9,7 +9,9 @@ import { PromptLibraryView } from './PromptLibraryView.tsx';
 import type { Inspection, ResolvedProp, EditLevel } from '../../src/core/styles.ts';
 import type { Impact } from '../../src/core/impact.ts';
 
-interface Project { id: string; name: string; root: string; astroVersion: string; approvedCommand: string; approvedAt: string }
+import type { ProjectContextMeta, SelectionContextInput } from '../../src/core/prompt-vars.ts';
+
+interface Project { id: string; name: string; root: string; astroVersion: string; approvedCommand: string; approvedAt: string; context?: ProjectContextMeta }
 interface DevState { status: string; previewOrigin: string | null; nonce: string | null; command: string | null; exitCode: number | null }
 interface ProposalView { id: string; file: string; diff: string; linesAdded: number; linesRemoved: number; summaries: string[]; kind: 'edit' | 'revert'; revertOf: string | null; impacts: Impact[] }
 interface ChangeView { id: string; time: string; kind: string; file: string; summaries: string[]; revertOf: string | null; status: string; statusDetail: string; verification?: { ok: boolean; time: string; detail: string } }
@@ -115,8 +117,10 @@ export function App() {
   }, [loadProjects]);
 
   useEffect(() => {
+    setSelected(null); setInspection(null); setExcerpt(null); setTokenInfo(null); setProposals([]); setTree([]);
+    selectedPathRef.current = null; observedRef.current = null;
+    edits.clear(); setEditsVersion((v) => v + 1);
     if (!projectId) return;
-    setSelected(null); setInspection(null); setProposals([]); setTree([]); edits.clear(); setEditsVersion((v) => v + 1);
     void api.get<DevState>(`/api/projects/${projectId}/dev`).then(setDev);
     void api.get<{ pages: { route: string; file: string }[] }>(`/api/projects/${projectId}/pages`).then((r) => setPages(r.pages));
     void refreshChanges();
@@ -480,9 +484,12 @@ export function App() {
             {inspection && <p className="reason">{inspection.labelReason}</p>}
             {inspectError && <p className="error-text">{inspectError}</p>}
             {inspection && !inspection.island && unconfirmed && <p className="error-text">The preview did not confirm which styles apply to this element (it may have been reloading), so style edits are not offered. Select the element again.</p>}
-            {(!inspection || inspection.label === 'shared' || inspection.label === 'read only' || inspection.label === 'needs agent') && (
-              <button type="button" onClick={() => setHandoff({ open: true, request: '', markdown: '', busy: false })}>Copy handoff for an agent</button>
-            )}
+            <div className="row-actions">
+              {(!inspection || inspection.label === 'shared' || inspection.label === 'read only' || inspection.label === 'needs agent') && (
+                <button type="button" onClick={() => setHandoff({ open: true, request: '', markdown: '', busy: false })}>Copy handoff for an agent</button>
+              )}
+              <button type="button" onClick={() => setWorkspace('prompts')} title="Fill a prompt using this selected element and source excerpt">Use with prompt</button>
+            </div>
 
             {inspection && (
               <section className="group">
@@ -660,6 +667,14 @@ export function App() {
         <PromptLibraryView
           projectId={projectId}
           projectName={project?.name ?? null}
+          projectContext={project?.context ?? null}
+          selectionContext={projectId ? ({
+            id: selected?.id ?? null,
+            route,
+            viewport: { width, height: iframeRef.current?.clientHeight || 900 },
+            domSummary: selected ? { tag: selected.tag, text: selected.text, count: selected.count } : null,
+          } satisfies SelectionContextInput) : null}
+          onProjectUpdated={loadProjects}
           onNotice={setNotice}
         />
       )}

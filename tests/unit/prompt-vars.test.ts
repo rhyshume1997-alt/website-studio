@@ -7,6 +7,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { canonicalRoot } from '../../src/core/paths.ts';
 import { PromptLibrary } from '../../src/core/prompt-library.ts';
 import {
   extractProjectContext,
@@ -64,8 +65,9 @@ test('L3: variable syntax substitutes {{UPPER_SNAKE_CASE}} only, preserves code/
 // --------------------------------------------------------------------------- L3 + L18: project & selection context, bounded excerpts, missing required blocks copy
 test('L3 & L18: fills from fixture project CSS tokens, selected element and bounded requirements excerpt; missing required blocks copy', async () => {
   const work = tmpWork('ws-l3-');
-  const siteDir = join(work, 'site');
-  cpSync(join(FIX, 'src'), join(siteDir, 'src'), { recursive: true });
+  const siteDirRaw = join(work, 'site');
+  cpSync(join(FIX, 'src'), join(siteDirRaw, 'src'), { recursive: true });
+  const siteDir = canonicalRoot(siteDirRaw);
 
   // Create a 70-line synthetic approved requirements file to prove whole files are never attached.
   mkdirSync(join(siteDir, 'docs'), { recursive: true });

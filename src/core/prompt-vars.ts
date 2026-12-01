@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import postcss from 'postcss';
 import type { AtRule, Declaration, Rule } from 'postcss';
+import { canonicalRoot } from './paths.ts';
 import { ProjectFiles } from './project.ts';
 import { inspect } from './styles.ts';
 import { scanTextForSecrets } from './safety-scan.ts';
@@ -270,7 +271,7 @@ export function extractProjectContext(opts: {
   }
 
   const p = opts.project;
-  const files = new ProjectFiles(p.root);
+  const files = new ProjectFiles(canonicalRoot(p.root));
 
   values['project.name'] = p.name;
   values['project.framework'] = `Astro ${p.astroVersion}`;

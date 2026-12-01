@@ -13,9 +13,9 @@ const arg = (name: string) => { const i = args.indexOf(name); return i >= 0 ? ar
 const port = Number(arg('--port') ?? process.env.WS_PORT ?? 4317);
 const dataDir = resolve(arg('--data-dir') ?? process.env.WS_DATA_DIR ?? join(repoRoot, '.studio-data'));
 const libraryDirArg = arg('--library-dir') ?? process.env.WS_LIBRARY_DIR;
-const libraryDir = libraryDirArg ? resolve(libraryDirArg) : undefined;
+const libraryDir = libraryDirArg && libraryDirArg.trim() ? libraryDirArg.trim() : undefined;
 
-const studio = await startStudio({ port, dataDir, libraryDir, uiDir: join(repoRoot, 'ui', 'dist'), testAdapters: process.env.WS_TEST_ADAPTERS === '1' });
+const studio = await startStudio({ port, dataDir, libraryDir, repoRoot, uiDir: join(repoRoot, 'ui', 'dist'), testAdapters: process.env.WS_TEST_ADAPTERS === '1' });
 console.log('');
 console.log('Website Studio is running on this computer only.');
 console.log(`Open: ${studio.url}`);

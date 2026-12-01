@@ -5,8 +5,9 @@
 import '../../src/service/netguard.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { startStudio } from '../../src/service/server.ts';
@@ -15,6 +16,7 @@ const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const RUN = join(REPO, 'test-artifacts', `e2e-prompts-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 const PROJ_A = join(RUN, 'project-alpha');
 const PROJ_B = join(RUN, 'project-beta');
+const LIB_DIR = mkdtempSync(join(tmpdir(), 'ws-e2e-prompts-lib-'));
 const FIX = join(REPO, 'fixtures', 'astro-basic');
 process.env.WS_NETGUARD_LOG = join(RUN, 'netguard-service.log');
 
@@ -31,7 +33,7 @@ before(async () => {
   studio = await startStudio({
     port: 0,
     dataDir: join(RUN, 'studio-data'),
-    libraryDir: join(RUN, 'external-library'),
+    libraryDir: LIB_DIR,
     uiDir: join(REPO, 'ui', 'dist'),
   });
   browser = await chromium.launch();
@@ -43,6 +45,7 @@ before(async () => {
 after(async () => {
   await browser?.close();
   await studio?.close();
+  rmSync(LIB_DIR, { recursive: true, force: true });
 });
 
 test('P2-1 UI: standalone prompt library workflow, revisions, comparison, import/export, scope and theme', async () => {
@@ -154,10 +157,62 @@ test('P2-1 UI: standalone prompt library workflow, revisions, comparison, import
   await d2.getByRole('button', { name: 'Create prompt' }).click();
   await page.waitForFunction(() => document.querySelector('.prompt-head h3')?.textContent === 'Alpha Private Checklist');
 
+  // Verify changing a private project prompt to Global requires explicit confirmation checkbox.
+  await page.getByRole('tab', { name: /Metadata & variables/ }).click();
+  await page.getByLabel('Prompt scope').selectOption('global');
+  await page.waitForSelector('.prompt-banner-warn');
+  assert.equal(await page.getByRole('button', { name: 'Save metadata' }).isDisabled(), true, 'Save metadata stays disabled until global promotion is confirmed');
+  await page.getByLabel('Prompt scope').selectOption('project');
+
+  // Verify full-library backup modal requires privacy warning acknowledgement and defaults to empty-only restore.
+  await page.getByRole('button', { name: 'Library & backup' }).click();
+  const backupDlg = page.getByRole('dialog');
+  assert.match((await backupDlg.textContent()) ?? '', /Multi-project privacy warning/);
+  assert.equal(await backupDlg.getByRole('button', { name: 'Download full-library backup' }).isDisabled(), true);
+  assert.equal(await backupDlg.getByLabel('Restore mode').inputValue(), 'empty-only');
+  await backupDlg.getByRole('button', { name: 'Close' }).click();
+
   // Switch to Project Beta -> Alpha Private Checklist disappears from sidebar and active editor!
   await page.getByLabel('Project').selectOption(idB);
   await page.waitForFunction(() => !document.querySelector('.prompt-list')?.textContent?.includes('Alpha Private Checklist'));
   assert.equal(await page.locator('.prompt-head h3').count(), 0, 'project-scoped prompt closed on project switch');
+
+  // Real-browser async race test: delay Alpha's /api/prompts response until AFTER switching back to Beta.
+  let releaseAlphaList: (() => void) | null = null;
+  let alphaDelayedOnce = false;
+  await page.route('**/api/prompts*', async (route) => {
+    const reqUrl = route.request().url();
+    if (!alphaDelayedOnce && reqUrl.includes(`projectId=${idA}`)) {
+      alphaDelayedOnce = true;
+      const resp = await route.fetch();
+      const bodyText = await resp.text();
+      await new Promise<void>((r) => { releaseAlphaList = r; });
+      try {
+        await route.fulfill({ response: resp, body: bodyText });
+      } catch {
+        // Request was already aborted by client AbortController on project switch — expected and safe.
+      }
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.getByLabel('Project').selectOption(idA);
+  await page.waitForFunction(() => true);
+  // Wait briefly until the intercepted Alpha request is held in flight.
+  for (let i = 0; i < 40 && !releaseAlphaList; i++) await page.waitForTimeout(25);
+  assert.ok(releaseAlphaList, 'Alpha /api/prompts request was intercepted and held');
+
+  // Switch immediately to Project Beta while Alpha's response is still in flight.
+  await page.getByLabel('Project').selectOption(idB);
+  await page.waitForFunction(() => document.querySelectorAll('.prompt-list li').length === 3);
+
+  // Now release the delayed Alpha response and verify Beta's list stays completely uncontaminated!
+  releaseAlphaList!();
+  await page.waitForTimeout(150);
+  const betaListText = (await page.locator('.prompt-list').textContent()) ?? '';
+  assert.equal(betaListText.includes('Alpha Private Checklist'), false, 'Delayed Alpha list response must never contaminate Beta UI');
+  await page.unroute('**/api/prompts*');
 
   // Verify netguard log remained empty and zero browser console errors occurred.
   assert.equal(readFileSync(join(RUN, 'netguard-service.log'), 'utf8'), '');

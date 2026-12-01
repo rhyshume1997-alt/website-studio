@@ -1,7 +1,7 @@
 // Phase 2 Prompt Library workspace (P2-1).
 // Plain-file prompt storage, revisions with immutable approved versions, comparison, search,
 // categories, tags, favourites, duplication, Markdown import/export, project scope, and backup/restore.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api.ts';
 import { PromptFillPane } from './PromptFillPane.tsx';
 import type {
@@ -12,8 +12,15 @@ import type {
   LibraryBackup,
   CollectionExportResult,
   VariableSource,
+  RestoreMode,
+  RestoreConflictPolicy,
+  RestoreResult,
 } from '../../src/core/prompt-library.ts';
 import type { ProjectContextMeta, SelectionContextInput } from '../../src/core/prompt-vars.ts';
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError';
+}
 
 const CATEGORIES = [
   'Creative Direction',
@@ -183,6 +190,7 @@ export function PromptLibraryView({
   const [metaSources, setMetaSources] = useState('');
   const [metaNotes, setMetaNotes] = useState('');
   const [metaVars, setMetaVars] = useState<PromptVariableSpec[]>([]);
+  const [confirmGlobalPromote, setConfirmGlobalPromote] = useState(false);
 
   // Modals
   const [createOpen, setCreateOpen] = useState(false);
@@ -190,6 +198,19 @@ export function PromptLibraryView({
   const [exportColOpen, setExportColOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
   const [exportPreview, setExportPreview] = useState<{ filename: string; markdown: string; title: string } | null>(null);
+  const [exportCopyStatus, setExportCopyStatus] = useState<{ kind: 'ok' | 'manual'; text: string } | null>(null);
+
+  // Async race guards bound to the active project identity
+  const activeProjectRef = useRef(projectId);
+  activeProjectRef.current = projectId;
+  const listSeqRef = useRef(0);
+  const listAbortRef = useRef<AbortController | null>(null);
+  const openSeqRef = useRef(0);
+  const openAbortRef = useRef<AbortController | null>(null);
+  const revSeqRef = useRef(0);
+  const revAbortRef = useRef<AbortController | null>(null);
+  const compareSeqRef = useRef(0);
+  const compareAbortRef = useRef<AbortController | null>(null);
 
   const qs = useCallback((extra: Record<string, string | undefined> = {}) => {
     const sp = new URLSearchParams();
@@ -202,10 +223,15 @@ export function PromptLibraryView({
   }, [projectId]);
 
   const loadList = useCallback(async () => {
+    listAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    listAbortRef.current = ctrl;
+    const seq = ++listSeqRef.current;
+    const capturedProject = projectId;
     setLoadError('');
     try {
       const [infoRes, listRes] = await Promise.all([
-        api.get<LibraryInfo>(`/api/library/info${qs()}`),
+        api.get<LibraryInfo>(`/api/library/info${qs()}`, { signal: ctrl.signal }),
         api.get<{ prompts: PromptRecord[] }>(`/api/prompts${qs({
           q: q.trim() || undefined,
           scope: scopeFilter !== 'all' ? scopeFilter : undefined,
@@ -213,18 +239,22 @@ export function PromptLibraryView({
           category: categoryFilter || undefined,
           tag: tagFilter || undefined,
           state: stateFilter !== 'all' ? stateFilter : undefined,
-        })}`),
+        })}`, { signal: ctrl.signal }),
       ]);
+      if (seq !== listSeqRef.current || activeProjectRef.current !== capturedProject) return [];
       setInfo(infoRes);
       setPrompts(listRes.prompts);
       return listRes.prompts;
     } catch (e) {
+      if (isAbortError(e) || seq !== listSeqRef.current || activeProjectRef.current !== capturedProject) return [];
       setLoadError((e as Error).message);
       return [];
     } finally {
-      setLoading(false);
+      if (seq === listSeqRef.current && activeProjectRef.current === capturedProject) {
+        setLoading(false);
+      }
     }
-  }, [qs, q, scopeFilter, favOnly, categoryFilter, tagFilter, stateFilter]);
+  }, [projectId, qs, q, scopeFilter, favOnly, categoryFilter, tagFilter, stateFilter]);
 
   const syncMetaForm = useCallback((p: PromptRecord) => {
     setMetaName(p.name);
@@ -240,15 +270,24 @@ export function PromptLibraryView({
     setMetaSources(p.linkedSources.join(', '));
     setMetaNotes(p.notes);
     setMetaVars(p.variables.map((v) => ({ ...v })));
+    setConfirmGlobalPromote(false);
   }, []);
 
   const openPrompt = useCallback(async (id: string) => {
+    openAbortRef.current?.abort();
+    revAbortRef.current?.abort();
+    compareAbortRef.current?.abort();
+    const seq = ++openSeqRef.current;
+    const capturedProject = projectId;
     if (!id) {
       setActivePrompt(null);
       return;
     }
+    const ctrl = new AbortController();
+    openAbortRef.current = ctrl;
     try {
-      const r = await api.get<{ prompt: PromptRecord }>(`/api/prompts/${id}${qs()}`);
+      const r = await api.get<{ prompt: PromptRecord }>(`/api/prompts/${id}${qs()}`, { signal: ctrl.signal });
+      if (seq !== openSeqRef.current || activeProjectRef.current !== capturedProject) return;
       const p = r.prompt;
       setSelectedId(p.id);
       setActivePrompt(p);
@@ -264,57 +303,105 @@ export function PromptLibraryView({
       setComparison(null);
       setCompareError('');
     } catch (e) {
+      if (isAbortError(e) || seq !== openSeqRef.current || activeProjectRef.current !== capturedProject) return;
       if (e instanceof ApiError && (e.status === 403 || e.status === 404)) {
         setSelectedId('');
         setActivePrompt(null);
       }
       onNotice({ kind: 'error', text: (e as Error).message });
     }
-  }, [qs, syncMetaForm, onNotice]);
+  }, [projectId, qs, syncMetaForm, onNotice]);
 
-  // Reload whenever filters or projectId change; clear project-scoped active prompt on project switch.
+  // Immediately invalidate all in-flight prompt requests whenever the active project changes.
   useEffect(() => {
-    setSelectedId((prev) => {
-      if (activePrompt && activePrompt.scope.kind === 'project' && activePrompt.scope.projectId !== projectId) {
-        setActivePrompt(null);
-        return '';
+    listAbortRef.current?.abort();
+    openAbortRef.current?.abort();
+    revAbortRef.current?.abort();
+    compareAbortRef.current?.abort();
+    listSeqRef.current++;
+    openSeqRef.current++;
+    revSeqRef.current++;
+    compareSeqRef.current++;
+    setLoading(true);
+    setPrompts([]);
+    setComparison(null);
+    setCompareError('');
+    setActivePrompt((cur) => {
+      if (cur && cur.scope.kind === 'project' && cur.scope.projectId !== projectId) {
+        setSelectedId('');
+        return null;
       }
-      return prev;
+      return cur;
     });
+  }, [projectId]);
+
+  // Reload list whenever filters or projectId change.
+  useEffect(() => {
     void loadList();
-  }, [projectId, loadList]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loadList]);
+
+  // Abort any in-flight requests on unmount.
+  useEffect(() => () => {
+    listAbortRef.current?.abort();
+    openAbortRef.current?.abort();
+    revAbortRef.current?.abort();
+    compareAbortRef.current?.abort();
+  }, []);
 
   // Load selected revision when user switches revision dropdown
   const selectRevision = async (revNum: number) => {
     if (!activePrompt) return;
+    revAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    revAbortRef.current = ctrl;
+    const seq = ++revSeqRef.current;
+    const capturedProject = projectId;
     setViewRevision(revNum);
     try {
-      const r = await api.get<{ revision: { body: string; integrity: 'ok' | 'tampered' | 'missing'; integrityDetail: string | null } }>(`/api/prompts/${activePrompt.id}/revisions/${revNum}${qs()}`);
+      const r = await api.get<{ revision: { body: string; integrity: 'ok' | 'tampered' | 'missing'; integrityDetail: string | null } }>(
+        `/api/prompts/${activePrompt.id}/revisions/${revNum}${qs()}`,
+        { signal: ctrl.signal },
+      );
+      if (seq !== revSeqRef.current || activeProjectRef.current !== capturedProject) return;
       setViewBody(r.revision.body);
       setDraftBody(r.revision.body);
       setViewIntegrity({ status: r.revision.integrity, detail: r.revision.integrityDetail });
     } catch (e) {
+      if (isAbortError(e) || seq !== revSeqRef.current || activeProjectRef.current !== capturedProject) return;
       onNotice({ kind: 'error', text: (e as Error).message });
     }
   };
 
   // Load comparison when Compare tab active or revision selection changes
   useEffect(() => {
+    compareAbortRef.current?.abort();
     if (subTab !== 'compare' || !activePrompt) return;
     if (activePrompt.revisions.length < 2) {
       setComparison(null);
       setCompareError('');
       return;
     }
+    const ctrl = new AbortController();
+    compareAbortRef.current = ctrl;
+    const seq = ++compareSeqRef.current;
+    const capturedProject = projectId;
     setCompareError('');
     void api
-      .get<{ comparison: RevisionComparison }>(`/api/prompts/${activePrompt.id}/compare${qs({ from: String(compareFrom), to: String(compareTo) })}`)
-      .then((r) => setComparison(r.comparison))
+      .get<{ comparison: RevisionComparison }>(
+        `/api/prompts/${activePrompt.id}/compare${qs({ from: String(compareFrom), to: String(compareTo) })}`,
+        { signal: ctrl.signal },
+      )
+      .then((r) => {
+        if (seq !== compareSeqRef.current || activeProjectRef.current !== capturedProject) return;
+        setComparison(r.comparison);
+      })
       .catch((e) => {
+        if (isAbortError(e) || seq !== compareSeqRef.current || activeProjectRef.current !== capturedProject) return;
         setComparison(null);
         setCompareError((e as Error).message);
       });
-  }, [subTab, activePrompt, compareFrom, compareTo, qs]);
+    return () => ctrl.abort();
+  }, [subTab, activePrompt, compareFrom, compareTo, projectId, qs]);
 
   const currentRevMeta = useMemo(
     () => activePrompt?.revisions.find((r) => r.revision === activePrompt.currentRevision) ?? null,
@@ -324,6 +411,7 @@ export function PromptLibraryView({
     () => activePrompt?.revisions.find((r) => r.revision === viewRevision) ?? null,
     [activePrompt, viewRevision],
   );
+  const isPromotingToGlobal = Boolean(activePrompt && activePrompt.scope.kind === 'project' && metaScope === 'global');
 
   const toggleFavourite = async (p: PromptRecord) => {
     try {
@@ -348,6 +436,7 @@ export function PromptLibraryView({
         body: draftBody,
         revisionNote: revNote.trim() || undefined,
         expectedHash: activePrompt.metadataHash,
+        expectedRevisionHash: currentRevMeta?.sha256,
       });
       const updated = r.prompt;
       const createdNewRev = updated.currentRevision > activePrompt.currentRevision;
@@ -384,6 +473,7 @@ export function PromptLibraryView({
         projectId: projectId || undefined,
         revision: viewingRevMeta.revision,
         expectedHash: activePrompt.metadataHash,
+        expectedRevisionHash: viewingRevMeta.sha256,
       });
       setActivePrompt(r.prompt);
       syncMetaForm(r.prompt);
@@ -419,11 +509,27 @@ export function PromptLibraryView({
         notes: metaNotes,
         variables: metaVars,
         expectedHash: activePrompt.metadataHash,
+        expectedRevisionHash: currentRevMeta?.sha256,
+        ...(isPromotingToGlobal ? { confirmMakeGlobal: confirmGlobalPromote, expectedBodyHash: currentRevMeta?.sha256 } : {}),
       });
-      setActivePrompt(r.prompt);
-      syncMetaForm(r.prompt);
+      const updated = r.prompt;
+      const createdNewRev = updated.currentRevision > activePrompt.currentRevision;
+      setActivePrompt(updated);
+      if (createdNewRev) {
+        setViewRevision(updated.currentRevision);
+        setViewBody(updated.body);
+        setDraftBody(updated.body);
+        setCompareFrom(activePrompt.currentRevision);
+        setCompareTo(updated.currentRevision);
+      }
+      syncMetaForm(updated);
       await loadList();
-      onNotice({ kind: 'ok', text: 'Prompt metadata saved.' });
+      onNotice({
+        kind: 'ok',
+        text: createdNewRev
+          ? `Approved revision r${activePrompt.currentRevision} and its variable definitions were left untouched. Saved new draft revision r${updated.currentRevision}.`
+          : 'Prompt metadata saved.',
+      });
     } catch (e) {
       onNotice({ kind: 'error', text: (e as Error).message });
     } finally {
@@ -450,6 +556,7 @@ export function PromptLibraryView({
     if (!activePrompt) return;
     try {
       const r = await api.get<{ markdown: string; filename: string }>(`/api/prompts/${activePrompt.id}/export${qs({ revision: String(viewRevision) })}`);
+      setExportCopyStatus(null);
       setExportPreview({ filename: r.filename, markdown: r.markdown, title: `Export "${activePrompt.name}" (r${viewRevision})` });
     } catch (e) {
       onNotice({ kind: 'error', text: (e as Error).message });
@@ -767,7 +874,14 @@ export function PromptLibraryView({
                       </datalist>
                     </label>
                     <label className="stack">Scope
-                      <select value={metaScope} onChange={(e) => setMetaScope(e.target.value as 'global' | 'project')} aria-label="Prompt scope">
+                      <select
+                        value={metaScope}
+                        onChange={(e) => {
+                          setMetaScope(e.target.value as 'global' | 'project');
+                          setConfirmGlobalPromote(false);
+                        }}
+                        aria-label="Prompt scope"
+                      >
                         <option value="global">Global (available in all projects)</option>
                         {projectId && <option value="project">This project only ({projectName ?? projectId})</option>}
                       </select>
@@ -786,6 +900,21 @@ export function PromptLibraryView({
                       </select>
                     </label>
                   </div>
+
+                  {isPromotingToGlobal && (
+                    <div className="prompt-banner prompt-banner-warn" role="alert">
+                      <strong>Making a private project prompt globally visible:</strong>{' '}
+                      Changing scope from <em>This project only</em> to <em>Global</em> will make this prompt&apos;s text, notes and variables visible across all projects.
+                      <label className="check" style={{ marginTop: 8 }}>
+                        <input
+                          type="checkbox"
+                          checked={confirmGlobalPromote}
+                          onChange={(e) => setConfirmGlobalPromote(e.target.checked)}
+                        />
+                        <span>I have reviewed the exact prompt body (SHA-256 <code>{currentRevMeta?.sha256.slice(0, 12)}...</code>) and confirm it contains no private client details and may become Global.</span>
+                      </label>
+                    </div>
+                  )}
 
                   <label className="stack">Description
                     <textarea rows={2} value={metaDesc} onChange={(e) => setMetaDesc(e.target.value)} />
@@ -819,6 +948,11 @@ export function PromptLibraryView({
                         Add variable
                       </button>
                     </div>
+                    {currentRevMeta?.state === 'approved' && (
+                      <p className="hint">
+                        Revision <code>r{currentRevMeta.revision}</code> is approved and its variable definitions are immutable. Changing variables will leave <code>r{currentRevMeta.revision}</code> untouched and create a new draft revision.
+                      </p>
+                    )}
                     {metaVars.length === 0 ? (
                       <p className="hint">No variables declared yet. Use <code>{'{{UPPER_SNAKE_CASE}}'}</code> placeholders in the body.</p>
                     ) : (
@@ -871,7 +1005,14 @@ export function PromptLibraryView({
                   </div>
 
                   <div className="row-actions">
-                    <button type="button" className="primary" onClick={() => void saveMetadata()} disabled={saving}>Save metadata</button>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => void saveMetadata()}
+                      disabled={saving || (isPromotingToGlobal && !confirmGlobalPromote)}
+                    >
+                      Save metadata
+                    </button>
                     <small>Provenance: <code>{activePrompt.provenance}</code> · Format v{activePrompt.formatVersion}</small>
                   </div>
                 </div>
@@ -919,6 +1060,7 @@ export function PromptLibraryView({
           onClose={() => setExportColOpen(false)}
           onExported={(res) => {
             setExportColOpen(false);
+            setExportCopyStatus(null);
             setExportPreview({
               filename: res.filename,
               markdown: res.markdown,
@@ -951,11 +1093,28 @@ export function PromptLibraryView({
               <button type="button" className="primary" onClick={() => downloadTextFile(exportPreview.filename, exportPreview.markdown)}>
                 Download {exportPreview.filename}
               </button>
-              <button type="button" onClick={() => void navigator.clipboard.writeText(exportPreview.markdown)}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+                    setExportCopyStatus({ kind: 'manual', text: 'Automatic clipboard access is unavailable. Select the text below and copy it manually (Ctrl+C / Cmd+C).' });
+                    return;
+                  }
+                  navigator.clipboard.writeText(exportPreview.markdown).then(
+                    () => setExportCopyStatus({ kind: 'ok', text: 'Copied Markdown to clipboard.' }),
+                    () => setExportCopyStatus({ kind: 'manual', text: 'Clipboard copy was blocked. Select the text below and copy it manually (Ctrl+C / Cmd+C).' }),
+                  );
+                }}
+              >
                 Copy Markdown
               </button>
-              <button type="button" onClick={() => setExportPreview(null)}>Close</button>
+              <button type="button" onClick={() => { setExportPreview(null); setExportCopyStatus(null); }}>Close</button>
             </div>
+            {exportCopyStatus && (
+              <p className={exportCopyStatus.kind === 'ok' ? 'ok-text' : 'error-text'} role="status">
+                {exportCopyStatus.text}
+              </p>
+            )}
             <textarea className="mono" readOnly rows={18} value={exportPreview.markdown} aria-label="Exported Markdown" />
           </div>
         </div>
@@ -1190,9 +1349,10 @@ function ExportCollectionModal({
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="export-col-title">
       <div className="modal-body">
-        <h2 id="export-col-title">Export prompt collection</h2>
+        <h2 id="export-col-title">Project-scoped prompt collection export</h2>
         <p className="hint">
-          Choose which prompts to include. Check each prompt&apos;s scope carefully before exporting so project-specific notes are not shared accidentally.
+          Exports ONLY the prompts you select below from this view ({projectName ? `project "${projectName}" + global` : 'global only'}) as portable Markdown.
+          Unlike a full-library backup, prompts from other projects are never included. Check each prompt&apos;s scope before sharing.
         </p>
         <div className="row-actions">
           <button type="button" onClick={() => setChosen(prompts.filter((p) => p.scope.kind === 'global').map((p) => p.id))}>Select global only</button>
@@ -1237,7 +1397,9 @@ function LibraryBackupModal({
   onUpdated: (msg: string) => void;
 }) {
   const [folderPath, setFolderPath] = useState(info.libraryDir);
+  const [ackFullBackupPrivacy, setAckFullBackupPrivacy] = useState(false);
   const [restoreText, setRestoreText] = useState('');
+  const [restoreOption, setRestoreOption] = useState<'empty-only' | 'merge-fail' | 'merge-keep'>('empty-only');
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1267,7 +1429,10 @@ function LibraryBackupModal({
       const json = JSON.stringify(r.backup, null, 2) + '\n';
       const filename = `website-studio-library-backup-${new Date().toISOString().slice(0, 10)}.json`;
       downloadTextFile(filename, json, 'application/json;charset=utf-8');
-      setStatus(`Backup ready (${r.backup.prompts.length} prompts, hash ${r.backup.backupHash.slice(0, 12)}...).`);
+      const sum = r.backup.scopeSummary;
+      setStatus(
+        `Full-library backup ready (${sum.totalPrompts} prompt(s): ${sum.globalPrompts} global, ${sum.projectScopedPrompts} project-scoped across ${sum.projectIds.length} project(s); hash ${r.backup.backupHash.slice(0, 12)}...).`,
+      );
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -1285,8 +1450,18 @@ function LibraryBackupModal({
     setBusy(true);
     try {
       const parsed = JSON.parse(restoreText);
-      const r = await api.post<{ restored: { restoredPrompts: number; restoredRevisions: number; restoredExtraFiles: number } }>('/api/library/restore', { backup: parsed });
-      onUpdated(`Restored ${r.restored.restoredPrompts} prompt(s) and ${r.restored.restoredRevisions} revision(s) with integrity verified.`);
+      const mode: RestoreMode = restoreOption === 'empty-only' ? 'empty-only' : 'merge';
+      const onConflict: RestoreConflictPolicy = restoreOption === 'merge-keep' ? 'keep-existing' : 'fail';
+      const r = await api.post<{ restored: RestoreResult }>('/api/library/restore', {
+        backup: parsed,
+        mode,
+        onConflict,
+      });
+      const res = r.restored;
+      const parts = [`Restored ${res.restoredPrompts} prompt(s) and ${res.restoredRevisions} revision(s)`];
+      if (res.skippedIdenticalPrompts > 0) parts.push(`${res.skippedIdenticalPrompts} identical prompt(s) recognised without rewriting`);
+      if (res.skippedConflictPrompts > 0) parts.push(`${res.skippedConflictPrompts} conflicting prompt(s) kept untouched`);
+      onUpdated(`${parts.join('; ')} — integrity verified.`);
       onClose();
     } catch (e) {
       setError((e as Error).message);
@@ -1298,32 +1473,55 @@ function LibraryBackupModal({
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="backup-title">
       <div className="modal-body">
-        <h2 id="backup-title">Library folder, backup &amp; restore</h2>
+        <h2 id="backup-title">Private library folder, full-library backup &amp; restore</h2>
 
         <section className="group">
-          <h3>Library folder (outside client projects and this repository)</h3>
-          <p className="hint">Plain Markdown and JSON files (format v{info.formatVersion}). You can point this at a private folder or private Git repository.</p>
+          <h3>Private library folder (outside client projects and this repository)</h3>
+          <p className="hint">Plain Markdown and JSON files (format v{info.formatVersion}). Studio refuses folders overlapping this repository or any approved project.</p>
           <div className="row">
             <input className="value" value={folderPath} onChange={(e) => setFolderPath(e.target.value)} aria-label="Library folder path" />
             <button type="button" onClick={() => void changeLocation()} disabled={busy || !folderPath.trim() || folderPath === info.libraryDir}>
               Use folder
             </button>
           </div>
-          <small>Default: <code>{info.defaultLibraryDir}</code></small>
+          <small>Default user folder: <code>{info.defaultLibraryDir}</code></small>
         </section>
 
         <section className="group">
-          <h3>Backup</h3>
-          <p className="hint">Exports all prompts, revisions, SHA-256 hashes, scopes, ownership and variants as a checksummed JSON archive.</p>
-          <button type="button" className="primary" onClick={() => void downloadBackup()} disabled={busy}>
-            Download verified backup
+          <h3>Full-library backup (private archive — all projects)</h3>
+          <div className="prompt-banner prompt-banner-warn" role="note">
+            <strong>Multi-project privacy warning:</strong> A full-library backup contains ALL prompts across every project, including private project-specific instructions and metadata. Keep it private and never share it with clients or commit it to a public repository. For sharing prompts from one project, use <em>Export collection</em> instead.
+          </div>
+          <label className="check" style={{ margin: '8px 0' }}>
+            <input
+              type="checkbox"
+              checked={ackFullBackupPrivacy}
+              onChange={(e) => setAckFullBackupPrivacy(e.target.checked)}
+            />
+            <span>I understand this full-library backup contains private prompts from multiple projects and will store it privately.</span>
+          </label>
+          <button type="button" className="primary" onClick={() => void downloadBackup()} disabled={busy || !ackFullBackupPrivacy}>
+            Download full-library backup
           </button>
           {status && <p className="ok-text">{status}</p>}
         </section>
 
         <section className="group">
-          <h3>Restore</h3>
-          <p className="hint">Verifies formatVersion, paths and every SHA-256 hash before writing. Restoring never executes anything.</p>
+          <h3>Restore from backup</h3>
+          <p className="hint">
+            Recommended: switch to a new empty library folder above before restoring. Studio validates every path, schema location and SHA-256 hash in a staging area first, never silently overwrites existing approved revisions, and never executes restored text.
+          </p>
+          <label className="stack">Restore mode
+            <select
+              value={restoreOption}
+              onChange={(e) => setRestoreOption(e.target.value as 'empty-only' | 'merge-fail' | 'merge-keep')}
+              aria-label="Restore mode"
+            >
+              <option value="empty-only">Empty library folder only (recommended)</option>
+              <option value="merge-fail">Merge into current library — fail on any conflict</option>
+              <option value="merge-keep">Merge into current library — keep existing on conflict (never overwrite)</option>
+            </select>
+          </label>
           <label className="stack">Choose backup JSON file
             <input type="file" accept=".json" onChange={(e) => void onPickBackupFile(e.target.files)} />
           </label>

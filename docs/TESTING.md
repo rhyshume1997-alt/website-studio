@@ -305,3 +305,42 @@ At the end, the site's stylesheet differs from the original by four changed line
 - the local reference clone is unchanged. The client repository's refs on GitHub changed during the day; this session has read-only access and did not cause it (MERGE-REPORT.md);
 - no client material is in this repository.
 
+
+## Automated GitHub testing (Phase 2, slice P2-0)
+
+The workflows run on GitHub's standard hosted runners for every pull request into `main` and every push to `main`. The results in this section were read from GitHub's own runs, not from local runs.
+
+| Workflow | Runner | Runs | Status |
+| --- | --- | --- | --- |
+| `CI (Linux)`: job "Typecheck, licences, UI build, unit tests" | `ubuntu-24.04` | typecheck, licence check, UI build, unit | to be made a required check once the owner approves |
+| `CI (Linux)`: job "Phase 0, end-to-end, isolation and platform tests" | `ubuntu-24.04` | Phase 0, e2e, isolation, platform | to be made a required check once the owner approves |
+| `CI (Windows, reporting)` | `windows-2025` | every suite | reports only: a separate workflow, never required until Windows is stable and the owner decides |
+
+**How it is protected:**
+- **Token:** `permissions: contents: read`. No secrets and no deployment credentials are used.
+- **Triggers:** `pull_request` and `push` only, never `pull_request_target`.
+- **No third-party actions.** This session can't read other GitHub repositories, so it can't verify a commit SHA for `actions/checkout` or `actions/setup-node`. The workflows don't use them:
+  - **checkout:** plain anonymous `git` (the repository is public), so no credentials persist on the runner;
+  - **Node 22.23.5:** downloaded from nodejs.org and refused unless it matches the SHA-256 committed in `.github/node-checksums.txt` (taken from nodejs.org's `SHASUMS256.txt` on 30 Nov 2026; a deliberately wrong checksum was refused in a local dry run);
+  - **packages:** from the lockfiles with install scripts disabled. Chromium comes from the version pinned by Playwright 1.63.0.
+  - There is nothing else to pin, so no workflow lockfile is needed.
+- **Fixtures:** synthetic only. Nothing is uploaded: no artifacts and no cache. Results go to the job summary as pass/fail counts and failing test names only.
+- **Limits:** timeouts of 20, 45 and 60 minutes, and cancel-in-progress per pull request.
+
+**Cost boundary** (GitHub documentation, checked 30 Nov 2026):
+- **Runner time:** standard runners are free and unlimited for public repositories. No larger runners are used.
+- **Artifact and cache storage:** these are the billed kinds of storage, and both are zero because the workflows use neither.
+- **Logs:** kept for GitHub's default 90 days. For a public repository you can shorten this to between 1 and 90 days in the repository's Actions settings. The documentation doesn't describe logs as billed storage.
+- **If the repository is ever made private,** runner minutes and storage become chargeable. CI must then stop for a cost review.
+
+**Actual GitHub results** (PR #3):
+
+| Commit | `CI (Linux)` | `CI (Windows, reporting)` |
+| --- | --- | --- |
+| `f5f186d` | success: unit 77, Phase 0 16, e2e 15, isolation 4, platform 6 | failure at the Node install step: Git Bash's `sha256sum` escapes Windows paths, so the checksum compared wrongly (script fixed) |
+| `cf481d2` | success | typecheck, UI build, unit 77/77, platform 6/6, e2e 15/15, isolation 4/4 pass; Phase 0 15/16, T16 failing because it compared paths with backslashes (test fixed) |
+| `481758e` | success | unit, platform, Phase 0 16/16 and isolation pass; e2e 14/15. "loop copies" was intermittent: after a save, the check read the old colour because the Windows dev server hadn't picked up the file before the reload. Studio reported "Mismatch" rather than success. Recorded as a Windows finding; a fix needs your approval |
+| `b59ec0c` (deliberate failing unit test) | **failure, as intended**: the unit-test step failed and the check showed failed; log line `not ok 78 - deliberate failure to prove CI reports it` | (cancelled by the next push) |
+| `4b5907b` (deliberate test removed) | **success**: unit 77, Phase 0 16, e2e 15, isolation 4, platform 6, all passing | **success**: every suite passed (unit 77, platform 6, Phase 0 16, e2e 15, isolation 4). One green run doesn't make the intermittent e2e finding above go away |
+
+Windows: these runs are automated evidence on GitHub's Windows runner. Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.

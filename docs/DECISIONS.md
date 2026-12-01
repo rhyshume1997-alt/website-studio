@@ -273,3 +273,18 @@ Findings appear on screen and in logs, so they never repeat matched values. Quot
 - The client repository was not modified. Its branches had changed on GitHub before the merge; they were left as they are.
 
 Phase 2 needs its own approved implementation brief.
+
+## D-027 Automated GitHub testing without third-party actions (P2-0)
+
+**Decision:**
+- GitHub Actions on standard hosted runners: Linux (`ubuntu-24.04`) as the checks that will become required, and Windows (`windows-2025`) as a separate reporting workflow.
+- No third-party actions. Checkout uses anonymous `git`. Node is checksum-verified from nodejs.org. There are no artifacts and no cache.
+- Read-only token, no secrets, no `pull_request_target`.
+- Details and actual results are in TESTING.md.
+
+**Why no actions:** the owner required verified full-commit pins. This session can't read other repositories to verify an action's SHA. Writing the few steps directly removes the dependency instead of trusting an unverified pin.
+
+**Approval:**
+- The owner approved automated testing on free standard runners as Phase 2 decision 10, with amendment 1.
+- This implementation awaits review in PR #3.
+- Making the Linux checks required is a repository setting for the owner.

@@ -82,7 +82,6 @@ interface Res { setHeader(n: string, v: string): void; statusCode: number; end(b
 interface ModuleGraphLike { getModulesByFile(file: string): Set<unknown> | undefined; invalidateModule(mod: unknown, seen?: Set<unknown>, timestamp?: number, isHmr?: boolean): void }
 interface MiddlewareServer {
   middlewares: { use(fn: (req: Req, res: Res, next: () => void) => void): void };
-  watcher?: { on(ev: 'all', fn: (event: string, path: string) => void): void };
   environments?: Record<string, { moduleGraph?: ModuleGraphLike }>;
   moduleGraph?: ModuleGraphLike;
 }
@@ -92,8 +91,6 @@ export function previewIsolationPlugin(reportFile?: string, sync?: { projectRoot
     name: 'website-studio:preview-isolation',
     apply: 'serve' as const,
     configureServer(server: MiddlewareServer) {
-      // TEMPORARY INVESTIGATION (Step 3): log the dev server's raw file-watcher events.
-      server.watcher?.on('all', (event, path) => { if (/[\\/]src[\\/]/.test(path)) console.log(`[ws-watch] ${event} ${path.replace(/^.*?[\\/](src[\\/])/, '$1').replace(/\\/g, '/')}`); });
       server.middlewares.use((req, res, next) => {
         if (req.method === 'POST' && req.url === SYNC_PATH) { handleSync(server, req, res, sync); return; }
         if (req.method === 'POST' && req.url === CSP_REPORT_PATH) {
@@ -123,7 +120,7 @@ export function previewIsolationPlugin(reportFile?: string, sync?: { projectRoot
  * next request rebuilds them from the file on disk. Writes nothing. Requires the secret token that
  * only the Studio service holds (never sent to the browser); the path must be inside the project.
  */
-function handleSync(server: MiddlewareServer, req: Req, res: Res, sync?: { projectRoot: string; token: string }) {
+export function handleSync(server: MiddlewareServer, req: Req, res: Res, sync?: { projectRoot: string; token: string }) {
   const done = (status: number, body: unknown) => { res.statusCode = status; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(body)); };
   const given = String(req.headers?.['x-ws-sync'] ?? '');
   if (!sync || given.length !== sync.token.length || !timingSafeEqual(Buffer.from(given), Buffer.from(sync.token))) { done(403, { error: 'forbidden' }); return; }

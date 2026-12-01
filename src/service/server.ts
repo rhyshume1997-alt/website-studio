@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, sta
 import { join, extname, resolve, relative, sep } from 'node:path';
 import { canonicalRoot, isInside, resolveInside, PathRefused } from '../core/paths.ts';
 import { ProjectFiles, detectAstroProject } from '../core/project.ts';
+import { indexAstro } from '../core/astro-source.ts';
 import { inspect, planEdit, planEdits, tokenUsage, validObserved, EditRefused, type EditRequest } from '../core/styles.ts';
 import { ChangeStore, StaleWrite, FileLocked, HistoryIncomplete, type Proposal } from '../core/changes.ts';
 import { buildHandoff } from '../core/handoff.ts';
@@ -263,13 +264,18 @@ export async function startStudio(opts: StudioOptions) {
 
   route('POST', '/api/projects/:id/proposals/:pid/apply', async ({ params }) => {
     const p = project(params[0]);
-    const entry = await changesFor(p.id).apply(params[1], p.id, new ProjectFiles(p.root));
-    return { change: entry };
+    const files = new ProjectFiles(p.root);
+    const entry = await changesFor(p.id).apply(params[1], p.id, files);
+    // What the preview must show before the result can be checked (D-028): the saved CSS
+    // declarations, and for .astro files the content hash carried by every element's data-ws-id.
+    let hash8: string | null = null;
+    try { if (entry.file.endsWith('.astro')) hash8 = indexAstro(files.read(entry.file).content).hash8; } catch { hash8 = null; }
+    return { change: entry, readiness: { file: entry.file, hash8, css: entry.cssOps ?? [] } };
   });
   route('POST', '/api/projects/:id/proposals/:pid/discard', ({ params }) => ({ discarded: changesFor(project(params[0]).id).discard(params[1]) }));
   route('GET', '/api/projects/:id/changes', ({ params }) => { const p = project(params[0]); return { changes: changesFor(p.id).history(p.id, new ProjectFiles(p.root)) }; });
   route('POST', '/api/projects/:id/changes/:cid/verification', ({ params, body }) => ({
-    verification: changesFor(project(params[0]).id).recordVerification(params[0], params[1], body.ok === true, typeof body.detail === 'string' ? body.detail : ''),
+    verification: changesFor(project(params[0]).id).recordVerification(params[0], params[1], body.ok === true, typeof body.detail === 'string' ? body.detail : '', typeof body.outcome === 'string' ? body.outcome as 'verified' | 'mismatch' | 'not-ready' : undefined),
   }));
   route('POST', '/api/projects/:id/changes/:cid/revert', ({ params }) => {
     const p = project(params[0]);

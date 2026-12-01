@@ -111,7 +111,7 @@ Never inline `style=""`.
 ## Edit, approve, verify
 
 ```
-temporary edit (browser only) → propose (service, in memory) → diff shown → approve → write → reload → verify
+temporary edit (browser only) → propose (service, in memory) → diff shown → approve → write → wait until the preview shows the saved change → verify once
 ```
 
 - **Temporary edits** (`ui/src/edit-session.ts`): a list with undo/redo. The bridge shows them as `!important` override rules (a token override on `:root`, or an override on the element's `data-ws-id`) and as text swaps. Files are untouched.
@@ -126,7 +126,15 @@ temporary edit (browser only) → propose (service, in memory) → diff shown �
 
   Interrupted saves are resolved from the file contents on the next history read.
 - **Impact** (`src/core/impact.ts`): each planned edit carries its scope (element, shared rule, global token), source locations, known affected elements across the project, breakpoint overrides, inherited source and explicit unknowns. Ambiguous sources are refused in `analyse()` (`styles.ts`).
-- **Verify**: the UI clears the temporary overrides, reloads the preview and finds the element again by its position in the page. It asks the bridge for computed values. Expected values are normalised by the browser itself, using a hidden probe element given the requested value. Fonts are checked with `document.fonts` (a face must be `loaded` and be the element's first family). The result is stored in `verifications.jsonl`.
+- **Wait for the preview** (D-028). Saving and checking are separate steps. After the write, the service returns what the preview must show:
+  - each saved CSS declaration (file, style block, selector, `@media`, property, value);
+  - for an `.astro` file with no CSS change, the file's new content hash, which every element's `data-ws-id` carries.
+
+  The UI reloads the preview and asks the bridge, read-only, whether the page shows them.
+  - If a reload still shows the previous version, the UI asks the service to sync. The service makes the dev server drop its cached modules for exactly those files, through a dev-only endpoint with a secret token. The UI then reloads and checks again.
+  - Checks are paced at 250 ms, 500 ms, then 1 s, up to 15 s in total.
+  - If the evidence never arrives, the save is reported as **not verified**, never as a mismatch, and nothing is rolled back.
+- **Verify** (once the preview shows the saved change): the UI clears the temporary overrides and finds the element again by its position in the page. It asks the bridge for computed values. Expected values are normalised by the browser itself, using a hidden probe element given the requested value. Fonts are checked with `document.fonts` (a face must be `loaded` and be the element's first family). The value is checked once. The outcome is stored in `verifications.jsonl` as `verified`, `mismatch` (the preview had the saved change but renders a different value) or `not-ready`.
 - **Revert**: the reverse of a logged change. Each hunk records its enclosing lines (nearest lines above with less indentation: the CSS rule, the parent element). A location is accepted only under the same enclosing lines, and only if it is the single best match by surrounding context; otherwise the revert is refused. The revert is itself a proposal with a diff.
 
 ## Data (files are the source of truth)

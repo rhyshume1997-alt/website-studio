@@ -1595,7 +1595,7 @@ export class PromptLibrary {
         try { st = lstatSync(abs); } catch { continue; }
         if (st.isSymbolicLink()) continue;
         const rel = toRel(this.root, abs);
-        if (rel === 'prompts' || rel === 'library.json' || rel === 'log.jsonl' || name.startsWith('.ws-')) continue;
+        if (rel === 'prompts' || rel === 'library.json' || rel === 'log.jsonl' || rel === 'manifests.jsonl' || name.startsWith('.ws-')) continue;
         if (st.isDirectory()) {
           walkExtra(abs);
         } else if (st.isFile()) {
@@ -1713,7 +1713,7 @@ export class PromptLibrary {
         throw new PathRefused(`Unsafe path in backup: ${rawRel}`);
       }
       const relClean = rawRel.replace(/\\/g, '/');
-      if (relClean === 'library.json' || relClean === 'log.jsonl' || relClean.startsWith('prompts/') || relClean === 'prompts') {
+      if (relClean === 'library.json' || relClean === 'log.jsonl' || relClean === 'manifests.jsonl' || relClean.startsWith('prompts/') || relClean === 'prompts') {
         throw new PathRefused(`Backup extra file may not target reserved path: ${relClean}`);
       }
       const segments = relClean.split('/');

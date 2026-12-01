@@ -25,6 +25,17 @@ import {
   type UpdatePromptInput,
   type PromptScope,
 } from '../core/prompt-library.ts';
+import {
+  extractProjectContext,
+  fillPrompt,
+  listContextManifests,
+  recordContextManifest,
+  validateProjectContextMeta,
+  SecretValueRefusedError,
+  ReviewRequiredError,
+  type ProjectContextMeta,
+  type SelectionContextInput,
+} from '../core/prompt-vars.ts';
 import { DevServer, commandFor } from './devserver.ts';
 import { scanProject } from '../core/safety-scan.ts';
 
@@ -42,6 +53,8 @@ interface ProjectRecord {
   approvedAt: string;
   /** Hash of the exact set of safety warnings the owner acknowledged at approval. */
   acknowledgedWarningsHash: string | null;
+  /** Optional non-secret project context used when filling prompt variables. */
+  context?: ProjectContextMeta;
 }
 
 class HttpError extends Error {
@@ -199,8 +212,10 @@ export async function startStudio(opts: StudioOptions) {
     if (isInside(dataDir, root) || isInside(root, dataDir)) throw new HttpError(400, 'bad_path', 'Cannot approve a folder that contains, or is inside, Studio\'s data folder');
     if (isInside(library.root, root) || isInside(root, library.root)) throw new HttpError(400, 'bad_path', 'Cannot approve a folder that overlaps Studio\'s library folder');
     const id = createHash('sha256').update(root).digest('hex').slice(0, 12);
-    const list = loadProjects().filter((p) => p.id !== id);
-    const rec: ProjectRecord = { id, name: typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : root.split(sep).pop()!, root, framework: 'astro', astroVersion: det.astroVersion, configFile: det.configFile, astroBin: det.astroBin, approvedCommand: cmd.display, approvedAt: new Date().toISOString(), acknowledgedWarningsHash: safety.warnings ? safety.warningsHash : null };
+    const all = loadProjects();
+    const prev = all.find((p) => p.id === id);
+    const list = all.filter((p) => p.id !== id);
+    const rec: ProjectRecord = { id, name: typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : root.split(sep).pop()!, root, framework: 'astro', astroVersion: det.astroVersion, configFile: det.configFile, astroBin: det.astroBin, approvedCommand: cmd.display, approvedAt: new Date().toISOString(), acknowledgedWarningsHash: safety.warnings ? safety.warningsHash : null, ...(prev?.context ? { context: prev.context } : {}) };
     list.push(rec);
     saveProjects(list);
     const { astroBin: _b, ...pub } = rec;
@@ -443,6 +458,111 @@ export async function startStudio(opts: StudioOptions) {
     return library.exportMarkdown(params[0], rev, pid);
   });
 
+  const buildContextFor = (pid: string | null, selectionRaw: unknown) => {
+    if (!pid) return extractProjectContext({ project: null });
+    const p = project(pid);
+    const d = devServers.get(p.id);
+    const previewOrigin = d?.status === 'running' ? d.origin : null;
+    const recentVerifications = changesFor(p.id)
+      .history(p.id, new ProjectFiles(p.root))
+      .filter((c) => c.verification)
+      .map((c) => c.verification!);
+    const selObj = selectionRaw && typeof selectionRaw === 'object' && !Array.isArray(selectionRaw)
+      ? selectionRaw as SelectionContextInput
+      : null;
+    return extractProjectContext({ project: p, previewOrigin, recentVerifications, selection: selObj });
+  };
+
+  const cleanManualValues = (raw: unknown): Record<string, string> => {
+    if (raw === undefined || raw === null) return {};
+    if (typeof raw !== 'object' || Array.isArray(raw)) throw new HttpError(400, 'bad_input', 'values must be an object');
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === 'string') out[k] = v;
+    }
+    return out;
+  };
+
+  route('POST', '/api/projects/:id/context', ({ params, body }) => {
+    const p = project(params[0]);
+    const ctx = validateProjectContextMeta(body.context ?? body, p.root);
+    const list = loadProjects().map((x) => (x.id === p.id ? { ...x, context: ctx } : x));
+    saveProjects(list);
+    const updated = list.find((x) => x.id === p.id)!;
+    const { astroBin: _b, ...pub } = updated;
+    return { project: pub };
+  });
+
+  route('POST', '/api/projects/:id/prompt-context', ({ params, body }) => {
+    const pid = activeProjectId(params[0]);
+    return { context: buildContextFor(pid, body.selection) };
+  });
+
+  route('POST', '/api/prompts/:id/fill', ({ params, body }) => {
+    const pid = activeProjectId(body.projectId);
+    const rec = library.get(params[0], pid);
+    const revNum = body.revision !== undefined ? Number(body.revision) : rec.currentRevision;
+    const revView = library.getRevision(rec.id, revNum, pid);
+    if (revView.integrity !== 'ok') {
+      throw new RevisionTamperedError(revView.integrityDetail ?? `Revision ${revNum} failed integrity check`);
+    }
+    const ctx = buildContextFor(pid, body.selection);
+    const fill = fillPrompt({
+      prompt: rec,
+      revision: revView.meta.revision,
+      revisionBody: revView.body,
+      revisionHash: revView.meta.sha256,
+      context: ctx,
+      manualValues: cleanManualValues(body.values),
+    });
+    return { fill };
+  });
+
+  route('POST', '/api/prompts/:id/copy-record', ({ params, body }) => {
+    const pid = activeProjectId(body.projectId);
+    const rec = library.get(params[0], pid);
+    const revNum = body.revision !== undefined ? Number(body.revision) : rec.currentRevision;
+    const revView = library.getRevision(rec.id, revNum, pid);
+    if (revView.integrity !== 'ok') {
+      throw new RevisionTamperedError(revView.integrityDetail ?? `Revision ${revNum} failed integrity check`);
+    }
+    const ctx = buildContextFor(pid, body.selection);
+    const fill = fillPrompt({
+      prompt: rec,
+      revision: revView.meta.revision,
+      revisionBody: revView.body,
+      revisionHash: revView.meta.sha256,
+      context: ctx,
+      manualValues: cleanManualValues(body.values),
+    });
+    const reviewedExcerptHashes = Array.isArray(body.reviewedExcerptHashes)
+      ? body.reviewedExcerptHashes.filter((x): x is string => typeof x === 'string')
+      : [];
+    const manifest = recordContextManifest({
+      libraryRoot: library.root,
+      fill,
+      reviewedOutgoing: body.reviewedOutgoing === true,
+      reviewedExcerptHashes,
+      expectedOutgoingHash: typeof body.expectedOutgoingHash === 'string' ? body.expectedOutgoingHash : undefined,
+    });
+    library.appendLog({
+      action: 'prompt-copied',
+      promptId: rec.id,
+      revision: revView.meta.revision,
+      sha256: revView.meta.sha256,
+      scopeKind: rec.scope.kind,
+      scopeProjectId: rec.scope.kind === 'project' ? rec.scope.projectId : pid,
+      manifestHash: manifest.manifestHash,
+    });
+    return { manifest, rendered: fill.rendered };
+  });
+
+  route('GET', '/api/prompts/:id/manifests', ({ params, url }) => {
+    const pid = activeProjectId(url.searchParams.get('projectId'));
+    const rec = library.get(params[0], pid);
+    return { manifests: listContextManifests(library.root, rec.id) };
+  });
+
   route('GET', '/api/sandbox', () => SANDBOX_STATUS);
   route('POST', '/api/import/preview', () => { throw new HttpError(503, 'sandbox_unavailable', SANDBOX_STATUS.reason); });
 
@@ -511,6 +631,8 @@ export async function startStudio(opts: StudioOptions) {
       throw new HttpError(404, 'not_found', 'No such API route');
     } catch (e) {
       if (e instanceof HttpError) { send(res, e.status, { error: e.message, code: e.code }); return; }
+      if (e instanceof SecretValueRefusedError) { security('service', 'prompt-secret-refused', { path: url.pathname, variable: e.variable, detail: e.detail }); send(res, 400, { error: e.message, code: e.code, variable: e.variable }); return; }
+      if (e instanceof ReviewRequiredError) { send(res, 400, { error: e.message, code: e.code }); return; }
       if (e instanceof PromptValidationError) { send(res, 400, { error: e.message, code: e.code }); return; }
       if (e instanceof PromptNotFoundError) { send(res, 404, { error: e.message, code: e.code }); return; }
       if (e instanceof PromptScopeError) { security('service', 'prompt-scope-refused', { path: url.pathname }); send(res, 403, { error: e.message, code: e.code }); return; }

@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type ServerResponse, type Server } 
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync } from 'node:fs';
 import { join, extname, resolve, relative, sep } from 'node:path';
-import { canonicalRoot, isInside, PathRefused } from '../core/paths.ts';
+import { canonicalRoot, isInside, resolveInside, PathRefused } from '../core/paths.ts';
 import { ProjectFiles, detectAstroProject } from '../core/project.ts';
 import { inspect, planEdit, planEdits, tokenUsage, validObserved, EditRefused, type EditRequest } from '../core/styles.ts';
 import { ChangeStore, StaleWrite, FileLocked, HistoryIncomplete, type Proposal } from '../core/changes.ts';
@@ -205,6 +205,21 @@ export async function startStudio(opts: StudioOptions) {
   });
   route('POST', '/api/projects/:id/dev/stop', async ({ params }) => { await devFor(project(params[0]).id).stop(); return devState(params[0]); });
   route('GET', '/api/projects/:id/dev', ({ params }) => devState(project(params[0]).id));
+  // Drops the dev server's cached modules for files Studio just saved, when the preview is shown to
+  // lack a change that is on disk (D-028). Writes nothing; paths must be inside the approved root.
+  route('POST', '/api/projects/:id/dev/sync', async ({ params, body }) => {
+    const p = project(params[0]);
+    const d = devServers.get(p.id);
+    if (!d || d.status !== 'running') throw new HttpError(409, 'not_running', 'The dev server is not running');
+    if (!Array.isArray(body.files) || body.files.length === 0 || body.files.length > 20) throw new HttpError(400, 'bad_input', 'files must be a list of 1 to 20 project files');
+    const out: { file: string; invalidated: number }[] = [];
+    for (const f of body.files) {
+      const rel = str(f, 'file', 500);
+      try { resolveInside(p.root, rel); } catch (e) { throw new HttpError(400, 'bad_path', (e as Error).message); }
+      out.push({ file: rel, invalidated: await d.sync(rel) });
+    }
+    return { synced: out };
+  });
   route('GET', '/api/projects/:id/dev/logs', ({ params, url }) => {
     const d = devServers.get(project(params[0]).id);
     const after = Number(url.searchParams.get('after') ?? 0) || 0;

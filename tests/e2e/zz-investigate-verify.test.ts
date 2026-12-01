@@ -86,7 +86,17 @@ async function measure(label: string, edit: Record<string, unknown>, cssProbe: R
     }
     return null;
   })();
+  let syncNote = '';
   for (let i = 0; i < 200 && (tMarkup === null || tCss === null || tModule === null); i++) {
+    // Remedy check: if the HTML has the change but the style module is still stale after 3 s, ask the
+    // dev server (once) to drop its cached modules for the file, and record what happens.
+    if (!syncNote && moduleUrl && tCss !== null && tModule === null && Date.now() - t0 > 3000) {
+      const r = await api('POST', `/api/projects/${pid}/dev/sync`, { files: [markupFile] });
+      const ts = Date.now();
+      let fresh = 'still stale after 2s';
+      for (let k = 0; k < 20; k++) { if (cssProbe.test(await (await fetch(moduleUrl)).text())) { fresh = `fresh ${Date.now() - ts}ms after sync`; break; } await sleep(100); }
+      syncNote = ` [stale module detected at 3s; sync invalidated ${r.synced[0].invalidated} module(s); ${fresh}]`;
+    }
     const html = await (await fetch(origin + '/', { headers: { Accept: 'text/html' } })).text();
     const ms = Date.now() - t0;
     if (tModule === null && moduleUrl && cssProbe.test(await (await fetch(moduleUrl)).text())) tModule = ms;
@@ -102,7 +112,7 @@ async function measure(label: string, edit: Record<string, unknown>, cssProbe: R
   const logMs = firstLog ? Date.parse(firstLog.time) - t0 : null;
   const events = logs.filter((l) => /\[ws-watch\]/.test(l.text)).map((l) => l.text.replace(/^.*\[ws-watch\] /, '').replace(/src\/pages\/\.index\.astro\.ws-[0-9a-f]+\.tmp/, 'TMP').replace(/src\/styles\/\.tokens\.css\.ws-[0-9a-f]+\.tmp/, 'TMP').replace('src/pages/index.astro', 'index.astro').replace('src/styles/tokens.css', 'tokens.css')).join(', ');
   const fmt = (v: number | null) => (v === null ? 'NEVER(20s)' : v < 0 ? 'n/a' : `${v}ms`);
-  const line = `${label}: server html ${fmt(tCss)}, server module ${fmt(tModule)}, browser ${fmt(tBrowser)}${tBrowser === null ? ` [last module HTTP ${lastModuleStatus}, page <style> has new value: ${lastCssomHasNew}]` : ''}, watcher: ${events || 'none'}`;
+  const line = `${label}: server html ${fmt(tCss)}, server module ${fmt(tModule)}, browser ${fmt(tBrowser)}${tBrowser === null ? ` [last module HTTP ${lastModuleStatus}, page <style> has new value: ${lastCssomHasNew}]` : ''}, watcher: ${events || 'none'}${syncNote}`;
   results.push(line);
   return line;
 }

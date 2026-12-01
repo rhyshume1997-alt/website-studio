@@ -320,3 +320,8 @@ Phase 1 is closed as an experimental release. Its editor and safety protections 
 - The owner approved automated testing on free standard runners as Phase 2 decision 10, with amendment 1.
 - This implementation awaits review in PR #3.
 - Making the Linux checks required is a repository setting for the owner.
+
+**Accepted by the owner on 1 Dec 2026** (independent technical verdict: MERGE).
+- PR #3 was merged at the reviewed head `659aeaf`, giving merge commit `9b6b503`.
+- On `main` after the merge, both Linux checks passed on GitHub (run 46600416464): unit 77, Phase 0 16, end-to-end 15, isolation 4, platform 6.
+- Windows, recorded separately (reporting only; run 46600416092): every suite passed. Its intermittent verification finding is being investigated separately.

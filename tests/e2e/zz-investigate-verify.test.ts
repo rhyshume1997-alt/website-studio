@@ -135,6 +135,23 @@ test('investigation: first save after a fresh page load, 6 trials', async (t) =>
   }
 });
 
+test('investigation: first save after a fresh dev server start, 8 trials', async (t) => {
+  for (let i = 0; i < 8; i++) {
+    await api('POST', `/api/projects/${pid}/dev/stop`);
+    origin = (await api('POST', `/api/projects/${pid}/dev/start`)).previewOrigin;
+    for (let k = 0; k < 100; k++) { try { if ((await fetch(origin + '/')).ok) break; } catch { /* starting */ } await sleep(300); }
+    await page.context().close();
+    page = await (await browser.newContext()).newPage();
+    await page.goto(origin + '/', { waitUntil: 'load' });
+    await sleep(1500);
+    const v = `${5 + i / 10}rem ${6 + i / 10}rem`;
+    const re = new RegExp(`padding:\\s*${v.replace(/\./g, '\\.').replace(' ', '\\s+')}`);
+    const [a, b] = v.split(' ').map((x) => `${Math.round(parseFloat(x) * 16 * 100) / 100}px`);
+    const line = await measure(`restart#${i + 1}`, { kind: 'style', id: btnId(), property: 'padding', value: v, media: null }, re, PAGE, { selector: 'a.btn', prop: 'padding', px: `${a} ${b}` });
+    await t.test(line, () => {});
+  }
+});
+
 test('investigation: how the component CSS is served after saves', async (t) => {
   const html = await (await fetch(origin + '/', { headers: { Accept: 'text/html' } })).text();
   const disk = /\.btn \{[^}]*?padding: ([^;]+);/.exec(readFileSync(join(WORK, PAGE), 'utf8'))?.[1];
@@ -170,6 +187,6 @@ test('investigation: dev server log summary', async () => {
 
 // The CI log shows only top-level result lines, so the measurements are reported as the reason of
 // a skipped test (one line each), not as a failure.
-for (let i = 0; i < 32; i++) {
+for (let i = 0; i < 40; i++) {
   test(`investigation report line ${i + 1}`, (t) => { if (results[i]) t.skip(results[i]); else t.skip('-'); });
 }

@@ -3,7 +3,7 @@
 # required check until it passes and the owner decides. Passing here is automated evidence only;
 # Windows support is not claimed until the owner has run docs/WINDOWS-TESTING.md.
 # Same security settings as ci.yml: read-only token, no secrets, no third-party actions, anonymous
-# checkout, checksum-verified Node, no cache, no artifacts.
+# checkout, checksum-verified Node, no cache, no artifacts. Runs only while the repository is public.
 name: CI (Windows, reporting)
 
 on:
@@ -31,6 +31,9 @@ defaults:
 jobs:
   windows:
     name: All suites on Windows (reporting)
+    # Never allocate a runner unless the repository is public (standard runners are free only for
+    # public repositories). A skipped job is NOT tested code, even if GitHub shows it as passing.
+    if: github.event.repository.visibility == 'public'
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -55,6 +58,9 @@ jobs:
         run: npx playwright install chromium
       - name: Typecheck
         run: .github/scripts/run-suite.sh "Typecheck" typecheck
+      - name: Licence check
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: .github/scripts/run-suite.sh "Licence check" licences
       - name: UI build
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.browser.outcome == 'success' }}
         run: .github/scripts/run-suite.sh "UI build" build:ui

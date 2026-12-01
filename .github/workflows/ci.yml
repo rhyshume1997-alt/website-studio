@@ -1,7 +1,8 @@
 # Website Studio automated tests on GitHub's standard Linux runners (free for this public repository).
 # Security: read-only token, no secrets, no deployment, no third-party actions, anonymous checkout
 # (no stored credentials), Node verified against a committed SHA-256, no cache, no artifacts.
-# Results go to the job summary (pass/fail counts and failing test names only).
+# The job log shows only test result lines and failing-test diagnostics (redacted); the job
+# summary shows counts and failing test names. Jobs run only while the repository is public.
 name: CI (Linux)
 
 on:
@@ -29,6 +30,9 @@ defaults:
 jobs:
   checks:
     name: Typecheck, licences, UI build, unit tests
+    # Never allocate a runner unless the repository is public (standard runners are free only for
+    # public repositories). A skipped job is NOT tested code, even if GitHub shows it as passing.
+    if: github.event.repository.visibility == 'public'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -59,6 +63,9 @@ jobs:
 
   browser:
     name: Phase 0, end-to-end, isolation and platform tests
+    # Never allocate a runner unless the repository is public (standard runners are free only for
+    # public repositories). A skipped job is NOT tested code, even if GitHub shows it as passing.
+    if: github.event.repository.visibility == 'public'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

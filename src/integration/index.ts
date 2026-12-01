@@ -73,13 +73,15 @@ export const PREVIEW_CSP = [
 
 interface Req { method?: string; url?: string; on(ev: 'data', cb: (c: Buffer) => void): void; on(ev: 'end', cb: () => void): void }
 interface Res { setHeader(n: string, v: string): void; statusCode: number; end(): void }
-interface MiddlewareServer { middlewares: { use(fn: (req: Req, res: Res, next: () => void) => void): void } }
+interface MiddlewareServer { middlewares: { use(fn: (req: Req, res: Res, next: () => void) => void): void }; watcher?: { on(ev: 'all', fn: (event: string, path: string) => void): void } }
 
 export function previewIsolationPlugin(reportFile?: string) {
   return {
     name: 'website-studio:preview-isolation',
     apply: 'serve' as const,
     configureServer(server: MiddlewareServer) {
+      // TEMPORARY INVESTIGATION (Step 3): log the dev server's raw file-watcher events.
+      server.watcher?.on('all', (event, path) => { if (/[\\/]src[\\/]/.test(path)) console.log(`[ws-watch] ${event} ${path.replace(/^.*?[\\/](src[\\/])/, '$1').replace(/\\/g, '/')}`); });
       server.middlewares.use((req, res, next) => {
         if (req.method === 'POST' && req.url === CSP_REPORT_PATH) {
           const chunks: Buffer[] = [];

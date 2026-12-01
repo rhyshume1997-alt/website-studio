@@ -100,8 +100,9 @@ async function measure(label: string, edit: Record<string, unknown>, cssProbe: R
   const logs = (await api('GET', `/api/projects/${pid}/dev/logs?after=${logsBefore}`)).logs as { time: string; text: string }[];
   const firstLog = logs.find((l) => /watch|update|reload|change/i.test(l.text));
   const logMs = firstLog ? Date.parse(firstLog.time) - t0 : null;
+  const events = logs.filter((l) => /\[ws-watch\]/.test(l.text)).map((l) => l.text.replace(/^.*\[ws-watch\] /, '').replace(/src\/pages\/\.index\.astro\.ws-[0-9a-f]+\.tmp/, 'TMP').replace(/src\/styles\/\.tokens\.css\.ws-[0-9a-f]+\.tmp/, 'TMP').replace('src/pages/index.astro', 'index.astro').replace('src/styles/tokens.css', 'tokens.css')).join(', ');
   const fmt = (v: number | null) => (v === null ? 'NEVER(20s)' : v < 0 ? 'n/a' : `${v}ms`);
-  const line = `${label}: server html ${fmt(tCss)}, server module ${fmt(tModule)}, browser ${fmt(tBrowser)}${tBrowser === null ? ` [last module HTTP ${lastModuleStatus}, page <style> has new value: ${lastCssomHasNew}]` : ''}, log ${logMs === null ? 'none' : `${logMs}ms "${firstLog!.text.replace(/\s+/g, ' ').slice(0, 60)}"`}`;
+  const line = `${label}: server html ${fmt(tCss)}, server module ${fmt(tModule)}, browser ${fmt(tBrowser)}${tBrowser === null ? ` [last module HTTP ${lastModuleStatus}, page <style> has new value: ${lastCssomHasNew}]` : ''}, watcher: ${events || 'none'}`;
   results.push(line);
   return line;
 }

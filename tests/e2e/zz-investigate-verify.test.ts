@@ -126,3 +126,9 @@ test('investigation: global CSS file (tokens.css), 4 saves', async (t) => {
     await t.test(line, () => {});
   }
 });
+
+// The CI log shows only top-level result lines, so the measurements are reported as the reason of
+// a skipped test (one line each), not as a failure.
+for (let i = 0; i < 20; i++) {
+  test(`investigation report line ${i + 1}`, (t) => { if (results[i]) t.skip(results[i]); else t.skip('-'); });
+}

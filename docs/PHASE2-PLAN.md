@@ -1,7 +1,7 @@
 # Phase 2 plan: prompt and component library, with automated GitHub testing
 
-**Status: PROPOSED, awaiting the owner's approval. Nothing here is implemented.**
-30 Nov 2026. Base: `main` at `1c02b78` (v0.1.0 plus D-025).
+**Status: APPROVED WITH AMENDMENTS by the owner on 1 Dec 2026** (D-026). Section 12 holds the amendments; where it differs from earlier sections, section 12 wins. P2-0 is in progress (PR #3); nothing else is implemented.
+Proposed 30 Nov 2026 on `main` at `1c02b78`.
 
 ## 1. What I reviewed
 
@@ -216,3 +216,89 @@ library/
 ## 11. Documents
 
 Add `PROMPTS.md` and `COMPONENTS.md` (formats, variable syntax, states, import rules). Keep README, ARCHITECTURE, SECURITY, TESTING, DECISIONS and CHANGELOG current. Each new decision gets a D-number when you approve it.
+
+## 12. Owner amendments (1 Dec 2026, binding)
+
+**Decisions 1 to 10 are approved, with these changes:**
+- **Decision 5:** subject to the stronger isolation in amendment 4.
+- **Decision 7:** `motion` is deferred. A basic interactive component built with existing dependencies and plain CSS (an invitation, service card or button) comes first. Any later need for `motion` is a separate proposal giving version, licence, purpose and cost.
+- **Delivery:** P2-0, P2-1, P2-2, then **Checkpoint A** (the prompt library demonstrated through its actual interface, with owner and independent review), then P2-3, P2-4, P2-5, then **Checkpoint B**.
+- **Branches:** each slice gets its own focused branch and pull request. Nothing merges without approval.
+- **Regressions:** all Phase 0 and Phase 1 tests must keep passing.
+- **Out of scope:** no Phase 3 insertion, live AI, deployment, client repository changes or paid services.
+
+### A1. Automated testing first (P2-0)
+
+- **Runners and pins:** standard GitHub-hosted Linux and Windows runners only. Node pinned to the tested version. Workflow dependencies pinned to verified full SHAs, or removed (D-027 removes them).
+- **Access:** read-only permissions, no secrets, no deployment credentials, no persisted checkout credentials, no `pull_request_target`.
+- **Data:** synthetic fixtures only. Upload only explicitly selected, sanitised evidence; P2-0 uploads none.
+- **Limits:** timeouts, cancellation and short evidence retention.
+- **Evidence:** results are verified on GitHub itself, not replaced with local evidence. A deliberately failing test must produce a failing check, and is then removed.
+- **Required checks:** Linux becomes required after the owner verifies and approves. Windows reports separately until compatibility is established.
+- **Cost:** runners, artifacts and caches stay within the free boundary. If repository visibility changes, stop and review costs.
+
+### A2. Prompt library: protection and usefulness (P2-1, P2-2)
+
+- **Complete before the workshop:** the prompt library is a complete, usable feature before any workshop work starts.
+- **Your documents:** local manual import of the owner's documents: Website Creative Director Master, New Website Chat Starter, CLIENT SEO AEO SOURCE, Website Attention and Search Opportunity, Website Agent Discovery and AI Search. They are never copied into this repository; tests use synthetic equivalents.
+- **Features:** search, categories, favourites, revision comparison, duplication, Markdown export, and an exact preview of the outgoing text.
+- **Scope in the service:** project scope is enforced in the local service (every list, read, export and fill is checked), not just hidden in the interface.
+- **Switching projects:** clears any previously selected private context (selection, excerpts, filled values).
+- **Explicit review:** nothing from another client is ever filled in automatically. Source excerpts and the outgoing context need explicit review before copying. Whole project files are never included automatically.
+- **Secret detection** is an extra protection, not a guarantee.
+- **Logs:** prompt bodies and filled-in values are kept out of logs. Only ids, revision numbers and hashes are logged.
+- **Storage:**
+  - approved revisions are never overwritten;
+  - safe writes (temporary file and rename) with conflict detection (hash check);
+  - a versioned storage format (`formatVersion` in every metadata file, with migrations).
+- **Backup and restore:** a test proves a restored library keeps revisions, variants, ownership and scope. Restoring or importing never executes anything.
+
+### A3. Framework-independent catalogue (P2-3)
+
+- **Inert entries:** Astro, HTML and CSS components can be catalogued as inert source files, with metadata, provenance, versions, design references and preview images you supply manually.
+- **No overclaiming:** rendering is never claimed for frameworks that aren't implemented. React is the only executable workshop framework at first.
+- **Ownership and licence:** the original rules apply. Client-specific work isn't available to unrelated projects without confirmed reuse rights.
+
+### A4. Workshop isolation (P2-4)
+
+- **What isn't enough:** a separate origin, an iframe, a clean environment and the Node network guard do not prove filesystem isolation.
+- **Before any imported component runs,** Studio must demonstrate a restricted environment with:
+  - no access to host credentials, unrelated projects, the private library or Studio's privileged API;
+  - filesystem access limited to the disposable workshop files and the required dependencies;
+  - network access blocked, including unrelated local services;
+  - no package scripts, dependency installation or host commands through imported code.
+- **Planned approach, to be proven before use:**
+  - an OS-level sandbox for the workshop process (namespaces on Linux, with network off and only the workshop folder and dependencies visible);
+  - the workshop's Vite file access restricted to the workshop folder;
+  - a static import allowlist (relative files within the component, `react` and `react-dom` only);
+  - a CSP of `default-src 'self'` with no `connect-src` to anything else.
+  - Where no effective sandbox exists (including Windows until one is proven), execution of imported components is disabled, with the reason shown.
+- **Messaging:** the `allow-scripts`-only iframe has an opaque (`null`) origin, so Studio never accepts messages just because they come from a `null` origin. Each message must:
+  - come from that iframe's own window;
+  - arrive over a dedicated `MessageChannel` port handed to the iframe at load;
+  - carry a per-session nonce;
+  - pass the schema.
+- **Attack tests:** synthetic components try to read files, write files, make network requests (outside and local), and reach Studio's API. All must fail and be reported.
+- **Shutdown:** the workshop stops safely and cleans up its processes and temporary files (tested).
+- **What a limited workshop proves:** one using fixed, reviewed synthetic components can demonstrate props and variants. It is never presented as proof that arbitrary imported components are safe. The full workshop acceptance tests are not marked passed while isolation or execution is unavailable.
+
+### Acceptance tests added or changed by the amendments
+
+| # | Test | Pass condition |
+| --- | --- | --- |
+| L14 | GitHub testing | As before, plus: a deliberately failing test produced a failing check on GitHub and was removed; results read from GitHub's runs |
+| L16 | Scope in the service | Direct API calls for another project's prompt (list, read, fill, export) are refused by the service |
+| L17 | Project switch | Switching projects clears selection, excerpts and filled values; nothing from the old project can be copied afterwards |
+| L18 | Explicit review | Copy stays disabled until the outgoing text and each source excerpt have been reviewed; whole files are never attached |
+| L19 | Logs | Prompt bodies and filled values never appear in Studio's logs (checked with synthetic markers) |
+| L20 | Safe storage | Approved revisions can't be overwritten; concurrent edits are detected and refused; `formatVersion` is checked and migrated |
+| L21 | Backup and restore | A restored library keeps revisions, variants, ownership and scope; restoring runs nothing |
+| L22 | Owner documents | The five document types import locally from synthetic stand-ins with the same shape; the real documents are imported only on the owner's machine |
+| L23 | Inert catalogue | Astro, HTML and CSS entries store metadata, versions and manual preview images; the interface never offers to render them |
+| L24 | Isolation attacks | Synthetic components that try file reads and writes, outside and local network, and Studio's API all fail and are reported |
+| L25 | Opaque-origin messaging | Messages from other windows, a forged nonce, another `null`-origin frame, or without the channel are ignored and logged |
+| L26 | Cleanup | Stopping the workshop leaves no process and no temporary files |
+| L27 | Basic component | A basic interactive component (plain CSS, existing dependencies) demonstrates props and variants in the limited workshop, labelled as not proving import safety |
+
+L8 and L12 now also require that imported-component execution is enabled only where L24 to L26 pass on that platform. Otherwise the result is recorded as NOT RUN, with the reason.
+

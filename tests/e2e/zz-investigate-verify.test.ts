@@ -50,7 +50,10 @@ before(async () => {
   await page.goto(origin + '/');
 });
 
-after(async () => { await browser?.close(); await studio?.close(); });
+after(async () => {
+  try { const all = (await api('GET', `/api/projects/${pid}/dev/logs?after=0`)).logs as { time: string; stream: string; text: string }[]; writeFileSync(join(RUN, 'dev-server-log.txt'), all.map((l) => `${l.time} ${l.stream} ${l.text}`).join('\n')); } catch { /* best effort */ }
+  await browser?.close(); await studio?.close();
+});
 
 const hashOf = (rel: string) => indexAstro(readFileSync(join(WORK, rel), 'utf8')).hash8;
 const btnId = () => { const idx = indexAstro(readFileSync(join(WORK, PAGE), 'utf8')); const el = idx.elements.find((e) => e.tag === 'a' && e.classes.includes('btn'))!; return makeId(PAGE, el.offset, idx.hash8); };
@@ -62,33 +65,43 @@ async function measure(label: string, edit: Record<string, unknown>, cssProbe: R
   await api('POST', `/api/projects/${pid}/proposals/${p.id}/apply`, {});
   const t0 = Date.now();
   const newHash = markupFile ? hashOf(markupFile) : null;
+  const moduleUrl = markupFile ? `${origin}/${markupFile}?astro&type=style&index=0&lang.css` : null;
+  let tModule: number | null = moduleUrl ? null : -1;
   let tMarkup: number | null = markupFile ? null : -1;
   let tCss: number | null = null;
   let firstSeen = '';
   // In parallel: a real browser reloads the page and reads the computed value, as Studio's check does.
+  let lastModuleStatus = 'none';
+  let lastCssomHasNew = 'n/a';
+  const onResp = (r: import('playwright').Response) => { if (r.url().includes('type=style')) lastModuleStatus = String(r.status()); };
+  page.on('response', onResp);
   const browserLoop = (async () => {
     for (let i = 0; i < 80; i++) {
       await page.goto(origin + '/', { waitUntil: 'load' }).catch(() => undefined);
+      await sleep(50);
       const v = await page.locator(browserCheck.selector).first().evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), browserCheck.prop).catch(() => '');
+      lastCssomHasNew = await page.evaluate((src) => { const re = new RegExp(src); return Array.from(document.querySelectorAll('style')).some((st) => re.test(st.textContent ?? '')) ? 'yes' : 'no'; }, cssProbe.source).catch(() => '?');
       if (v === browserCheck.px) return Date.now() - t0;
       await sleep(150);
     }
     return null;
   })();
-  for (let i = 0; i < 200 && (tMarkup === null || tCss === null); i++) {
+  for (let i = 0; i < 200 && (tMarkup === null || tCss === null || tModule === null); i++) {
     const html = await (await fetch(origin + '/', { headers: { Accept: 'text/html' } })).text();
     const ms = Date.now() - t0;
+    if (tModule === null && moduleUrl && cssProbe.test(await (await fetch(moduleUrl)).text())) tModule = ms;
     if (tMarkup === null && newHash && html.includes(`:${newHash}"`)) tMarkup = ms;
     if (tCss === null && cssProbe.test(html)) tCss = ms;
     if (!firstSeen && (tMarkup !== null && tMarkup >= 0) !== (tCss !== null)) firstSeen = tCss !== null ? 'css first' : 'markup first';
     await sleep(100);
   }
   const tBrowser = await browserLoop;
+  page.off('response', onResp);
   const logs = (await api('GET', `/api/projects/${pid}/dev/logs?after=${logsBefore}`)).logs as { time: string; text: string }[];
   const firstLog = logs.find((l) => /watch|update|reload|change/i.test(l.text));
   const logMs = firstLog ? Date.parse(firstLog.time) - t0 : null;
   const fmt = (v: number | null) => (v === null ? 'NEVER(20s)' : v < 0 ? 'n/a' : `${v}ms`);
-  const line = `${label}: markup ${fmt(tMarkup)}, css ${fmt(tCss)}, browser ${fmt(tBrowser)}${firstSeen ? ` (${firstSeen})` : ''}, first dev-server log ${logMs === null ? 'none' : `${logMs}ms "${firstLog!.text.replace(/\s+/g, ' ').slice(0, 60)}"`}`;
+  const line = `${label}: server html ${fmt(tCss)}, server module ${fmt(tModule)}, browser ${fmt(tBrowser)}${tBrowser === null ? ` [last module HTTP ${lastModuleStatus}, page <style> has new value: ${lastCssomHasNew}]` : ''}, log ${logMs === null ? 'none' : `${logMs}ms "${firstLog!.text.replace(/\s+/g, ' ').slice(0, 60)}"`}`;
   results.push(line);
   return line;
 }
@@ -102,6 +115,21 @@ test('investigation: component style block (index.astro), 12 saves', async (t) =
     const re = new RegExp(`padding:\\s*${v.replace(/\./g, '\\.').replace(' ', '\\s+')}`);
     const [a, b] = v.split(' ').map((x) => `${Math.round(parseFloat(x) * 16 * 100) / 100}px`);
     const line = await measure(`astro#${i + 1}`, { kind: 'style', id: btnId(), property: 'padding', value: v, media: null }, re, PAGE, { selector: 'a.btn', prop: 'padding', px: `${a} ${b}` });
+    await t.test(line, () => {});
+  }
+});
+
+test('investigation: first save after a fresh page load, 6 trials', async (t) => {
+  for (let i = 0; i < 6; i++) {
+    await page.context().close();
+    const ctx = await browser.newContext();
+    page = await ctx.newPage();
+    await page.goto(origin + '/', { waitUntil: 'load' });
+    await sleep(2000);
+    const v = `${3 + i / 10}rem ${4 + i / 10}rem`;
+    const re = new RegExp(`padding:\\s*${v.replace(/\./g, '\\.').replace(' ', '\\s+')}`);
+    const [a, b] = v.split(' ').map((x) => `${Math.round(parseFloat(x) * 16 * 100) / 100}px`);
+    const line = await measure(`first#${i + 1}`, { kind: 'style', id: btnId(), property: 'padding', value: v, media: null }, re, PAGE, { selector: 'a.btn', prop: 'padding', px: `${a} ${b}` });
     await t.test(line, () => {});
   }
 });
@@ -127,8 +155,20 @@ test('investigation: global CSS file (tokens.css), 4 saves', async (t) => {
   }
 });
 
+test('investigation: dev server log summary', async () => {
+  const all = (await api('GET', `/api/projects/${pid}/dev/logs?after=0`)).logs as { text: string }[];
+  const rejections = all.filter((l) => /UnhandledRejection/.test(l.text)).length;
+  const tmpErrors = all.filter((l) => /ENOENT[^']*'[^']*\.ws-[0-9a-f]+\.tmp/.test(l.text)).length;
+  const tmpMentions = all.filter((l) => /\.ws-[0-9a-f]+\.tmp/.test(l.text)).length;
+  const watchLines = all.filter((l) => /\[watch\]/.test(l.text)).length;
+  const reloads = all.filter((l) => /reload|restart/i.test(l.text)).length;
+  results.push(`dev log: ${all.length} lines, unhandled rejections ${rejections}, ENOENT on Studio temp file ${tmpErrors}, lines mentioning a Studio temp file ${tmpMentions}, [watch] lines ${watchLines}, reload/restart lines ${reloads}`);
+  const samples = all.filter((l) => /\.ws-[0-9a-f]+\.tmp|reload|restart/i.test(l.text)).slice(0, 4).map((l) => l.text.replace(/\s+/g, ' ').replace(/[A-Za-z]:?[\\/][^ ']*[\\/](src[\\/])/g, '$1').slice(0, 150));
+  for (const smp of samples) results.push(`dev log sample: ${smp}`);
+});
+
 // The CI log shows only top-level result lines, so the measurements are reported as the reason of
 // a skipped test (one line each), not as a failure.
-for (let i = 0; i < 20; i++) {
+for (let i = 0; i < 32; i++) {
   test(`investigation report line ${i + 1}`, (t) => { if (results[i]) t.skip(results[i]); else t.skip('-'); });
 }

@@ -390,3 +390,15 @@ Linux: no stale save in about 120 measured on GitHub.
 - typecheck and licences pass;
 - unit 80, Phase 0 16, e2e 18 (`ui` 6, `confirm` 9, `verify` 3), isolation 4, platform 6;
 - 0 failures.
+
+**Five consecutive Windows runs, first candidate `6b37cde`** (GitHub run 46611709274, attempts 1–5; Linux run 46611709285 passed every suite):
+
+| Attempt | Result | Details |
+| --- | --- | --- |
+| 1 | pass | typecheck, licences, UI build; unit 80, platform 6, Phase 0 16, e2e 18, isolation 4 |
+| 2 | pass | same |
+| 3 | pass | same |
+| 4 | **fail** | e2e 16/18. "Vertical slice" read the temporary preview straight after pressing Enter on its second edit, before Studio had applied it. Since D-024, each edit waits for Studio's impact check and the browser's confirmation, and the Windows runner was slower. The colour had applied; the padding not yet. "Impact is shown before approval" then failed because that unfinished edit was still pending. Both are timing faults in the older `ui.test.ts`, before any save; the new verification passed. |
+| 5 | pass | same as 1 |
+
+**Fix (test only):** `ui.test.ts` now waits for the Diff tab's pending count after each edit, here and in two similar places (one used a fixed 500 ms wait). Studio's behaviour is unchanged. Because the test changed, the five-run series is repeated on the new candidate.

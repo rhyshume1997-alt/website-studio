@@ -595,8 +595,8 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
   const isRepo = existsSync(join(WORK, '.git'));
   // Static check: Studio's source never runs git and only spawns node (dev server) or taskkill.
   const srcFiles = walkFiles(join(REPO, 'src')).filter((f) => /\.(ts|mjs|js)$/.test(f));
-  const spawners = srcFiles.filter((f) => /child_process/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1));
-  const gitUse = srcFiles.filter((f) => /spawn\(\s*['"]git|exec\w*\(\s*['"]git|['"]push['"]/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1));
+  const spawners = srcFiles.filter((f) => /child_process/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1).replace(/\\/g, '/')); // same answer on Windows
+  const gitUse = srcFiles.filter((f) => /spawn\(\s*['"]git|exec\w*\(\s*['"]git|['"]push['"]/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1).replace(/\\/g, '/'));
   record('T16', 'No outside effects', { browserRequests: requests.length, nonLocalBrowserRequests: nonLocal, devServerNetguard: devNet || '(empty)', serviceNetguard: svcNet || '(empty)', buildNetguard: buildNet || '(empty)', workCopyIsGitRepo: isRepo, filesUsingChildProcess: spawners, filesRunningGit: gitUse }, () => {
     assert.equal(nonLocal.length, 0, nonLocal.join('\n'));
     assert.equal(devNet, '');

@@ -1,9 +1,10 @@
 // Path safety. Every file Studio reads or writes for a project goes through resolveInside().
 // Approved roots are stored as canonical real paths. Relative paths with "..", absolute paths,
 // drive letters, NUL bytes and symlinks that lead outside the root are refused.
-import { realpathSync, existsSync, statSync, lstatSync } from 'node:fs';
+import { realpathSync, existsSync, statSync, lstatSync, readlinkSync } from 'node:fs';
 import { promises as fsp } from 'node:fs';
-import { dirname, isAbsolute, join, relative, sep, basename } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep, basename, resolve, posix, win32 } from 'node:path';
+import { homedir } from 'node:os';
 import { randomBytes, createHash } from 'node:crypto';
 
 export class PathRefused extends Error {
@@ -163,4 +164,193 @@ export async function withFileLock<T>(absPath: string, fn: () => Promise<T>): Pr
     release();
     if (fileQueues.get(key) === chained) fileQueues.delete(key);
   }
+}
+
+// --------------------------------------------------------------------------- Private library path safety
+
+const RESERVED_WIN_SEG = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+
+/**
+ * Returns the default OS user-specific application data folder for Studio's private library,
+ * always outside the public Studio repository.
+ */
+export function defaultUserLibraryDir(opts: {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+} = {}): string {
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  const home = opts.homeDir ?? homedir();
+
+  if (platform === 'win32') {
+    const base = (env.LOCALAPPDATA && env.LOCALAPPDATA.trim())
+      || (env.APPDATA && env.APPDATA.trim())
+      || win32.join(home, 'AppData', 'Local');
+    return win32.join(base, 'WebsiteStudio', 'library');
+  }
+  if (platform === 'darwin') {
+    return posix.join(home, 'Library', 'Application Support', 'WebsiteStudio', 'library');
+  }
+  const xdg = env.XDG_DATA_HOME && env.XDG_DATA_HOME.trim()
+    ? env.XDG_DATA_HOME.trim()
+    : posix.join(home, '.local', 'share');
+  return posix.join(xdg, 'website-studio', 'library');
+}
+
+function normalisePathForOverlap(p: string, ci: boolean): string {
+  let s = p.replace(/\\/g, '/');
+  if (s.startsWith('//')) {
+    s = '//' + s.slice(2).replace(/\/+/g, '/');
+  } else {
+    s = s.replace(/\/+/g, '/');
+  }
+  if (s.length > 1 && !/^[A-Za-z]:\/$/.test(s)) {
+    s = s.replace(/\/+$/, '');
+  }
+  return ci ? s.toLowerCase() : s;
+}
+
+function normContains(parent: string, child: string): boolean {
+  if (child === parent) return true;
+  const prefix = parent.endsWith('/') ? parent : parent + '/';
+  return child.startsWith(prefix);
+}
+
+/**
+ * True if paths `a` and `b` are equal, or either contains the other.
+ * Handles both POSIX and Windows separators and optional case-insensitive matching.
+ */
+export function pathsOverlap(a: string, b: string, opts: { caseInsensitive?: boolean } = {}): boolean {
+  const ci = opts.caseInsensitive ?? caseInsensitive;
+  const na = normalisePathForOverlap(a, ci);
+  const nb = normalisePathForOverlap(b, ci);
+  return normContains(na, nb) || normContains(nb, na);
+}
+
+function validateNewSegment(seg: string, fullPath: string): void {
+  if (!seg || seg === '.' || seg === '..') throw new PathRefused(`Invalid path segment in ${fullPath}`);
+  if (seg.includes(':')) throw new PathRefused(`Paths containing ":" are refused: ${fullPath}`);
+  if (RESERVED_WIN_SEG.test(seg)) throw new PathRefused(`Reserved Windows device name in path: ${fullPath}`);
+  if (/[. ]$/.test(seg)) throw new PathRefused(`Path segments ending in a dot or space are refused: ${fullPath}`);
+}
+
+/**
+ * Resolves a folder path (which may not exist yet) to its canonical real path without creating
+ * anything on disk. Follows existing and dangling symlinks so symlink aliases cannot hide where
+ * a path actually leads.
+ */
+export function canonicalisePath(target: string, depth = 0): string {
+  if (typeof target !== 'string' || !target.trim() || target.includes('\0')) {
+    throw new PathRefused('Folder path is empty or invalid');
+  }
+  if (depth > 20) throw new PathRefused(`Too many symbolic link hops while resolving: ${target}`);
+
+  const abs = resolve(target.trim());
+  const missing: string[] = [];
+  let cur = abs;
+
+  while (true) {
+    let st;
+    try {
+      st = lstatSync(cur);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') {
+        const parent = dirname(cur);
+        if (parent === cur) throw new PathRefused(`Folder path root does not exist: ${target}`);
+        missing.unshift(basename(cur));
+        cur = parent;
+        continue;
+      }
+      throw new PathRefused(`Cannot inspect path ${target}: ${(err as Error).message}`);
+    }
+
+    if (st.isSymbolicLink()) {
+      let realLink: string | null = null;
+      try {
+        realLink = realpathSync.native(cur);
+      } catch {
+        realLink = null;
+      }
+      if (realLink !== null) {
+        if (!statSync(realLink).isDirectory()) {
+          throw new PathRefused(`Path points to a file, not a folder: ${target}`);
+        }
+        for (const seg of missing) validateNewSegment(seg, target);
+        return missing.length ? join(realLink, ...missing) : realLink;
+      }
+      // Dangling symlink: resolve its target so we still detect where it points.
+      const linkTarget = readlinkSync(cur);
+      const nextTarget = resolve(dirname(cur), linkTarget, ...missing);
+      return canonicalisePath(nextTarget, depth + 1);
+    }
+
+    if (!st.isDirectory()) {
+      throw new PathRefused(`Path points to a file, not a folder: ${target}`);
+    }
+
+    const realBase = realpathSync.native(cur);
+    for (const seg of missing) validateNewSegment(seg, target);
+    return missing.length ? join(realBase, ...missing) : realBase;
+  }
+}
+
+/**
+ * Validates that a candidate library folder is safe and does not overlap (in either direction)
+ * the Studio repository or any approved client project. Checks both logical and canonical real
+ * paths so symlinks pointing into or out of protected folders are refused.
+ */
+export function validateLibraryDir(
+  candidate: string,
+  opts: {
+    repoRoot?: string;
+    projectRoots?: { name?: string; root: string }[];
+    caseInsensitive?: boolean;
+  } = {},
+): string {
+  if (typeof candidate !== 'string' || !candidate.trim() || candidate.includes('\0')) {
+    throw new PathRefused('Library folder path is empty or invalid');
+  }
+  const logicalCandidate = resolve(candidate.trim());
+  const canonicalCandidate = canonicalisePath(logicalCandidate);
+  const candidateForms = logicalCandidate === canonicalCandidate
+    ? [canonicalCandidate]
+    : [logicalCandidate, canonicalCandidate];
+
+  const overlapOpts = opts.caseInsensitive !== undefined ? { caseInsensitive: opts.caseInsensitive } : {};
+
+  if (opts.repoRoot) {
+    const repoLogical = resolve(opts.repoRoot);
+    let repoCanonical = repoLogical;
+    try { repoCanonical = canonicalisePath(repoLogical); } catch { /* keep logical */ }
+    const repoForms = repoLogical === repoCanonical ? [repoCanonical] : [repoLogical, repoCanonical];
+    for (const c of candidateForms) {
+      for (const r of repoForms) {
+        if (pathsOverlap(c, r, overlapOpts)) {
+          throw new PathRefused(
+            'Library folder must be outside the Website Studio repository and cannot contain it. Choose a private user folder.',
+          );
+        }
+      }
+    }
+  }
+
+  for (const proj of opts.projectRoots ?? []) {
+    const projLogical = resolve(proj.root);
+    let projCanonical = projLogical;
+    try { projCanonical = canonicalisePath(projLogical); } catch { /* keep logical */ }
+    const projForms = projLogical === projCanonical ? [projCanonical] : [projLogical, projCanonical];
+    for (const c of candidateForms) {
+      for (const pr of projForms) {
+        if (pathsOverlap(c, pr, overlapOpts)) {
+          throw new PathRefused(
+            `Library folder cannot overlap approved project "${proj.name ?? proj.root}". Choose a separate private folder.`,
+          );
+        }
+      }
+    }
+  }
+
+  return canonicalCandidate;
 }

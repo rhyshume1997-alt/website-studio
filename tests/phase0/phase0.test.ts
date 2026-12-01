@@ -6,8 +6,9 @@
 import '../../src/service/netguard.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, statSync, symlinkSync, appendFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync, statSync, symlinkSync, appendFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -20,6 +21,7 @@ const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const RUN = join(REPO, 'test-artifacts', `phase0-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 const WORK = join(RUN, 'astro-basic');
 const DATA = join(RUN, 'studio-data');
+const LIB_DIR = mkdtempSync(join(tmpdir(), 'ws-phase0-lib-'));
 const SERVICE_NETLOG = join(RUN, 'netguard-service.log');
 process.env.WS_NETGUARD_LOG = SERVICE_NETLOG;
 const PAGE_FILE = join(WORK, 'src/pages/index.astro');
@@ -131,7 +133,7 @@ before(async () => {
   cpSync(FIX, WORK, { recursive: true, filter: (s) => !/^[\\/](dist|\.astro)([\\/]|$)/.test(s.slice(FIX.length)) });
   writeFileSync(SERVICE_NETLOG, '');
   assert.ok(existsSync(join(REPO, 'ui/dist/harness.html')), 'Run npm run build:ui first');
-  studio = await startStudio({ port: 0, dataDir: DATA, uiDir: join(REPO, 'ui/dist'), testAdapters: true });
+  studio = await startStudio({ port: 0, dataDir: DATA, libraryDir: LIB_DIR, uiDir: join(REPO, 'ui/dist'), testAdapters: true });
   writeFileSync(join(DATA, 'netguard.log'), '');
   csrf = (await ok<{ csrf: string }>('GET', '/api/session')).csrf;
   const insp = await ok<{ ok: boolean; proposedCommand: string; safety: { blocking: number; warnings: number; warningsHash: string; findings: { kind: string }[] } }>('POST', '/api/projects/inspect', { path: WORK });
@@ -166,6 +168,7 @@ after(async () => {
   writeFileSync(join(RUN, 'phase0-results.json'), JSON.stringify({ meta, results }, null, 2));
   await browser?.close();
   await studio?.close();
+  rmSync(LIB_DIR, { recursive: true, force: true });
   console.log(`\nEvidence: ${join(RUN, 'phase0-results.json')}`);
   for (const [id, r] of Object.entries(results)) console.log(`${id} ${r.result} ${r.name}`);
 });

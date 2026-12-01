@@ -143,7 +143,7 @@ temporary edit (browser only) → propose (service, in memory) → diff shown �
 | `netguard.log` | Any blocked non-local connection from a dev server (empty in all test runs) |
 | `run/<id>/astro.studio.config.mjs` | Generated wrapper config |
 | `settings.json` | Studio settings (such as a custom library folder path) |
-| `library/` (or `--library-dir`) | Prompt library (`library.json`, `prompts/<id>/prompt.json`, `prompts/<id>/revisions/<n>.md`, `log.jsonl`). Configurable folder outside client projects and this repository. See [PROMPTS.md](PROMPTS.md) |
+| Private library folder (`--library-dir`, `WS_LIBRARY_DIR`, or OS user app-data default outside the repository) | Prompt library (`library.json`, `prompts/<id>/prompt.json`, `prompts/<id>/revisions/<n>.md`, `log.jsonl`), validated to never overlap this repository or any approved project in either direction. See [PROMPTS.md](PROMPTS.md) |
 | `screenshots/` | Handoff screenshots |
 
 There is no database: search over the prompt library uses an in-memory index rebuilt from files on startup (DECISIONS D-006, D-026).

@@ -6,7 +6,8 @@ import { createServer, type IncomingMessage, type ServerResponse, type Server } 
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync } from 'node:fs';
 import { join, extname, resolve, relative, sep } from 'node:path';
-import { canonicalRoot, isInside, PathRefused } from '../core/paths.ts';
+import { fileURLToPath } from 'node:url';
+import { canonicalRoot, defaultUserLibraryDir, pathsOverlap, validateLibraryDir, PathRefused } from '../core/paths.ts';
 import { ProjectFiles, detectAstroProject } from '../core/project.ts';
 import { inspect, planEdit, planEdits, tokenUsage, validObserved, EditRefused, type EditRequest } from '../core/styles.ts';
 import { ChangeStore, StaleWrite, FileLocked, HistoryIncomplete, type Proposal } from '../core/changes.ts';
@@ -18,17 +19,20 @@ import {
   PromptNotFoundError,
   PromptScopeError,
   PromptConflictError,
+  RestoreConflictError,
   ApprovedRevisionImmutableError,
   RevisionTamperedError,
   FormatVersionError,
   type CreatePromptInput,
   type UpdatePromptInput,
   type PromptScope,
+  type RestoreMode,
+  type RestoreConflictPolicy,
 } from '../core/prompt-library.ts';
 import { DevServer, commandFor } from './devserver.ts';
 import { scanProject } from '../core/safety-scan.ts';
 
-export interface StudioOptions { port: number; dataDir: string; libraryDir?: string; uiDir: string; testAdapters?: boolean }
+export interface StudioOptions { port: number; dataDir: string; libraryDir?: string; repoRoot?: string; uiDir: string; testAdapters?: boolean }
 
 interface ProjectRecord {
   id: string;
@@ -73,21 +77,31 @@ export async function startStudio(opts: StudioOptions) {
   const projectsFile = join(dataDir, 'projects.json');
   const settingsFile = join(dataDir, 'settings.json');
   const securityLog = join(dataDir, 'security.jsonl');
-  const defaultLibraryDir = join(dataDir, 'library');
+  const studioRepoRoot = resolve(opts.repoRoot ?? fileURLToPath(new URL('../..', import.meta.url)));
+  const defaultLibraryDir = defaultUserLibraryDir();
+  const loadProjects = (): ProjectRecord[] => (existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, 'utf8')).projects : []);
+  const saveProjects = (list: ProjectRecord[]) => writeFileSync(projectsFile, JSON.stringify({ projects: list }, null, 2));
   const loadSettings = (): { libraryDir?: string } => {
     if (!existsSync(settingsFile)) return {};
     try { return JSON.parse(readFileSync(settingsFile, 'utf8')) as { libraryDir?: string }; } catch { return {}; }
   };
   const saveSettings = (s: { libraryDir?: string }) => writeFileSync(settingsFile, JSON.stringify(s, null, 2) + '\n');
-  const initialLibDir = opts.libraryDir ?? loadSettings().libraryDir ?? defaultLibraryDir;
+  const resolveAndValidateLibraryDir = (candidate: string): string =>
+    validateLibraryDir(candidate, {
+      repoRoot: studioRepoRoot,
+      projectRoots: loadProjects().map((p) => ({ name: p.name, root: p.root })),
+    });
+  const envLibraryDir = process.env.WS_LIBRARY_DIR && process.env.WS_LIBRARY_DIR.trim()
+    ? process.env.WS_LIBRARY_DIR.trim()
+    : undefined;
+  const savedLibraryDir = loadSettings().libraryDir;
+  const rawInitialLibDir = opts.libraryDir ?? envLibraryDir ?? savedLibraryDir ?? defaultLibraryDir;
+  const initialLibDir = resolveAndValidateLibraryDir(rawInitialLibDir);
   let library = new PromptLibrary(initialLibDir);
   const adapters = new AdapterRegistry(!!opts.testAdapters);
   const devServers = new Map<string, DevServer>();
   const changeStores = new Map<string, ChangeStore>();
   let origins: string[] = [];
-
-  const loadProjects = (): ProjectRecord[] => (existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, 'utf8')).projects : []);
-  const saveProjects = (list: ProjectRecord[]) => writeFileSync(projectsFile, JSON.stringify({ projects: list }, null, 2));
   const project = (id: string): ProjectRecord => {
     const p = loadProjects().find((x) => x.id === id);
     if (!p) throw new HttpError(404, 'unknown_project', 'Unknown or unapproved project');
@@ -187,8 +201,10 @@ export async function startStudio(opts: StudioOptions) {
   });
 
   route('POST', '/api/projects/approve', ({ body }) => {
+    const rawPath = str(body.path, 'path', 1000);
+    const logicalPath = resolve(rawPath);
     let root: string;
-    try { root = canonicalRoot(str(body.path, 'path', 1000)); } catch (e) { throw new HttpError(400, 'bad_path', (e as Error).message); }
+    try { root = canonicalRoot(rawPath); } catch (e) { throw new HttpError(400, 'bad_path', (e as Error).message); }
     const det = detectAstroProject(root);
     if (!det.ok) throw new HttpError(400, 'not_supported', det.reason);
     const cmd = commandFor(root, det.astroBin, '<Studio wrapper config, outside your repo>', null);
@@ -196,8 +212,8 @@ export async function startStudio(opts: StudioOptions) {
     const safety = scanProject(root);
     if (safety.blocking) throw new HttpError(400, 'unsafe_project', `Not approved: the safety check found ${safety.blocking} problem(s) that must be removed from the copy first: ${safety.findings.filter((f) => f.severity === 'block').map((f) => `${f.file}${f.line ? ':' + f.line : ''} (${f.detail})`).join('; ')}`);
     if (safety.warnings && body.acknowledgedWarnings !== safety.warningsHash) throw new HttpError(400, 'warnings_not_acknowledged', `The safety check found ${safety.warnings} warning(s). Review them and acknowledge this exact list to approve.`);
-    if (isInside(dataDir, root) || isInside(root, dataDir)) throw new HttpError(400, 'bad_path', 'Cannot approve a folder that contains, or is inside, Studio\'s data folder');
-    if (isInside(library.root, root) || isInside(root, library.root)) throw new HttpError(400, 'bad_path', 'Cannot approve a folder that overlaps Studio\'s library folder');
+    if (pathsOverlap(dataDir, root) || pathsOverlap(dataDir, logicalPath)) throw new HttpError(400, 'bad_path', 'Cannot approve a folder that contains, or is inside, Studio\'s data folder');
+    if (pathsOverlap(library.root, root) || pathsOverlap(library.root, logicalPath)) throw new HttpError(400, 'bad_path', 'Cannot approve a folder that overlaps Studio\'s library folder');
     const id = createHash('sha256').update(root).digest('hex').slice(0, 12);
     const list = loadProjects().filter((p) => p.id !== id);
     const rec: ProjectRecord = { id, name: typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : root.split(sep).pop()!, root, framework: 'astro', astroVersion: det.astroVersion, configFile: det.configFile, astroBin: det.astroBin, approvedCommand: cmd.display, approvedAt: new Date().toISOString(), acknowledgedWarningsHash: safety.warnings ? safety.warningsHash : null };
@@ -327,13 +343,8 @@ export async function startStudio(opts: StudioOptions) {
   route('POST', '/api/library/location', ({ body }) => {
     const rawPath = str(body.path, 'path', 1000).trim();
     if (!rawPath || rawPath.includes('\0')) throw new HttpError(400, 'bad_path', 'Library folder path is required');
-    const resolved = resolve(rawPath);
-    for (const p of loadProjects()) {
-      if (isInside(resolved, p.root) || isInside(p.root, resolved)) {
-        throw new HttpError(400, 'bad_path', `Library folder cannot overlap approved project "${p.name}"`);
-      }
-    }
-    const nextLib = new PromptLibrary(resolved);
+    const validated = resolveAndValidateLibraryDir(rawPath);
+    const nextLib = new PromptLibrary(validated);
     library = nextLib;
     saveSettings({ ...loadSettings(), libraryDir: library.root });
     const pid = activeProjectId(body.projectId);
@@ -343,7 +354,9 @@ export async function startStudio(opts: StudioOptions) {
   route('POST', '/api/library/backup', () => ({ backup: library.createBackup() }));
 
   route('POST', '/api/library/restore', async ({ body }) => {
-    const restored = await library.restoreBackup(body.backup ?? body);
+    const mode = typeof body.mode === 'string' ? body.mode as RestoreMode : undefined;
+    const onConflict = typeof body.onConflict === 'string' ? body.onConflict as RestoreConflictPolicy : undefined;
+    const restored = await library.restoreBackup(body.backup ?? body, { mode, onConflict });
     return { restored };
   });
 
@@ -397,25 +410,34 @@ export async function startStudio(opts: StudioOptions) {
 
   route('POST', '/api/prompts/:id/update', async ({ params, body }) => {
     const pid = activeProjectId(body.projectId);
-    return { prompt: await library.update(params[0], body as unknown as UpdatePromptInput, pid) };
+    const updated = await library.update(params[0], body as unknown as UpdatePromptInput, pid);
+    if (body.confirmMakeGlobal === true && updated.scope.kind === 'global') {
+      security('library', 'prompt-promoted-global', { promptId: updated.id, revision: updated.currentRevision });
+    }
+    return { prompt: updated };
   });
 
   route('POST', '/api/prompts/:id/approve', async ({ params, body }) => {
     const pid = activeProjectId(body.projectId);
     const rev = body.revision !== undefined ? Number(body.revision) : undefined;
     const expectedHash = typeof body.expectedHash === 'string' ? body.expectedHash : undefined;
-    return { prompt: await library.approveRevision(params[0], rev, pid, expectedHash) };
+    const expectedRevisionHash = typeof body.expectedRevisionHash === 'string' ? body.expectedRevisionHash : undefined;
+    return { prompt: await library.approveRevision(params[0], rev, pid, expectedHash, expectedRevisionHash) };
   });
 
   route('POST', '/api/prompts/:id/duplicate', async ({ params, body }) => {
     const pid = activeProjectId(body.projectId);
-    return {
-      prompt: await library.duplicate(params[0], {
-        name: typeof body.name === 'string' ? body.name : undefined,
-        revision: body.revision !== undefined ? Number(body.revision) : undefined,
-        scope: body.scope as PromptScope | undefined,
-      }, pid),
-    };
+    const created = await library.duplicate(params[0], {
+      name: typeof body.name === 'string' ? body.name : undefined,
+      revision: body.revision !== undefined ? Number(body.revision) : undefined,
+      scope: body.scope as PromptScope | undefined,
+      confirmMakeGlobal: body.confirmMakeGlobal === true,
+      expectedBodyHash: typeof body.expectedBodyHash === 'string' ? body.expectedBodyHash : undefined,
+    }, pid);
+    if (body.confirmMakeGlobal === true && created.scope.kind === 'global') {
+      security('library', 'prompt-duplicated-global', { promptId: created.id, sourceId: params[0] });
+    }
+    return { prompt: created };
   });
 
   route('GET', '/api/prompts/:id/revisions/:rev', ({ params, url }) => {
@@ -426,7 +448,8 @@ export async function startStudio(opts: StudioOptions) {
   route('POST', '/api/prompts/:id/revisions/:rev/overwrite', async ({ params, body }) => {
     const pid = activeProjectId(body.projectId);
     const expectedHash = typeof body.expectedHash === 'string' ? body.expectedHash : undefined;
-    return { prompt: await library.overwriteRevision(params[0], Number(params[1]), str(body.body, 'body', 500_000), pid, expectedHash) };
+    const expectedRevisionHash = typeof body.expectedRevisionHash === 'string' ? body.expectedRevisionHash : undefined;
+    return { prompt: await library.overwriteRevision(params[0], Number(params[1]), str(body.body, 'body', 500_000), pid, expectedHash, expectedRevisionHash) };
   });
 
   route('GET', '/api/prompts/:id/compare', ({ params, url }) => {
@@ -515,6 +538,7 @@ export async function startStudio(opts: StudioOptions) {
       if (e instanceof PromptNotFoundError) { send(res, 404, { error: e.message, code: e.code }); return; }
       if (e instanceof PromptScopeError) { security('service', 'prompt-scope-refused', { path: url.pathname }); send(res, 403, { error: e.message, code: e.code }); return; }
       if (e instanceof PromptConflictError) { send(res, 409, { error: e.message, code: e.code }); return; }
+      if (e instanceof RestoreConflictError) { send(res, 409, { error: e.message, code: e.code }); return; }
       if (e instanceof ApprovedRevisionImmutableError) { send(res, 409, { error: e.message, code: e.code }); return; }
       if (e instanceof RevisionTamperedError) { security('service', 'revision-tampered', { path: url.pathname }); send(res, 409, { error: e.message, code: e.code }); return; }
       if (e instanceof FormatVersionError) { send(res, 409, { error: e.message, code: e.code }); return; }

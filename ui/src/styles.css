@@ -159,6 +159,7 @@ pre.logs { margin: 0; white-space: pre-wrap; }
 .badge-err { color: var(--err); }
 .prompt-banner { padding: 6px 12px; background: var(--panel-2); border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .prompt-banner-err { background: var(--del-bg); color: var(--err); }
+.prompt-banner-warn { background: var(--panel-2); border: 1px solid var(--warn); border-radius: 6px; color: var(--ink); padding: 8px 10px; }
 
 .prompt-body-area { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .prompt-editor-pane { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 10px 12px; gap: 8px; }

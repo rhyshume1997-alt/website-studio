@@ -274,6 +274,35 @@ Findings appear on screen and in logs, so they never repeat matched values. Quot
 
 Phase 2 needs its own approved implementation brief.
 
+## D-026 Phase 2 approved with amendments
+
+**Approved by the owner on 1 Dec 2026:** the direction of `PHASE2-PLAN.md` at `f51f4dc`, with amendments A1 to A4 (section 12 of the plan).
+
+**Approved decisions:**
+1. A separate, configurable local library folder outside client projects and this repository.
+2. Markdown prompt bodies with JSON metadata.
+3. No database for now.
+4. The proposed variable syntax and escaping.
+5. Original reviewed components only, subject to the stronger isolation in A4.
+6. React and TSX for initial workshop rendering.
+7. `motion` is deferred until the basic workshop passes its acceptance tests.
+8. Declared editable props.
+9. Component insertion moves to Phase 3.
+10. Automated GitHub testing on free standard runners.
+
+**Amendments, in short:**
+- **A1:** automated testing comes first, as its own pull request.
+- **A2:** the prompt library is protected by the service (scope, context review, logs, safe and versioned storage, backup and restore) and complete before any workshop work.
+- **A3:** the catalogue is framework-independent, with Astro, HTML and CSS entries kept inert.
+- **A4:** a proven restricted environment is required before imported components run; opaque-origin messaging is authenticated properly; cleanup is tested.
+
+Phase 1 is closed as an experimental release. Its editor and safety protections are preserved.
+
+**Unresolved limitations at approval:**
+- no proven filesystem isolation for imported component execution yet;
+- Windows not verified by the owner;
+- `motion` not approved.
+
 ## D-027 Automated GitHub testing without third-party actions (P2-0)
 
 **Decision:**

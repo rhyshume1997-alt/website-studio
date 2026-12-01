@@ -363,14 +363,14 @@ Windows: these runs are automated evidence on GitHub's Windows runner. Windows s
 
 | Windows run | Finding |
 | --- | --- |
-| 46589… series (before) | e2e "loop copies" intermittently reported Mismatch: 3 of 6 complete runs |
+| before the fix | e2e "loop copies" reported Mismatch in 3 of 11 complete Windows runs (`481758e`, `ac1b89c`, `2f19832`) |
 | investigation, `89864f6` | first save after start: HTML new after 228 ms, browser never (20 s) |
 | investigation, `b248fec` | same: HTML new after 225 ms; style module stale for 20 s (HTTP 304); browser never |
 | investigation, `93b3dd4` | no stale save; the watcher reported a plain `change` for every save |
 | investigation, `2f19832` | a stale save while the watcher reported a normal `change`, which rules out the event type. The e2e "loop copies" failed in the same run |
 | investigation, `50c60e0` | 2 stale saves, each detected at 3 s; the sync dropped 3 cached modules and the fresh CSS arrived 2–3 ms later |
 
-Linux: no stale save in about 150 measured.
+Linux: no stale save in about 120 measured on GitHub.
 
 **Regression tests** (`tests/e2e/verify.test.ts`, real browser; `tests/unit/dev-sync.test.ts`):
 

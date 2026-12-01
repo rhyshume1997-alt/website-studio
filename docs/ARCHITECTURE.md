@@ -142,20 +142,25 @@ temporary edit (browser only) → propose (service, in memory) → diff shown �
 | `run/<id>/blocked-requests.jsonl` | Outside requests the preview's browser refused, as reported by the browser |
 | `netguard.log` | Any blocked non-local connection from a dev server (empty in all test runs) |
 | `run/<id>/astro.studio.config.mjs` | Generated wrapper config |
-| `prompts/*.json` | Imported prompts, stored inert |
+| `settings.json` | Studio settings (such as a custom library folder path) |
+| `library/` (or `--library-dir`) | Prompt library (`library.json`, `prompts/<id>/prompt.json`, `prompts/<id>/revisions/<n>.md`, `log.jsonl`). Configurable folder outside client projects and this repository. See [PROMPTS.md](PROMPTS.md) |
 | `screenshots/` | Handoff screenshots |
 
-There is no SQLite index yet: JSON lines were enough for Phase 0 and 1 (DECISIONS D-006).
+There is no database: search over the prompt library uses an in-memory index rebuilt from files on startup (DECISIONS D-006, D-026).
 
-## Interface (Phase 1)
+## Interface (Phase 1 and P2-1)
 
 Only working panels are shown:
 
-- **Header:** project picker, Add project (check, then approve the exact command), dev server status and start/stop, theme, emergency stop.
-- **Left:** pages, element tree (tagged elements only).
-- **Centre:** Browse/Edit (E), presets 320 to 1920 plus custom width, before/after, reload, the live iframe.
-- **Right:** label and reason, file:line, Text, island props, "Applies to" (all sizes or up to the current width), Typography, Colour, Spacing, Layout. Each property shows its value source, the current computed value and what an edit would change. "Who uses --token?" lists elements on the page and rules in source. There's a read-only source excerpt and a handoff button.
-- **Bottom:** Diff (temporary changes, undo/redo, review, approve), Change log (with check status and revert), Browser errors (including rejected messages), Dev server output.
+- **Header:** workspace switcher (**Editor** / **Prompts**), project picker, Add project (check, then approve the exact command), dev server status and start/stop, theme, emergency stop.
+- **Editor workspace:**
+  - **Left:** pages, element tree (tagged elements only).
+  - **Centre:** Browse/Edit (E), presets 320 to 1920 plus custom width, before/after, reload, the live iframe.
+  - **Right:** label and reason, file:line, Text, island props, "Applies to" (all sizes or up to the current width), Typography, Colour, Spacing, Layout. Each property shows its value source, the current computed value and what an edit would change. "Who uses --token?" lists elements on the page and rules in source. There's a read-only source excerpt and a handoff button.
+  - **Bottom:** Diff (temporary changes, undo/redo, review, approve), Change log (with check status and revert), Browser errors (including rejected messages), Dev server output.
+- **Prompts workspace (P2-1):**
+  - **Left:** search, scope/favourite/category/tag/state filters, create, Markdown import, collection export, library location and backup/restore.
+  - **Main:** revision selector, immutable approved revisions, Markdown editor, line-by-line revision comparison, metadata and variable declarations, duplication and individual export.
 
 Not built yet: resizable panels, contrast warnings, Monaco, side-by-side devices, touch emulation and reduced-motion modes, git status, undo of saved changes other than revert.
 

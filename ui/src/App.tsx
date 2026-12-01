@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, session, hasToken, ApiError } from './api.ts';
 import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules } from './preview-client.ts';
 import { EditSession, type TempEdit } from './edit-session.ts';
+import { PromptLibraryView } from './PromptLibraryView.tsx';
 import type { Inspection, ResolvedProp, EditLevel } from '../../src/core/styles.ts';
 import type { Impact } from '../../src/core/impact.ts';
 
@@ -18,6 +19,7 @@ const SCOPE_TEXT: Record<string, string> = { element: 'One element', rule: 'Shar
 interface TreeItem { id: string; kind: string; tag: string; depth: number; text: string; cls: string }
 interface LogLine { time: string; stream: string; text: string }
 type Tab = 'changes' | 'log' | 'errors' | 'dev';
+type Workspace = 'editor' | 'prompts';
 
 const PRESETS = [320, 360, 390, 430, 768, 1024, 1440, 1920];
 const SECTIONS: { title: string; props: string[] }[] = [
@@ -45,6 +47,7 @@ function toHex(rgb: string): string {
 export function App() {
   const [ready, setReady] = useState<'loading' | 'ok' | string>('loading');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  const [workspace, setWorkspace] = useState<Workspace>('editor');
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState('');
   const [adding, setAdding] = useState(false);
@@ -274,14 +277,14 @@ export function App() {
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
-      if (isTyping(ev.target)) return;
+      if (workspace !== 'editor' || isTyping(ev.target)) return;
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); void (ev.shiftKey ? redo() : undo()); return; }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'y') { ev.preventDefault(); void redo(); return; }
       if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.toLowerCase() === 'e') setMode((m) => (m === 'edit' ? 'browse' : 'edit'));
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, [undo, redo]);
+  }, [workspace, undo, redo]);
 
   // ---------------------------------------------------------------- review, approve, verify
   const review = async () => {
@@ -394,11 +397,16 @@ export function App() {
   const presetWidth = PRESETS.includes(width);
   const editableStyles = inspection && !inspection.island;
   return (
-    <div className="app">
+    <div className={workspace === 'prompts' ? 'app app-prompts' : 'app'}>
       <header className="top">
         <strong className="brand">Website Studio</strong>
+        <div className="seg" role="group" aria-label="Workspace">
+          <button type="button" aria-pressed={workspace === 'editor'} onClick={() => setWorkspace('editor')}>Editor</button>
+          <button type="button" aria-pressed={workspace === 'prompts'} onClick={() => setWorkspace('prompts')}>Prompts</button>
+        </div>
         <label className="field-inline">Project
           <select value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="Project">
+            {projects.length === 0 && <option value="">No project</option>}
             {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
@@ -648,7 +656,22 @@ export function App() {
         </div>
       </section>
 
-      {adding && <AddProject onClose={() => setAdding(false)} onAdded={async (p) => { await loadProjects(); setProjectId(p.id); setAdding(false); }} canClose={projects.length > 0} />}
+      {workspace === 'prompts' && (
+        <PromptLibraryView
+          projectId={projectId}
+          projectName={project?.name ?? null}
+          onNotice={setNotice}
+        />
+      )}
+
+      {adding && (
+        <AddProject
+          onClose={() => setAdding(false)}
+          onAdded={async (p) => { await loadProjects(); setProjectId(p.id); setAdding(false); }}
+          onOpenPrompts={() => { setAdding(false); setWorkspace('prompts'); }}
+          canClose={projects.length > 0}
+        />
+      )}
 
       {handoff.open && (
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="handoff-title">
@@ -696,7 +719,7 @@ function TextEditor({ initial, onCommit }: { initial: string; onCommit: (v: stri
   return <textarea className="value" rows={2} value={v} aria-label="Text" onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); } if (e.key === 'Escape') setV(initial); }} />;
 }
 
-function AddProject({ onClose, onAdded, canClose }: { onClose: () => void; onAdded: (p: Project) => void; canClose: boolean }) {
+function AddProject({ onClose, onAdded, onOpenPrompts, canClose }: { onClose: () => void; onAdded: (p: Project) => void; onOpenPrompts: () => void; canClose: boolean }) {
   const [path, setPath] = useState('');
   const [check, setCheck] = useState<null | { ok: boolean; root: string; reason?: string; name?: string; astroVersion?: string; proposedCommand?: string; notes?: string[]; safety?: { findings: { severity: string; kind: string; file: string; line: number | null; detail: string }[]; blocking: number; warnings: number; scannedFiles: number; warningsHash: string; limits: string } }>(null);
   const [ack, setAck] = useState(false);
@@ -720,6 +743,7 @@ function AddProject({ onClose, onAdded, canClose }: { onClose: () => void; onAdd
         </label>
         <div className="row-actions">
           <button type="button" className="primary" onClick={() => void inspectFolder()} disabled={!path.trim()}>Check folder</button>
+          {!canClose && <button type="button" onClick={onOpenPrompts}>Open Prompt Library</button>}
           {canClose && <button type="button" onClick={onClose}>Cancel</button>}
         </div>
         {error && <p className="error-text" role="alert">{error}</p>}

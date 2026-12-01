@@ -133,11 +133,11 @@ Press **Ctrl+C** in the terminal running Studio. This also stops any dev server 
 
 | Command | What it does |
 | --- | --- |
-| `npm start` | Starts Studio on 127.0.0.1:4317. Options: `--port`, `--data-dir`. |
+| `npm start` | Starts Studio on 127.0.0.1:4317. Options: `--port`, `--data-dir`, `--library-dir`. |
 | `npm run build:ui` | Builds the interface into `ui/dist`. |
 | `npm test` | Engine unit tests. |
 | `npm run test:phase0` | Phase 0 acceptance tests T1 to T16, against a fresh copy of the fixture. |
-| `npm run test:e2e` | The Phase 1 workflow through the real interface. |
+| `npm run test:e2e` | Phase 1 editor and Phase 2 prompt library workflows through the real interface. |
 | `npm run test:isolation` | Safety scan and blocking of outside requests, on a deliberately risky synthetic copy. |
 | `npm run test:platform` | Spaces and accents in paths, CRLF, simultaneous saves, emergency stop, restart persistence (the Windows-focused suite). |
 | `npm run typecheck` | TypeScript check. |
@@ -147,14 +147,14 @@ Press **Ctrl+C** in the terminal running Studio. This also stops any dev server 
 
 | Path | Contents |
 | --- | --- |
-| `src/core/` | Source engine: parsing, value tracing, edits, diffs, change log, path safety, handoff, gates |
+| `src/core/` | Source engine: parsing, value tracing, edits, diffs, change log, path safety, handoff, gates, prompt library |
 | `src/service/` | Local service, dev server runner, network guard |
 | `src/integration/` | Dev-only Astro integration and the preview bridge script |
 | `ui/` | Studio interface (React) and the Phase 0 test harness |
 | `fixtures/astro-basic/` | Synthetic Astro 7 site |
 | `tests/` | Unit, Phase 0 acceptance and end-to-end tests |
-| `.studio-data/` | Created at runtime: approved projects, change log, screenshots, logs. Not committed. |
+| `.studio-data/` | Created at runtime: approved projects, change log, default library folder, screenshots, logs. Not committed. |
 
 ## More documentation
 
-[Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) · [Isolation](docs/ISOLATION.md) · [Windows testing](docs/WINDOWS-TESTING.md) · [Testing](docs/TESTING.md) · [Decisions](docs/DECISIONS.md) · [Changelog](CHANGELOG.md) · [Notes for coding agents](CLAUDE.md)
+[Architecture](docs/ARCHITECTURE.md) · [Prompts](docs/PROMPTS.md) · [Security](docs/SECURITY.md) · [Isolation](docs/ISOLATION.md) · [Windows testing](docs/WINDOWS-TESTING.md) · [Testing](docs/TESTING.md) · [Decisions](docs/DECISIONS.md) · [Changelog](CHANGELOG.md) · [Notes for coding agents](CLAUDE.md)

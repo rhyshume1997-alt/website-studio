@@ -1,5 +1,24 @@
 # Changelog
 
+## Phase 2 (in progress, not released)
+
+### P2-1 Prompt library (branch `ag/p2-1-prompt-library`)
+
+- **Plain-file prompt library (`src/core/prompt-library.ts`):**
+  - configurable local folder outside client projects and this repository (default `<dataDir>/library`, `--library-dir` / `WS_LIBRARY_DIR`, changeable in the interface);
+  - versioned metadata (`formatVersion: 2`, deterministic migration from `v1`, future versions refused);
+  - in-memory search index rebuilt from files on startup (no database);
+  - full prompt metadata (§17), categories, tags, favourites, duplication, Markdown round-trip export/import (`studio-prompt` JSON header and plain Markdown) and collection export with scope preview;
+  - immutable, hash-locked approved revisions (editing creates a new draft revision; direct overwrite refused; outside tampering detected by SHA-256) and line-by-line revision comparison;
+  - per-prompt file locking and `expectedHash` conflict detection for concurrent edits;
+  - service-enforced project scope on every list, read, write, compare and export endpoint;
+  - metadata-only audit log (`library/log.jsonl`) — never records prompt bodies or filled values;
+  - verified library backup and restoration preserving revisions, hashes, scope, variants and ownership without executing anything.
+- **Interface (`ui/src/PromptLibraryView.tsx`):**
+  - **Editor** / **Prompts** workspace switcher in the header, standalone usability without a project, light and dark modes, revision comparison diff view, import/export and backup/restore modals.
+- **Tests:** `tests/unit/prompt-library.test.ts` (L1, L2, L5, L13, L16, L19, L20, L21, L22) and `tests/e2e/prompts.test.ts` (real-browser E2E, added to `npm run test:e2e`).
+- **Docs:** added `docs/PROMPTS.md`; updated `docs/ARCHITECTURE.md` and `docs/SECURITY.md`.
+
 ## 0.4.0 (30 Nov 2026), final merge conditions, not released
 
 - **Tidy CSS:**

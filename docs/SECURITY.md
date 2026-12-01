@@ -37,10 +37,11 @@ Other programs running as you on the same computer are inside the trust boundary
 | Commands | `spawn(program, [args])` with `shell: false`. One fixed command shape per project, shown in full and approved before first use. | T16 (static check) |
 | Dev server environment | Built from scratch: `PATH` and OS basics only. No inherited secrets, proxy variables or Studio token. Astro telemetry and update check off. | T16 |
 | Outbound network | `netguard.mjs` (loaded with `node --import` into the service and every dev server and build) blocks and logs non-loopback connections and DNS. | T16 (logs empty), manual check that `fetch('https://example.com')` is blocked |
-| Imported prompts | Stored byte-for-byte as inert data. Never templated, evaluated or executed. | T15 |
+| Imported prompts | Stored byte-for-byte as inert data (`inert: true`) in a configurable folder outside client repos. Never templated, evaluated or executed. Approved revisions are hash-locked and immutable; tampering is detected on read. | T15, `prompt-library.test.ts` (L1, L2, L5, L20) |
+| Prompt scope & backup | Project-scoped prompts are enforced in the service on every list, read, write, compare and export (refused 403 for other projects). Backups validate `formatVersion`, paths, symlinks and every SHA-256 hash before writing. | `prompt-library.test.ts` (L16, L21), `prompts.test.ts` |
 | Paid or unknown-cost adapters | Each adapter declares a cost model. Paid or limited needs the exact price text confirmed; unknown cost can never be enabled. | T15 |
 | Untrusted code | No sandbox has been proven, so import preview returns 503 with the reason. Nothing third-party is executed. | T15 |
-| Logs | Token and CSRF values and `key=`/`token=` patterns are redacted. Only metadata is logged. | code review |
+| Logs | Token and CSRF values and `key=`/`token=` patterns are redacted. Prompt bodies and filled values never appear in `library/log.jsonl` or `security.jsonl` — only IDs, revision numbers, scope kinds and SHA-256 hashes. | `prompt-library.test.ts` (L19) |
 | Emergency stop | `POST /api/stop` (button) stops every dev server; Ctrl+C stops everything. Shutdown closes idle connections at once and forces the rest after 2 seconds. | E2E and platform suite (port no longer answers), smoke test (Ctrl+C) |
 
 ## Known gaps (not yet handled)

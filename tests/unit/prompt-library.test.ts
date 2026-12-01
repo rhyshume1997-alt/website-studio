@@ -440,13 +440,22 @@ test('L22: all five owner document types import locally from synthetic stand-ins
   assert.equal(lib.list({}, null).length, 5);
 });
 
+function makeSyntheticAstroFolder(dir: string): void {
+  mkdirSync(join(dir, 'node_modules', 'astro', 'bin'), { recursive: true });
+  cpSync(join(FIX, 'src'), join(dir, 'src'), { recursive: true });
+  cpSync(join(FIX, 'astro.config.mjs'), join(dir, 'astro.config.mjs'));
+  cpSync(join(FIX, 'package.json'), join(dir, 'package.json'));
+  writeFileSync(join(dir, 'node_modules', 'astro', 'package.json'), JSON.stringify({ name: 'astro', version: '7.4.13' }), 'utf8');
+  writeFileSync(join(dir, 'node_modules', 'astro', 'bin', 'astro.mjs'), '// synthetic unit-test stub\n', 'utf8');
+}
+
 // --------------------------------------------------------------------------- L16: project scope enforced in the HTTP service
 test('L16: service enforces project scope across list, read, update, approve, duplicate, compare and export', async () => {
   const work = tmpLib('ws-l16-');
   const projADir = join(work, 'proj-a');
   const projBDir = join(work, 'proj-b');
-  cpSync(FIX, projADir, { recursive: true, filter: (s) => !/^[\\/](dist|\.astro)([\\/]|$)/.test(s.slice(FIX.length)) });
-  cpSync(FIX, projBDir, { recursive: true, filter: (s) => !/^[\\/](dist|\.astro)([\\/]|$)/.test(s.slice(FIX.length)) });
+  makeSyntheticAstroFolder(projADir);
+  makeSyntheticAstroFolder(projBDir);
 
   const studio = await startStudio({
     port: 0,

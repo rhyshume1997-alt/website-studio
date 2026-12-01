@@ -62,6 +62,7 @@ export function App() {
   const [showBefore, setShowBefore] = useState(false);
   const [tree, setTree] = useState<TreeItem[]>([]);
   const [selected, setSelected] = useState<Selected | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [excerpt, setExcerpt] = useState<{ file: string; startLine: number; lines: string[] } | null>(null);
   const [inspectError, setInspectError] = useState('');
@@ -90,6 +91,11 @@ export function App() {
   const modeRef = useRef(mode);
   const beforeRef = useRef(showBefore);
   const selectedPathRef = useRef<number[] | null>(null);
+  const activeProjectRef = useRef(projectId);
+  activeProjectRef.current = projectId;
+  const projectSwitchAbortRef = useRef<AbortController | null>(null);
+  const inspectSeqRef = useRef(0);
+  const inspectAbortRef = useRef<AbortController | null>(null);
   const readyCount = useRef(0);
   const logCount = useRef(0);
   const blockedCount = useRef(0);
@@ -116,34 +122,56 @@ export function App() {
     }).catch((e) => setReady(e instanceof ApiError && e.status === 401 ? 'The session key is out of date. Studio was restarted: open the new address it printed.' : String(e.message)));
   }, [loadProjects]);
 
+  const refreshChanges = useCallback(async (signal?: AbortSignal) => {
+    const captured = projectId;
+    if (!captured) return;
+    try {
+      const r = await api.get<{ changes: ChangeView[] }>(`/api/projects/${captured}/changes`, { signal });
+      if (activeProjectRef.current !== captured) return;
+      setChanges(r.changes.slice().reverse());
+    } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') return;
+      throw e;
+    }
+  }, [projectId]);
+
   useEffect(() => {
-    setSelected(null); setInspection(null); setExcerpt(null); setTokenInfo(null); setProposals([]); setTree([]);
+    projectSwitchAbortRef.current?.abort();
+    inspectAbortRef.current?.abort();
+    inspectSeqRef.current++;
+    setSelected(null); setSelectedProjectId(''); setInspection(null); setExcerpt(null); setTokenInfo(null); setProposals([]); setTree([]); setPages([]); setChanges([]);
+    setDev({ status: 'stopped', previewOrigin: null, nonce: null, command: null, exitCode: null });
     selectedPathRef.current = null; observedRef.current = null;
     edits.clear(); setEditsVersion((v) => v + 1);
-    if (!projectId) return;
-    void api.get<DevState>(`/api/projects/${projectId}/dev`).then(setDev);
-    void api.get<{ pages: { route: string; file: string }[] }>(`/api/projects/${projectId}/pages`).then((r) => setPages(r.pages));
-    void refreshChanges();
     logCount.current = 0; setLogs([]);
+    const captured = projectId;
+    if (!captured) return;
+    const ctrl = new AbortController();
+    projectSwitchAbortRef.current = ctrl;
+    void api.get<DevState>(`/api/projects/${captured}/dev`, { signal: ctrl.signal })
+      .then((d) => { if (activeProjectRef.current === captured) setDev(d); })
+      .catch(() => undefined);
+    void api.get<{ pages: { route: string; file: string }[] }>(`/api/projects/${captured}/pages`, { signal: ctrl.signal })
+      .then((r) => { if (activeProjectRef.current === captured) setPages(r.pages); })
+      .catch(() => undefined);
+    void refreshChanges(ctrl.signal).catch(() => undefined);
+    return () => ctrl.abort();
   }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const refreshChanges = useCallback(async () => {
-    if (!projectId) return;
-    const r = await api.get<{ changes: ChangeView[] }>(`/api/projects/${projectId}/changes`);
-    setChanges(r.changes.slice().reverse());
-  }, [projectId]);
 
   // Dev server output, polled.
   useEffect(() => {
-    if (!projectId) return;
+    const captured = projectId;
+    if (!captured) return;
     const t = setInterval(async () => {
       try {
-        const r = await api.get<{ total: number; logs: LogLine[] }>(`/api/projects/${projectId}/dev/logs?after=${logCount.current}`);
+        const r = await api.get<{ total: number; logs: LogLine[] }>(`/api/projects/${captured}/dev/logs?after=${logCount.current}`);
+        if (activeProjectRef.current !== captured) return;
         if (r.total < logCount.current) { logCount.current = 0; setLogs([]); return; }
         if (r.logs.length) { logCount.current = r.total; setLogs((l) => [...l, ...r.logs].slice(-1000)); }
         // Outside requests the preview's browser refused (reported by the browser, including ones
         // made while the page was still loading).
-        const b = await api.get<{ blocked: { time: string; url: string; directive: string }[] }>(`/api/projects/${projectId}/blocked-requests`);
+        const b = await api.get<{ blocked: { time: string; url: string; directive: string }[] }>(`/api/projects/${captured}/blocked-requests`);
+        if (activeProjectRef.current !== captured) return;
         for (const x of b.blocked.slice(blockedCount.current)) {
           const text = `Blocked outside request (${x.directive}): ${x.url || '(inline)'}`;
           setErrors((e) => (e.some((y) => y.text === text) ? e : [...e.slice(-199), { time: new Date(x.time).toLocaleTimeString(), text, kind: 'blocked' }]));
@@ -162,8 +190,13 @@ export function App() {
   }, [edits]);
 
   const inspectSelection = useCallback(async (s: Selected) => {
+    inspectAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    inspectAbortRef.current = ctrl;
+    const seq = ++inspectSeqRef.current;
+    const captured = projectId;
     setInspectError(''); setTokenInfo(null);
-    if (!s.id || !projectId) { setInspection(null); setExcerpt(null); observedRef.current = null; return; }
+    if (!s.id || !captured) { setInspection(null); setExcerpt(null); observedRef.current = null; return; }
     try {
       // Ask the real browser which rules it applies to this exact copy, so the service can confirm
       // its source-side answer (and tell which copy of a loop was selected).
@@ -171,43 +204,59 @@ export function App() {
       let observed: ObservedRules | null = null;
       for (let attempt = 0; attempt < 4 && !observed; attempt++) {
         if (attempt) await sleep(500);
+        if (seq !== inspectSeqRef.current || activeProjectRef.current !== captured) return;
         observed = await clientRef.current?.matchRules(s.id, s.domPath, 3000).catch(() => null) ?? null;
       }
+      if (seq !== inspectSeqRef.current || activeProjectRef.current !== captured) return;
       observedRef.current = observed;
       setUnconfirmed(!observed);
-      const r = await api.post<{ inspection: Inspection; excerpt: { file: string; startLine: number; lines: string[] } }>(`/api/projects/${projectId}/inspect`, { id: s.id, ...(observed ? { observed } : {}) });
+      const r = await api.post<{ inspection: Inspection; excerpt: { file: string; startLine: number; lines: string[] } }>(
+        `/api/projects/${captured}/inspect`,
+        { id: s.id, ...(observed ? { observed } : {}) },
+        { signal: ctrl.signal },
+      );
+      if (seq !== inspectSeqRef.current || activeProjectRef.current !== captured) return;
       setInspection(r.inspection); setExcerpt(r.excerpt);
-    } catch (e) { setInspection(null); setExcerpt(null); setInspectError((e as Error).message); }
+    } catch (e) {
+      if ((e instanceof Error && e.name === 'AbortError') || seq !== inspectSeqRef.current || activeProjectRef.current !== captured) return;
+      setInspection(null); setExcerpt(null); setInspectError((e as Error).message);
+    }
   }, [projectId]);
 
   useEffect(() => {
     const iframe = iframeRef.current;
     clientRef.current?.dispose();
     clientRef.current = null;
-    if (!iframe || dev.status !== 'running' || !dev.previewOrigin || !dev.nonce) return;
+    const boundProject = projectId;
+    if (!iframe || !boundProject || dev.status !== 'running' || !dev.previewOrigin || !dev.nonce) return;
     const c = new PreviewClient(iframe, dev.previewOrigin, dev.nonce);
     clientRef.current = c;
     c.onReady = async () => {
+      if (activeProjectRef.current !== boundProject) return;
       readyCount.current++;
       c.setMode(modeRef.current);
       await pushOverrides();
-      c.tree().then(setTree).catch(() => setTree([]));
+      c.tree().then((t) => { if (activeProjectRef.current === boundProject) setTree(t); }).catch(() => { if (activeProjectRef.current === boundProject) setTree([]); });
       // Re-find the selected element after a reload (its ID changes when its file changes).
       if (selectedPathRef.current) {
         const item = await c.find(selectedPathRef.current).catch(() => null);
-        if (item) { setSelected(item); void inspectSelection(item); } else { setSelected(null); setInspection(null); }
+        if (activeProjectRef.current !== boundProject) return;
+        if (item) { setSelected(item); setSelectedProjectId(boundProject); void inspectSelection(item); } else { setSelected(null); setSelectedProjectId(''); setInspection(null); }
       }
     };
-    c.onSelected = (s) => { selectedPathRef.current = s.domPath; setSelected(s); setMedia(null); setLevelChoice({}); void inspectSelection(s); };
-    c.onBrowserError = (e) => setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `${e.message}${e.source ? ` (${e.source}${e.line ? `:${e.line}` : ''})` : ''}`, kind: 'browser' }]);
-    c.onBlockedRequest = (b) => { const text = `Blocked outside request (${b.directive}): ${b.url || '(inline)'}`; setErrors((x) => (x.some((y) => y.text === text) ? x : [...x.slice(-199), { time: new Date().toLocaleTimeString(), text, kind: 'blocked' }])); };
+    c.onSelected = (s) => {
+      if (activeProjectRef.current !== boundProject) return;
+      selectedPathRef.current = s.domPath; setSelected(s); setSelectedProjectId(boundProject); setMedia(null); setLevelChoice({}); void inspectSelection(s);
+    };
+    c.onBrowserError = (e) => { if (activeProjectRef.current === boundProject) setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `${e.message}${e.source ? ` (${e.source}${e.line ? `:${e.line}` : ''})` : ''}`, kind: 'browser' }]); };
+    c.onBlockedRequest = (b) => { if (activeProjectRef.current === boundProject) { const text = `Blocked outside request (${b.directive}): ${b.url || '(inline)'}`; setErrors((x) => (x.some((y) => y.text === text) ? x : [...x.slice(-199), { time: new Date().toLocaleTimeString(), text, kind: 'blocked' }])); } };
     c.onRejected = (reason, detail) => {
       setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `Ignored a message: ${reason}`, kind: 'security' }]);
       void api.post('/api/security-event', { event: 'preview-message-rejected', detail: `${reason}: ${detail}` }).catch(() => undefined);
     };
     iframe.src = dev.previewOrigin + route;
     return () => c.dispose();
-  }, [dev.status, dev.previewOrigin, dev.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectId, dev.status, dev.previewOrigin, dev.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const waitReady = async (after: number, timeout: number) => {
     const start = Date.now();
@@ -669,10 +718,13 @@ export function App() {
           projectName={project?.name ?? null}
           projectContext={project?.context ?? null}
           selectionContext={projectId ? ({
-            id: selected?.id ?? null,
-            route,
+            projectId,
+            id: selectedProjectId === projectId ? (selected?.id ?? null) : null,
+            route: selectedProjectId === projectId ? route : '/',
             viewport: { width, height: iframeRef.current?.clientHeight || 900 },
-            domSummary: selected ? { tag: selected.tag, text: selected.text, count: selected.count } : null,
+            domSummary: selectedProjectId === projectId && selected
+              ? { tag: selected.tag, text: selected.text, count: selected.count }
+              : null,
           } satisfies SelectionContextInput) : null}
           onProjectUpdated={loadProjects}
           onNotice={setNotice}

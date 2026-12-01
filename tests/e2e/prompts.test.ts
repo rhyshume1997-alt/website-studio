@@ -323,17 +323,54 @@ test('P2-2 UI: variables & context from live selected element, explicit excerpt/
   await page.getByLabel(/I have reviewed the exact outgoing prompt above/).check();
   assert.equal(await copyBtn.isDisabled(), false, 'copy enabled once required fields and all review boxes are checked');
 
-  // Copy and verify context manifest is recorded.
+  // Priority 4 (a): When clipboard access is blocked/unavailable, Studio MUST NOT claim clipboard success;
+  // it records the manifest honestly and offers a Manual copy box with "Select all text".
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: () => Promise.reject(new Error('Clipboard blocked by policy')),
+      },
+    });
+  });
+  await copyBtn.click();
+  await page.waitForSelector('.prompt-banner-warn');
+  const warnText = (await page.locator('.prompt-banner-warn').textContent()) ?? '';
+  assert.match(warnText, /Context manifest recorded \(not copied to clipboard\)/);
+  assert.equal(await page.locator('.manifest-box').count(), 0, 'must NOT show confirmed clipboard box when clipboard failed');
+  const manualBoxText = await page.getByLabel('Manual copy outgoing prompt').inputValue();
+  assert.ok(manualBoxText.includes('Tighten vertical button padding on desktop.'));
+  await page.getByRole('button', { name: 'Select all text' }).click();
+
+  // Priority 4 (b): When clipboard access succeeds, Studio confirms BOTH recorded manifest AND clipboard copy.
+  await page.evaluate(() => {
+    (window as unknown as { __copiedPromptText?: string }).__copiedPromptText = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: (text: string) => {
+          (window as unknown as { __copiedPromptText?: string }).__copiedPromptText = text;
+          return Promise.resolve();
+        },
+      },
+    });
+  });
   await copyBtn.click();
   await page.waitForSelector('.manifest-box');
-  assert.match((await page.locator('.manifest-box').textContent()) ?? '', /Recorded context manifest/);
+  const manifestBoxText = (await page.locator('.manifest-box').textContent()) ?? '';
+  assert.match(manifestBoxText, /Context manifest recorded/);
+  assert.match(manifestBoxText, /Clipboard confirmed/);
+  const capturedClipboard = await page.evaluate(() => (window as unknown as { __copiedPromptText?: string }).__copiedPromptText ?? '');
+  assert.ok(capturedClipboard.includes('Visual Change Brief for Synthetic Alpha'));
+  assert.ok(capturedClipboard.includes('Tighten vertical button padding on desktop.'));
 
   // Dark mode screenshot of P2-2 Use & fill workbench.
   await page.getByLabel('Switch light or dark theme').click();
   await page.screenshot({ path: join(RUN, '05-p2-2-fill-dark.png') });
   await page.getByLabel('Switch light or dark theme').click();
 
-  // L17: Switch project from Alpha to Beta -> ALL Alpha selection, excerpts and manual values MUST clear immediately!
+  // L17 & Priority 3: Switch project from Alpha to Beta -> ALL Alpha selection, excerpts, manual values
+  // AND global prompt manifest history from Alpha MUST NOT appear in Beta!
   await page.getByLabel('Project').selectOption(betaOpt.value);
   await page.waitForFunction(() => {
     const ta = document.querySelector('textarea[aria-label="Exact outgoing prompt"]') as HTMLTextAreaElement | null;
@@ -345,6 +382,68 @@ test('P2-2 UI: variables & context from live selected element, explicit excerpt/
   assert.ok(!betaOutgoing.includes('Requirement 1:'), 'old project requirements excerpt cleared on switch');
   assert.ok(!betaOutgoing.includes('<a class="btn">'), 'old project selected element cleared on switch');
   assert.equal(await copyBtn.isDisabled(), true, 'copy disabled again after project switch');
+  assert.equal(await page.locator('.manifest-history').count(), 0, 'Alpha manifest history on global prompt must NOT leak to Beta');
+
+  // Priority 3 real-browser async race test: deliberately delay Alpha's /fill AND /manifests responses
+  // until AFTER switching back to Beta, then release them and prove Beta's UI stays completely uncontaminated!
+  let releaseAlphaFill: (() => void) | null = null;
+  let releaseAlphaManifests: (() => void) | null = null;
+  let delayedFillOnce = false;
+  let delayedManifestsOnce = false;
+
+  await page.route('**/api/prompts/*/fill', async (route) => {
+    const postData = route.request().postData() ?? '';
+    if (!delayedFillOnce && postData.includes(alphaOpt.value)) {
+      delayedFillOnce = true;
+      const resp = await route.fetch();
+      const bodyText = await resp.text();
+      await new Promise<void>((r) => { releaseAlphaFill = r; });
+      try { await route.fulfill({ response: resp, body: bodyText }); } catch { /* aborted by client on switch */ }
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.route('**/api/prompts/*/manifests*', async (route) => {
+    const reqUrl = route.request().url();
+    if (!delayedManifestsOnce && reqUrl.includes(`projectId=${alphaOpt.value}`)) {
+      delayedManifestsOnce = true;
+      const resp = await route.fetch();
+      const bodyText = await resp.text();
+      await new Promise<void>((r) => { releaseAlphaManifests = r; });
+      try { await route.fulfill({ response: resp, body: bodyText }); } catch { /* aborted by client on switch */ }
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.getByLabel('Project').selectOption(alphaOpt.value);
+  for (let i = 0; i < 60 && (!releaseAlphaFill || !releaseAlphaManifests); i++) {
+    await page.waitForTimeout(25);
+  }
+  assert.ok(releaseAlphaFill, 'Alpha /fill request intercepted and held in flight');
+  assert.ok(releaseAlphaManifests, 'Alpha /manifests request intercepted and held in flight');
+
+  // Switch back to Project Beta while Alpha's /fill and /manifests are still in flight.
+  await page.getByLabel('Project').selectOption(betaOpt.value);
+  await page.waitForFunction(() => {
+    const ta = document.querySelector('textarea[aria-label="Exact outgoing prompt"]') as HTMLTextAreaElement | null;
+    return !!ta && ta.value.includes('Synthetic Beta');
+  });
+
+  // Release both delayed Alpha responses and verify Beta's outgoing prompt and manifests stay clean!
+  releaseAlphaFill!();
+  releaseAlphaManifests!();
+  await page.waitForTimeout(200);
+
+  const betaAfterRace = await page.getByLabel('Exact outgoing prompt', { exact: true }).inputValue();
+  assert.ok(betaAfterRace.includes('Synthetic Beta'), 'Beta outgoing prompt preserved after delayed Alpha response');
+  assert.ok(!betaAfterRace.includes('Synthetic Alpha'), 'Delayed Alpha /fill MUST NOT overwrite Beta outgoing prompt');
+  assert.ok(!betaAfterRace.includes('Requirement 1:'), 'Delayed Alpha requirements MUST NOT leak into Beta');
+  assert.equal(await page.locator('.manifest-history').count(), 0, 'Delayed Alpha /manifests MUST NOT populate Beta manifest history');
+
+  await page.unroute('**/api/prompts/*/fill');
+  await page.unroute('**/api/prompts/*/manifests*');
 
   // Stop dev server cleanly.
   await page.getByRole('button', { name: 'Emergency stop' }).click();

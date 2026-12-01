@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalRoot } from '../../src/core/paths.ts';
-import { PromptLibrary } from '../../src/core/prompt-library.ts';
+import { PromptLibrary, sha256Text } from '../../src/core/prompt-library.ts';
 import {
   extractProjectContext,
   fillPrompt,
@@ -180,6 +180,22 @@ test('L3 & L18: fills from fixture project CSS tokens, selected element and boun
     reviewedExcerptHashes: [filled.excerpts[0].sha256], // missing second excerpt!
   }), ReviewRequiredError);
 
+  // Missing or outdated expectedOutgoingHash MUST be refused (Priority 4).
+  assert.throws(() => recordContextManifest({
+    libraryRoot: lib.root,
+    fill: filled,
+    reviewedOutgoing: true,
+    reviewedExcerptHashes: filled.excerpts.map((e) => e.sha256),
+  }), ReviewRequiredError);
+
+  assert.throws(() => recordContextManifest({
+    libraryRoot: lib.root,
+    fill: filled,
+    reviewedOutgoing: true,
+    reviewedExcerptHashes: filled.excerpts.map((e) => e.sha256),
+    expectedOutgoingHash: '0'.repeat(64),
+  }), ReviewRequiredError);
+
   const manifest = recordContextManifest({
     libraryRoot: lib.root,
     fill: filled,
@@ -189,7 +205,10 @@ test('L3 & L18: fills from fixture project CSS tokens, selected element and boun
   });
   assert.equal(manifest.outgoingHash, filled.outgoingHash);
   assert.equal(manifest.promptRevision, 1);
-  assert.equal(listContextManifests(lib.root, prompt.id).length, 1);
+  // Manifest history is strictly scoped to activeProjectId (Priority 3).
+  assert.equal(listContextManifests(lib.root, prompt.id, 'proj-synth').length, 1);
+  assert.equal(listContextManifests(lib.root, prompt.id, 'proj-other').length, 0);
+  assert.equal(listContextManifests(lib.root, prompt.id, null).length, 0);
 });
 
 function makeSyntheticAstroFolder(dir: string): void {
@@ -323,5 +342,156 @@ test('L4: core fillPrompt throws SecretValueRefusedError for synthetic AWS/PEM/h
       () => fillPrompt({ prompt: p, revision: 1, revisionBody: p.body, revisionHash: p.revisions[0].sha256, context: ctx, manualValues: { REQUESTED_CHANGE: s } }),
       SecretValueRefusedError,
     );
+  }
+});
+
+test('P3 & P4 & P5: copy-record requires expectedOutgoingHash, global manifest history hides other projects, selection.projectId is enforced, approved r1 keeps frozen variables', async () => {
+  const work = tmpWork('ws-p345-');
+  const projADir = join(work, 'proj-a');
+  const projBDir = join(work, 'proj-b');
+  makeSyntheticAstroFolder(projADir);
+  makeSyntheticAstroFolder(projBDir);
+  mkdirSync(join(projADir, 'docs'), { recursive: true });
+  writeFileSync(join(projADir, 'docs', 'alpha-private-spec.md'), 'Alpha requirement line 1\n', 'utf8');
+
+  const studio = await startStudio({
+    port: 0,
+    dataDir: join(work, 'studio-data'),
+    libraryDir: join(work, 'library'),
+    uiDir: join(REPO, 'ui', 'dist'),
+  });
+
+  const call = async (method: 'GET' | 'POST', path: string, body?: unknown) => {
+    const headers: Record<string, string> = { Authorization: `Bearer ${studio.token}` };
+    if (method === 'POST') { headers['Content-Type'] = 'application/json'; headers['X-WS-CSRF'] = studio.csrf; }
+    const res = await fetch(`${studio.origin}${path}`, { method, headers, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined });
+    return { status: res.status, data: await res.json() as Record<string, unknown> };
+  };
+
+  try {
+    const approveProj = async (dir: string, name: string) => {
+      const insp = await call('POST', '/api/projects/inspect', { path: dir });
+      const safety = insp.data.safety as { warnings: number; warningsHash: string };
+      const app = await call('POST', '/api/projects/approve', { path: dir, name, command: insp.data.proposedCommand, acknowledgedWarnings: safety.warnings ? safety.warningsHash : undefined });
+      return (app.data.project as { id: string }).id;
+    };
+    const idA = await approveProj(projADir, 'Synthetic Alpha');
+    const idB = await approveProj(projBDir, 'Synthetic Beta');
+
+    // Configure Alpha's private requirements file path.
+    assert.equal((await call('POST', `/api/projects/${idA}/context`, { approvedRequirementsFile: 'docs/alpha-private-spec.md' })).status, 200);
+
+    // Create a GLOBAL prompt with a required variable, approve r1, then edit variables -> creates draft r2.
+    const created = await call('POST', '/api/prompts', {
+      name: 'Global Review Brief',
+      scope: { kind: 'global' },
+      body: 'Client: {{CLIENT_NAME}}\nSpec: {{APPROVED_REQUIREMENTS}}\nAsk: {{REQUESTED_CHANGE}}',
+      variables: [
+        { name: 'CLIENT_NAME', required: true, description: '', defaultSource: 'project.name' },
+        { name: 'APPROVED_REQUIREMENTS', required: false, description: '', defaultSource: 'project.approvedRequirements' },
+        { name: 'REQUESTED_CHANGE', required: true, description: '', defaultSource: 'manual' },
+      ],
+    });
+    assert.equal(created.status, 200);
+    const p1 = created.data.prompt as { id: string; metadataHash: string };
+    const appRes = await call('POST', `/api/prompts/${p1.id}/approve`, { revision: 1, expectedHash: p1.metadataHash });
+    assert.equal(appRes.status, 200);
+    const p1App = appRes.data.prompt as { id: string; metadataHash: string };
+
+    // Change REQUESTED_CHANGE to optional -> creates draft r2 while approved r1 still requires REQUESTED_CHANGE!
+    const updRes = await call('POST', `/api/prompts/${p1.id}/update`, {
+      expectedHash: p1App.metadataHash,
+      variables: [
+        { name: 'CLIENT_NAME', required: true, description: '', defaultSource: 'project.name' },
+        { name: 'APPROVED_REQUIREMENTS', required: false, description: '', defaultSource: 'project.approvedRequirements' },
+        { name: 'REQUESTED_CHANGE', required: false, description: 'now optional in r2', defaultSource: 'manual' },
+      ],
+    });
+    assert.equal(updRes.status, 200);
+    assert.equal((updRes.data.prompt as { currentRevision: number }).currentRevision, 2);
+
+    // Filling approved r1 with empty REQUESTED_CHANGE still sees REQUESTED_CHANGE as required!
+    const r1Unfilled = await call('POST', `/api/prompts/${p1.id}/fill`, { projectId: idA, revision: 1, values: {} });
+    assert.equal(r1Unfilled.status, 200);
+    assert.deepEqual((r1Unfilled.data.fill as { missingRequired: string[] }).missingRequired, ['REQUESTED_CHANGE']);
+
+    // Filling draft r2 with empty REQUESTED_CHANGE succeeds as optional.
+    const r2Filled = await call('POST', `/api/prompts/${p1.id}/fill`, { projectId: idA, revision: 2, values: {} });
+    assert.equal(r2Filled.status, 200);
+    assert.deepEqual((r2Filled.data.fill as { missingRequired: string[] }).missingRequired, []);
+
+    // Cross-project selection.projectId mismatch MUST be refused with 403 scope_refused.
+    const crossSelFill = await call('POST', `/api/prompts/${p1.id}/fill`, {
+      projectId: idB,
+      revision: 1,
+      selection: { projectId: idA, route: '/' },
+      values: { REQUESTED_CHANGE: 'Check heading' },
+    });
+    assert.equal(crossSelFill.status, 403);
+    assert.equal(crossSelFill.data.code, 'scope_refused');
+
+    // Fill r1 for Project Alpha cleanly.
+    const fillA = await call('POST', `/api/prompts/${p1.id}/fill`, {
+      projectId: idA,
+      revision: 1,
+      selection: { projectId: idA, route: '/' },
+      values: { REQUESTED_CHANGE: 'Tighten hero rhythm' },
+    });
+    assert.equal(fillA.status, 200);
+    const fillData = fillA.data.fill as { outgoingHash: string; rendered: string; excerpts: { sha256: string }[] };
+    const excerptHashes = fillData.excerpts.map((e) => e.sha256);
+
+    // Priority 4: copy-record refuses missing expectedOutgoingHash (400 review_required).
+    const missingHash = await call('POST', `/api/prompts/${p1.id}/copy-record`, {
+      projectId: idA,
+      revision: 1,
+      values: { REQUESTED_CHANGE: 'Tighten hero rhythm' },
+      reviewedOutgoing: true,
+      reviewedExcerptHashes: excerptHashes,
+    });
+    assert.equal(missingHash.status, 400);
+    assert.equal(missingHash.data.code, 'review_required');
+
+    // Priority 4: copy-record refuses outdated expectedOutgoingHash (400 review_required).
+    const staleHash = await call('POST', `/api/prompts/${p1.id}/copy-record`, {
+      projectId: idA,
+      revision: 1,
+      values: { REQUESTED_CHANGE: 'Updated value after review' },
+      reviewedOutgoing: true,
+      reviewedExcerptHashes: excerptHashes,
+      expectedOutgoingHash: fillData.outgoingHash,
+    });
+    assert.equal(staleHash.status, 400);
+    assert.equal(staleHash.data.code, 'review_required');
+
+    // Valid copy-record returns server-recomputed outgoing text and matching outgoingHash.
+    const goodCopy = await call('POST', `/api/prompts/${p1.id}/copy-record`, {
+      projectId: idA,
+      revision: 1,
+      values: { REQUESTED_CHANGE: 'Tighten hero rhythm' },
+      reviewedOutgoing: true,
+      reviewedExcerptHashes: excerptHashes,
+      expectedOutgoingHash: fillData.outgoingHash,
+    });
+    assert.equal(goodCopy.status, 200);
+    assert.equal(goodCopy.data.outgoingHash, fillData.outgoingHash);
+    assert.equal(sha256Text(String(goodCopy.data.rendered)), fillData.outgoingHash);
+
+    // Priority 3: Global prompt manifest history MUST NOT leak Alpha's manifest or file path to Beta or projectless queries!
+    const manA = await call('GET', `/api/prompts/${p1.id}/manifests?projectId=${idA}`);
+    assert.equal(manA.status, 200);
+    assert.equal((manA.data.manifests as unknown[]).length, 1);
+    assert.ok(JSON.stringify(manA.data.manifests).includes('alpha-private-spec.md'));
+
+    const manB = await call('GET', `/api/prompts/${p1.id}/manifests?projectId=${idB}`);
+    assert.equal(manB.status, 200);
+    assert.equal((manB.data.manifests as unknown[]).length, 0);
+    assert.ok(!JSON.stringify(manB.data.manifests).includes('alpha-private-spec.md'));
+
+    const manNone = await call('GET', `/api/prompts/${p1.id}/manifests`);
+    assert.equal(manNone.status, 200);
+    assert.equal((manNone.data.manifests as unknown[]).length, 0);
+  } finally {
+    await studio.close();
   }
 });

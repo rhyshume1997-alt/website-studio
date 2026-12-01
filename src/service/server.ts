@@ -482,7 +482,10 @@ export async function startStudio(opts: StudioOptions) {
   });
 
   const buildContextFor = (pid: string | null, selectionRaw: unknown) => {
-    if (!pid) return extractProjectContext({ project: null });
+    const selObj = selectionRaw && typeof selectionRaw === 'object' && !Array.isArray(selectionRaw)
+      ? selectionRaw as SelectionContextInput
+      : null;
+    if (!pid) return extractProjectContext({ project: null, selection: selObj });
     const p = project(pid);
     const d = devServers.get(p.id);
     const previewOrigin = d?.status === 'running' ? d.origin : null;
@@ -490,9 +493,6 @@ export async function startStudio(opts: StudioOptions) {
       .history(p.id, new ProjectFiles(p.root))
       .filter((c) => c.verification)
       .map((c) => c.verification!);
-    const selObj = selectionRaw && typeof selectionRaw === 'object' && !Array.isArray(selectionRaw)
-      ? selectionRaw as SelectionContextInput
-      : null;
     return extractProjectContext({ project: p, previewOrigin, recentVerifications, selection: selObj });
   };
 
@@ -524,6 +524,9 @@ export async function startStudio(opts: StudioOptions) {
   route('POST', '/api/prompts/:id/fill', ({ params, body }) => {
     const pid = activeProjectId(body.projectId);
     const rec = library.get(params[0], pid);
+    if (rec.revisionIntegrity !== 'ok') {
+      throw new RevisionTamperedError(rec.integrityDetail ?? `Prompt ${rec.id} failed approved revision integrity check`);
+    }
     const revNum = body.revision !== undefined ? Number(body.revision) : rec.currentRevision;
     const revView = library.getRevision(rec.id, revNum, pid);
     if (revView.integrity !== 'ok') {
@@ -535,6 +538,7 @@ export async function startStudio(opts: StudioOptions) {
       revision: revView.meta.revision,
       revisionBody: revView.body,
       revisionHash: revView.meta.sha256,
+      revisionVariables: revView.meta.variables,
       context: ctx,
       manualValues: cleanManualValues(body.values),
     });
@@ -544,6 +548,9 @@ export async function startStudio(opts: StudioOptions) {
   route('POST', '/api/prompts/:id/copy-record', ({ params, body }) => {
     const pid = activeProjectId(body.projectId);
     const rec = library.get(params[0], pid);
+    if (rec.revisionIntegrity !== 'ok') {
+      throw new RevisionTamperedError(rec.integrityDetail ?? `Prompt ${rec.id} failed approved revision integrity check`);
+    }
     const revNum = body.revision !== undefined ? Number(body.revision) : rec.currentRevision;
     const revView = library.getRevision(rec.id, revNum, pid);
     if (revView.integrity !== 'ok') {
@@ -555,6 +562,7 @@ export async function startStudio(opts: StudioOptions) {
       revision: revView.meta.revision,
       revisionBody: revView.body,
       revisionHash: revView.meta.sha256,
+      revisionVariables: revView.meta.variables,
       context: ctx,
       manualValues: cleanManualValues(body.values),
     });
@@ -577,13 +585,13 @@ export async function startStudio(opts: StudioOptions) {
       scopeProjectId: rec.scope.kind === 'project' ? rec.scope.projectId : pid,
       manifestHash: manifest.manifestHash,
     });
-    return { manifest, rendered: fill.rendered };
+    return { manifest, rendered: fill.rendered, outgoingHash: fill.outgoingHash };
   });
 
   route('GET', '/api/prompts/:id/manifests', ({ params, url }) => {
     const pid = activeProjectId(url.searchParams.get('projectId'));
     const rec = library.get(params[0], pid);
-    return { manifests: listContextManifests(library.root, rec.id) };
+    return { manifests: listContextManifests(library.root, rec.id, pid) };
   });
 
   route('GET', '/api/sandbox', () => SANDBOX_STATUS);

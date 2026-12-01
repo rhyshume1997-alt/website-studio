@@ -24,6 +24,7 @@ import {
   defaultSourceForVariable,
   detectVariableNames,
   sha256Text,
+  PromptScopeError,
   PromptValidationError,
   type PromptRecord,
   type PromptVariableSpec,
@@ -249,6 +250,7 @@ function buildBoundedExcerpt(
 }
 
 export interface SelectionContextInput {
+  projectId?: string | null;
   id?: string | null;
   route?: string | null;
   viewport?: { width?: number; height?: number } | null;
@@ -267,10 +269,16 @@ export function extractProjectContext(opts: {
   const warnings: string[] = [];
 
   if (!opts.project) {
+    if (opts.selection?.projectId) {
+      throw new PromptScopeError('Selection context belongs to a project, but no project is active.');
+    }
     return { projectId: null, projectName: null, values, excerpts, warnings };
   }
 
   const p = opts.project;
+  if (opts.selection?.projectId && opts.selection.projectId !== p.id) {
+    throw new PromptScopeError('Selection context belongs to another project and was refused.');
+  }
   const files = new ProjectFiles(canonicalRoot(p.root));
 
   values['project.name'] = p.name;
@@ -409,15 +417,18 @@ export function fillPrompt(opts: {
   revision: number;
   revisionBody: string;
   revisionHash: string;
+  revisionVariables?: PromptVariableSpec[];
   context: ExtractedContext;
   manualValues?: Record<string, string>;
 }): FillPromptResult {
   const { prompt, revision, revisionBody, revisionHash, context } = opts;
   const manualValues = opts.manualValues ?? {};
 
-  // Build ordered list of variables: declared specs first, then any additional {{VARS}} found in the body.
+  // Build ordered list of variables: target revision's frozen declared specs first, then any additional {{VARS}} found in the body.
+  const revMeta = prompt.revisions.find((r) => r.revision === revision);
+  const declaredVars = opts.revisionVariables ?? revMeta?.variables ?? prompt.variables;
   const specMap = new Map<string, PromptVariableSpec>();
-  for (const v of prompt.variables) specMap.set(v.name, v);
+  for (const v of declaredVars) specMap.set(v.name, v);
   for (const detected of detectVariableNames(revisionBody)) {
     if (!specMap.has(detected)) {
       specMap.set(detected, {
@@ -522,9 +533,12 @@ export function fillPrompt(opts: {
   };
 }
 
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
 /**
- * Verifies explicit user review of the outgoing prompt and every included excerpt, then appends
- * a metadata-only ContextManifest to library/manifests.jsonl (never storing bodies or values).
+ * Verifies explicit user review of the exact outgoing prompt (via required expectedOutgoingHash)
+ * and every included excerpt, re-verifies the server-computed outgoing hash, then appends a
+ * metadata-only ContextManifest to library/manifests.jsonl (never storing bodies or values).
  */
 export function recordContextManifest(opts: {
   libraryRoot: string;
@@ -541,14 +555,18 @@ export function recordContextManifest(opts: {
   if (!reviewedOutgoing) {
     throw new ReviewRequiredError('Review the exact outgoing prompt and tick the confirmation box before copying.');
   }
+  if (typeof expectedOutgoingHash !== 'string' || !SHA256_HEX_RE.test(expectedOutgoingHash)) {
+    throw new ReviewRequiredError('expectedOutgoingHash (SHA-256 of the reviewed outgoing prompt) is required before copying.');
+  }
+  const recomputedHash = sha256Text(fill.rendered);
+  if (recomputedHash !== fill.outgoingHash || expectedOutgoingHash !== recomputedHash) {
+    throw new ReviewRequiredError('The outgoing prompt changed since you reviewed it. Review the updated text before copying.');
+  }
   const reviewedSet = new Set(reviewedExcerptHashes);
   for (const ex of fill.excerpts) {
     if (!reviewedSet.has(ex.sha256)) {
       throw new ReviewRequiredError(`Review the excerpt from ${ex.file} (${ex.lineRange}) for {{${ex.variable}}} before copying.`);
     }
-  }
-  if (expectedOutgoingHash && expectedOutgoingHash !== fill.outgoingHash) {
-    throw new ReviewRequiredError('The outgoing prompt changed since you reviewed it. Review the updated text before copying.');
   }
 
   const base = {
@@ -565,7 +583,18 @@ export function recordContextManifest(opts: {
   return manifest;
 }
 
-export function listContextManifests(libraryRoot: string, promptId?: string, limit = 50): ContextManifest[] {
+/**
+ * Lists metadata-only context manifests for a prompt, scoped strictly to `activeProjectId`.
+ * When `activeProjectId` is a project ID, only manifests for that project (or projectless global
+ * copies where `projectId === null`) are returned. When `activeProjectId` is null, only
+ * projectless manifests are returned. Another project's manifests and file paths are never exposed.
+ */
+export function listContextManifests(
+  libraryRoot: string,
+  promptId?: string,
+  activeProjectId: string | null = null,
+  limit = 50,
+): ContextManifest[] {
   const file = join(libraryRoot, 'manifests.jsonl');
   if (!existsSync(file)) return [];
   const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
@@ -573,7 +602,9 @@ export function listContextManifests(libraryRoot: string, promptId?: string, lim
   for (const line of lines) {
     try {
       const m = JSON.parse(line) as ContextManifest;
-      if (!promptId || m.promptId === promptId) out.push(m);
+      if (promptId && m.promptId !== promptId) continue;
+      if (m.projectId !== null && m.projectId !== activeProjectId) continue;
+      out.push(m);
     } catch { /* ignore corrupted line */ }
   }
   return out.slice(-limit).reverse();

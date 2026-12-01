@@ -302,3 +302,21 @@ Phase 1 is closed as an experimental release. Its editor and safety protections 
 - no proven filesystem isolation for imported component execution yet;
 - Windows not verified by the owner;
 - `motion` not approved.
+
+## D-027 Automated GitHub testing without third-party actions (P2-0)
+
+**Decision:**
+- GitHub Actions on standard hosted runners: Linux (`ubuntu-24.04`) as the checks that will become required, and Windows (`windows-2025`) as a separate reporting workflow.
+- No third-party actions. Checkout uses anonymous `git`. Node is checksum-verified from nodejs.org. There are no artifacts and no cache.
+- Read-only token, no secrets, no `pull_request_target`.
+- Jobs run only while the repository is public (a visibility guard before any runner is allocated).
+- The job log shows only test result lines and failing-test diagnostics, redacted.
+- Details and actual results are in TESTING.md.
+- **Before any change of repository visibility, Actions must be disabled.** A skipped job may look successful but is not tested code.
+
+**Why no actions:** the owner required verified full-commit pins. This session can't read other repositories to verify an action's SHA. Writing the few steps directly removes the dependency instead of trusting an unverified pin.
+
+**Approval:**
+- The owner approved automated testing on free standard runners as Phase 2 decision 10, with amendment 1.
+- This implementation awaits review in PR #3.
+- Making the Linux checks required is a repository setting for the owner.

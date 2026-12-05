@@ -352,3 +352,31 @@ The workflows run on GitHub's standard hosted runners for every pull request int
 | `4b5907b` (deliberate test removed) | **success**: unit 77, Phase 0 16, e2e 15, isolation 4, platform 6, all passing | **success**: every suite passed (unit 77, platform 6, Phase 0 16, e2e 15, isolation 4). One green run doesn't make the intermittent e2e finding above go away |
 
 Windows: these runs are automated evidence on GitHub's Windows runner. Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.
+
+## Line endings on Windows (`.gitattributes`), code commit `c8c66ea`
+
+**The problem.** Git for Windows checks text files out with Windows line endings (CRLF) by default (`core.autocrlf=true`). The fixtures then came out as CRLF and 12 unit tests failed. This happened on `main` (`20da086`: 65 pass, 12 fail) as well as on later branches. The tests' expected patterns are written for Unix line endings (LF). Studio itself was right: it wrote the new CSS rule with the file's own CRLF endings. The GitHub Windows workflow hid the problem by turning `core.autocrlf` off.
+
+**The fix.**
+- `.gitattributes` with `* text=auto eol=lf`, so every text file checks out as LF on every machine. Images and fonts are marked binary.
+- Every file in the repository was already stored as LF, so no file content changed.
+- Studio's handling of CRLF client files is still tested on purpose, with CRLF copies made at run time (`tests/unit/core.test.ts`, `tests/platform/platform.test.ts`).
+- The Windows workflow now uses `core.autocrlf=true`, Git for Windows' default, so GitHub proves the fix. The Linux workflow keeps Git's default there (no conversion).
+- `WINDOWS-TESTING.md` explains the check: `git ls-files --eol | Select-String "w/crlf"` should print nothing.
+
+**Run on the owner's Windows 11 machine.** Windows 11 Home 10.0.26300, Node 22.23.5, Playwright 1.63.0 (Chrome for Testing 153). Fresh local clone of `c8c66ea` with `core.autocrlf=true`. `git ls-files --eol` showed 154 files `w/lf`, 12 binary and 0 `w/crlf`. Packages were copied from the main checkout (same lockfiles) instead of downloaded.
+
+| Command | Before (`main`, autocrlf=true) | After (`c8c66ea`, autocrlf=true) |
+| --- | --- | --- |
+| `npm run typecheck` | not re-run | Pass |
+| `npm run licences` | not re-run | Pass |
+| `npm run build:ui` | not re-run | Pass |
+| `npm test` | 65 pass, **12 fail** | 77 pass, 0 fail |
+| `npm run test:phase0` | not re-run | 16 pass, 0 fail |
+| `npm run test:e2e` | not re-run | 15 pass, 0 fail |
+| `npm run test:isolation` | not re-run | 4 pass, 0 fail |
+| `npm run test:platform` | not re-run | 6 pass, 0 fail |
+
+The 12 failures before the fix were tests 29, 31 to 34, 36 to 38, 64 to 66 and 68 (matching, revert and tidy-CSS tests). Every one compared output against an LF pattern.
+
+The first run of the four browser suites in that clone failed at once with `EPERM ... symlink`. That was my set-up: I had linked the fixture's packages to the main checkout instead of copying them. With a real copy, they passed as above. With `core.autocrlf=false`, nothing changes for checkout, because the repository is already LF. That setting is covered by the GitHub Linux run. Results: see the pull request.

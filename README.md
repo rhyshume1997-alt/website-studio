@@ -1,5 +1,9 @@
 # Website Studio
 
+## Built with Grok
+
+This project was built mostly with [Grok](https://grok.com) by xAI, used for architecture, code generation and iteration, with ChatGPT and Claude used to finish and polish it.
+
 A local visual editor for Astro websites. Open a real Astro site, click an element in the running page, change it, review the exact source diff, approve it, and see the change verified in the browser after a reload. No AI model is involved in routine edits, and nothing costs money.
 
 Client sites stay ordinary repositories. Studio writes nothing of its own into them: its dev-only tagging is added through a wrapper config kept outside the project, and the production build contains no trace of Studio.

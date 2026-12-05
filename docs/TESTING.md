@@ -429,6 +429,23 @@ The first run of the chain failed 2 unit tests that list every page's `<h1>`: th
 
 Cause of the Linux failure: a race in the test. After switching to `/tailwind`, the test clicked the link as soon as it appeared, before the new page's bridge had reported ready and been put back into edit mode, so the click could follow the link instead of selecting it. The test now waits for the rebuilt element list (which Studio requests only after the bridge is ready and edit mode is re-sent) before clicking. Studio's code is unchanged. After the fix, the full local chain on the owner's Windows 11 machine (same command and versions as above, working tree on `14eb53d` plus this change) exited 0: unit 91/91, Phase 0 16/16, e2e 18/18, isolation 4/4, platform 6/6.
 
+**GitHub results for `54ce9b4`** (the race fix):
+
+| Workflow | Result |
+| --- | --- |
+| `CI (Linux)` (run 47583187859) | failure: e2e 17/18. The C2 test got past the click this time, and both checks showed "Verified". It then failed at `ui.test.ts:447`: the link's computed `padding-left` was `0px`, not `32px`. Its radius was already `0px`. |
+| `CI (Windows, reporting)` (run 47583187920) | success: all suites pass, e2e 18/18. |
+
+Cause: timing, not a wrong file. The "classes" check confirms the class string in the page. Tailwind's CSS for a utility that was not used anywhere before (`px-8`) is rebuilt from the saved file and can arrive a moment after the reload. When the test read the style, `px-4` was gone but `px-8` had not arrived yet. The test now polls the computed styles for up to 15 seconds.
+
+The same lag can briefly show in Studio: "Verified" means the source and the page's classes match, and a brand-new utility's look can follow a second later.
+
+A local re-run after that test change failed a different test: "drag handles", e2e 17/18. Studio reported "Mismatch" because the browser still showed the old padding and width after all three of its checks. That is the same symptom as the intermittent Windows "loop copies" failure. The saved file was correct (`padding: 24px 32px; width: 184px`). Waiting longer did not help: a trial with five checks over about 10 seconds failed the same way.
+
+Cause, found by reading the dev page's HTML: Astro's dev server first inlines each stylesheet as a `<style>` tag. Module scripts then load the same sheets again and replace the inline copies. Studio's bridge is one of the earlier module scripts. It reported "ready" before the stylesheet scripts had run, so a check could measure the inline copy, which can be stale after a save.
+
+Fix in `src/integration/bridge.js`: checks now wait for the page's `load` event (at most 5 seconds) before measuring. The longer-retry trial was reverted. With the fix, the full local chain exited 0 on the owner's Windows 11 machine (same command and versions as above): unit 91/91, Phase 0 16/16, e2e 18/18, isolation 4/4, platform 6/6. `npm run test:e2e` was then run twice more, 18/18 both times.
+
 **Manual check on a separate demo site** (5 Dec 2026, Studio at `14eb53d` on the owner's Windows 11 machine, Studio's in-app browser pane at 1361×1245). The site is a throwaway Astro 7.4.13 project outside this repository. It has Tailwind 4 and a server-rendered React button component dropped into `src/components/`, used as `<GradientSlideButton className="rounded-3xl" colorFrom="#F54900">`. Steps:
 
 1. Add the folder and start its dev server.

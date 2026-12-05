@@ -441,11 +441,21 @@ test('Tailwind classes (C2): swap utilities on an element and on a component usa
   evidence.tailwindChecks = checks;
   assert.equal(checks.length, 2, checks.join('\n'));
   assert.ok(checks.every((c) => c.startsWith('Verified')), checks.join('\n'));
-  // Tailwind generated the new utilities from the saved file.
-  const after = await frame.locator('section.tw a').evaluate((el) => ({ radius: getComputedStyle(el).borderTopLeftRadius, padLeft: getComputedStyle(el).paddingLeft }));
+  // Tailwind generated the new utilities from the saved file. The "classes" check confirms the
+  // class string; Tailwind's rebuilt CSS can arrive a moment later (seen on GitHub's Linux runner),
+  // so poll for it rather than reading once.
+  const readStyles = async () => ({
+    link: await frame.locator('section.tw a').evaluate((el) => ({ radius: getComputedStyle(el).borderTopLeftRadius, padLeft: getComputedStyle(el).paddingLeft })),
+    badgePadLeft: await frame.locator('section.tw span.badge').evaluate((el) => getComputedStyle(el).paddingLeft),
+  });
+  let after = await readStyles();
+  for (let i = 0; i < 30 && !(after.link.padLeft === '32px' && after.badgePadLeft === '12px'); i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    after = await readStyles();
+  }
   evidence.tailwindAfterReload = after;
-  assert.deepEqual(after, { radius: '0px', padLeft: '32px' });
-  assert.equal(await frame.locator('section.tw span.badge').evaluate((el) => getComputedStyle(el).paddingLeft), '12px');
+  assert.deepEqual(after.link, { radius: '0px', padLeft: '32px' });
+  assert.equal(after.badgePadLeft, '12px');
   await page.screenshot({ path: join(RUN, '10-tailwind.png') });
 
   // A class Studio does not know is refused before anything is proposed.

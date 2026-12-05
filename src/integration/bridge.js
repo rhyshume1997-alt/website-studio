@@ -304,7 +304,21 @@
     return v;
   }
 
+  // In dev, Astro inlines each stylesheet into the HTML and then loads the same sheet again through
+  // a module script, which replaces the inline copy. This bridge is an earlier module script, so it
+  // can say "ready" before those run, while the inline copy may still be the old one. Checks wait
+  // for the page's load event (at most 5 s) so they measure the stylesheets the page ends up with.
+  function pageSettled() {
+    return new Promise((resolve) => {
+      const done = () => setTimeout(resolve, 0);
+      if (document.readyState === 'complete') { done(); return; }
+      const t = setTimeout(done, 5000);
+      addEventListener('load', () => { clearTimeout(t); done(); }, { once: true });
+    });
+  }
+
   async function verify(checks) {
+    await pageSettled();
     await document.fonts.ready;
     const results = [];
     for (const c of checks) {

@@ -3,7 +3,7 @@
 // and see it verified in the browser after reload. Only panels that work are shown.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, session, hasToken, ApiError } from './api.ts';
-import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules } from './preview-client.ts';
+import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules, type Resized } from './preview-client.ts';
 import { EditSession, type TempEdit } from './edit-session.ts';
 import type { Inspection, ResolvedProp, EditLevel } from '../../src/core/styles.ts';
 import type { Impact } from '../../src/core/impact.ts';
@@ -66,6 +66,8 @@ export function App() {
   const observedRef = useRef<ObservedRules | null>(null);
   // True when the preview could not report which rules apply; style edits are then not offered.
   const [unconfirmed, setUnconfirmed] = useState(false);
+  /** Goes up each time the preview page (re)loads, so per-page state like drag handles is sent again. */
+  const [readyTick, setReadyTick] = useState(0);
   const [tokenInfo, setTokenInfo] = useState<{ token: string; users: { tag: string; text: string; selector: string }[]; locations: { file: string; line: number; selector: string; prop: string }[] } | null>(null);
   const [editsVersion, setEditsVersion] = useState(0);
   const [proposals, setProposals] = useState<ProposalView[]>([]);
@@ -183,6 +185,7 @@ export function App() {
     clientRef.current = c;
     c.onReady = async () => {
       readyCount.current++;
+      setReadyTick((t) => t + 1);
       c.setMode(modeRef.current);
       await pushOverrides();
       c.tree().then(setTree).catch(() => setTree([]));
@@ -192,6 +195,7 @@ export function App() {
         if (item) { setSelected(item); void inspectSelection(item); } else { setSelected(null); setInspection(null); }
       }
     };
+    c.onResized = (r) => resizedRef.current(r);
     c.onSelected = (s) => { selectedPathRef.current = s.domPath; setSelected(s); setMedia(null); setLevelChoice({}); void inspectSelection(s); };
     c.onBrowserError = (e) => setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `${e.message}${e.source ? ` (${e.source}${e.line ? `:${e.line}` : ''})` : ''}`, kind: 'browser' }]);
     c.onBlockedRequest = (b) => { const text = `Blocked outside request (${b.directive}): ${b.url || '(inline)'}`; setErrors((x) => (x.some((y) => y.text === text) ? x : [...x.slice(-199), { time: new Date().toLocaleTimeString(), text, kind: 'blocked' }])); };
@@ -377,6 +381,38 @@ export function App() {
     setTokenInfo({ token, users: inPage.users, locations: inSource.locations });
   };
 
+  // ---------------------------------------------------------------- style edits (inspector and drag handles)
+  const levelFor = (prop: string) => {
+    const r = inspection?.styles[prop];
+    return media || !r ? undefined : r.levels.find((l) => l.key === (levelChoice[prop] ?? r.defaultLevel));
+  };
+  const canEditStyle = (prop: string) => {
+    const r = inspection?.styles[prop];
+    return !!(r && r.editable && !unconfirmed && (media || levelFor(prop)));
+  };
+  const commitStyle = (prop: string, v: string) => {
+    if (!selected?.id || !inspection?.styles[prop]) return;
+    const r = inspection.styles[prop];
+    const level = levelFor(prop);
+    return addEdit({ kind: 'style', id: selected.id, property: prop, value: v, media, token: level?.key === 'token' ? level.prop : null, level: level?.key, previewProp: level?.key === 'variant' ? level.prop : undefined, observed: observedRef.current ?? undefined, label: `${prop}${media ? ` @${media}` : ''}${level && level.key !== r.defaultLevel ? ` (${level.key})` : ''} on <${selected.tag}>`, domPath: selected.domPath });
+  };
+
+  // Drag handles: shown on the selected copy only for width and padding where an edit is possible
+  // here, with the same destination the inspector would use. A release becomes an ordinary edit.
+  const GRIP_PROPS = ['width', 'padding'] as const;
+  const gripProps = selected?.kind === 'element' && mode === 'edit' && inspection ? GRIP_PROPS.filter(canEditStyle) : [];
+  const gripKey = selected?.id ? `${selected.id}|${selected.domPath.join('.')}|${gripProps.join(',')}` : '';
+  useEffect(() => {
+    if (selected?.id) clientRef.current?.setGrips(selected.id, selected.domPath, [...gripProps]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gripKey, readyTick]);
+  const resizedRef = useRef<(r: Resized) => void>(() => {});
+  resizedRef.current = (r) => {
+    if (!selected?.id || r.id !== selected.id || r.domPath.join('.') !== selected.domPath.join('.')) return;
+    if (!canEditStyle(r.property)) { setNotice({ kind: 'error', text: `Not changed: ${r.property} can't be changed here. See the inspector for why.` }); return; }
+    void commitStyle(r.property, r.value);
+  };
+
   const makeHandoff = async () => {
     if (!project) return;
     setHandoff((h) => ({ ...h, busy: true }));
@@ -517,8 +553,8 @@ export function App() {
                       if (!r) return null;
                       const pendingEdit = pending.find((e) => e.kind === 'style' && e.id === selected.id && e.property === prop && e.media === media) as { value?: string } | undefined;
                       const usesToken = !!r.token && !media;
-                      const level = media ? undefined : r.levels.find((l) => l.key === (levelChoice[prop] ?? r.defaultLevel));
-                      const commit = (v: string) => addEdit({ kind: 'style', id: selected.id!, property: prop, value: v, media, token: level?.key === 'token' ? level.prop : null, level: level?.key, previewProp: level?.key === 'variant' ? level.prop : undefined, observed: observedRef.current ?? undefined, label: `${prop}${media ? ` @${media}` : ''}${level && level.key !== r.defaultLevel ? ` (${level.key})` : ''} on <${selected.tag}>`, domPath: selected.domPath });
+                      const level = levelFor(prop);
+                      const commit = (v: string) => commitStyle(prop, v);
                       return (
                         <div className="prop-block" key={prop}>
                           <div className="row">

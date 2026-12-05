@@ -378,3 +378,20 @@ Windows: this is a local run on Windows 11, not the owner's `WINDOWS-TESTING.md`
 | `CI (Windows, reporting)` (run 47579861397) | failure: typecheck, licences, UI build pass; unit 83/83, platform 6/6, Phase 0 16/16, isolation 4/4; e2e 15/16. The failing test is "loop copies", the intermittent Windows finding already recorded for `481758e` (the check read the old colour after a save). The C1 test passed. |
 
 **What C1 does not do:** add props, edit inside a component's own file, CSS edits on a usage, Tailwind class edits (C2), or select usages inside loops, conditions, named slots or `.astro` components (those keep today's behaviour).
+
+## Drag handles for width and padding (5 Dec 2026)
+
+Local run on the owner's Windows 11 machine, branch `claude/drag-resize` (stacked on C1, `b35e0b4`), working tree before its commit. Node 22.23.5, Playwright 1.63.0, viewport 1600×1000 with the preview 1440 wide. Same full command as above, exit 0.
+
+| Suite | Result |
+| --- | --- |
+| typecheck, licences, UI build | pass |
+| unit | 85/85 (2 new in `tests/unit/messages.test.ts`: the `resized` message checks) |
+| Phase 0 | 16/16 |
+| e2e | 17/17 (new: "drag handles": drag the button's bottom edge 16px, padding becomes `24px 32px`; drag its right edge 40px, width grows 40px; files unchanged until approval; diff, approve, both "Verified" after reload) |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+The first e2e attempt failed: the handles' CSS sat after the overlay's closing `</style>`, so the handles were not positioned and the drag hit the section underneath. Fixed in the bridge before the run above.
+
+**Not covered:** touch screens (handles use pointer events but were only tested with a mouse), elements inside loops (the handle appears on the clicked copy and the edit follows the inspector's usual destination), and resizing from the left or top edges.

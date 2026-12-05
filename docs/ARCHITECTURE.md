@@ -158,7 +158,7 @@ Only working panels are shown:
 
 - **Header:** project picker, Add project (check, then approve the exact command), dev server status and start/stop, theme, emergency stop.
 - **Left:** pages, element tree (tagged elements only).
-- **Centre:** Browse/Edit (E), presets 320 to 1920 plus custom width, before/after, reload, the live iframe.
+- **Centre:** Browse/Edit (E), presets 320 to 1920 plus custom width, before/after, reload, the live iframe. In Edit mode the selected element has drag handles: right edge for width, bottom edge for top and bottom padding. They are shown only where the inspector could edit that property, and a release becomes an ordinary temporary style edit.
 - **Right:** label and reason, file:line, Text, component props (islands and server-rendered usages), "Applies to" (all sizes or up to the current width), Typography, Colour, Spacing, Layout. Each property shows its value source, the current computed value and what an edit would change. "Who uses --token?" lists elements on the page and rules in source. There's a read-only source excerpt and a handoff button.
 - **Bottom:** Diff (temporary changes, undo/redo, review, approve), Change log (with check status and revert), Browser errors (including rejected messages), Dev server output.
 

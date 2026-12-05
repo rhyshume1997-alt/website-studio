@@ -338,6 +338,65 @@ test('component usage (C1): click a server-rendered component, change a prop and
   await page.screenshot({ path: join(RUN, '08-component-usage.png') });
 });
 
+test('drag handles: drag the bottom edge for padding and the right edge for width, approve, verified after reload', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const pageFile = join(WORK, 'src/pages/index.astro');
+  const pageBefore = readFileSync(pageFile, 'utf8');
+  await frame.locator('a.btn').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<a>');
+  await page.getByLabel('padding', { exact: true }).waitFor();
+  const start = await frame.locator('a.btn').evaluate((el) => ({ padding: getComputedStyle(el).padding, width: el.getBoundingClientRect().width }));
+  evidence.dragStart = start;
+  assert.equal(start.padding, '16px 32px', 'padding from the first test');
+
+  // The handles live in Studio's closed overlay inside the preview, so they are driven by position:
+  // the padding handle is centred on the bottom edge, the width handle on the right edge.
+  const drag = async (x: number, y: number, dx: number, dy: number) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 4; i++) await page.mouse.move(x + (dx * i) / 4, y + (dy * i) / 4);
+    await page.mouse.up();
+  };
+  let box = (await frame.locator('a.btn').boundingBox())!;
+  const hit = await frame.locator('a.btn').evaluate((el) => { const r = el.getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.bottom); return h ? h.tagName : 'none'; });
+  evidence.dragHit = hit;
+  await drag(box.x + box.width / 2, box.y + box.height, 0, 16);
+  try {
+    await page.waitForFunction(() => /padding on <a>/.test(document.querySelector('.bottom')?.textContent ?? ''), null, { timeout: 15_000 });
+  } catch (e) {
+    assert.fail(`no padding edit. hit=${hit} notice=${await page.locator('.notice').textContent().catch(() => '')} bottom=${(await page.locator('.bottom').textContent())?.slice(0, 600)}`);
+  }
+  const afterPad = await frame.locator('a.btn').evaluate((el) => getComputedStyle(el).padding);
+  evidence.dragPaddingPreview = afterPad;
+  assert.equal(afterPad, '24px 32px', 'the bottom-edge drag of 16px adds 8px top and bottom');
+
+  box = (await frame.locator('a.btn').boundingBox())!;
+  await drag(box.x + box.width, box.y + box.height / 2, 40, 0);
+  await page.waitForFunction(() => /width on <a>/.test(document.querySelector('.bottom')?.textContent ?? ''), null, { timeout: 15_000 });
+  const afterWidth = await frame.locator('a.btn').evaluate((el) => el.getBoundingClientRect().width);
+  evidence.dragWidthPreview = { before: box.width, after: afterWidth };
+  assert.ok(Math.abs(afterWidth - (box.width + 40)) <= 1, `width grew by 40px (was ${box.width}, now ${afterWidth})`);
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'dragging writes nothing');
+
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForSelector('.diff-file');
+  const diff = (await page.locator('.diff-file').allTextContents()).join('\n');
+  evidence.dragDiff = diff;
+  assert.ok(diff.includes('-    padding: 1rem 2rem;') && diff.includes('+    padding: 24px 32px;'), diff);
+  assert.match(diff, /\+\s+width: \d+(\.\d+)?px;/);
+  const ack = page.getByLabel(/I have read what Studio could not determine/);
+  if (await ack.count()) await ack.check();
+  await page.getByRole('button', { name: 'Approve and write' }).click();
+  await page.waitForSelector('.verify li', { timeout: 60_000 });
+  const checks = await page.locator('.verify li').allTextContents();
+  evidence.dragChecks = checks;
+  assert.ok(checks.length >= 2 && checks.every((c) => c.startsWith('Verified')), checks.join('\n'));
+  const final = await frame.locator('a.btn').evaluate((el) => ({ padding: getComputedStyle(el).padding, width: el.getBoundingClientRect().width }));
+  assert.equal(final.padding, '24px 32px');
+  assert.ok(Math.abs(final.width - afterWidth) <= 1);
+  await page.screenshot({ path: join(RUN, '09-drag-handles.png') });
+});
+
 test('emergency stop stops the dev server', async () => {
   const devPort = Number(new URL((await page.locator('iframe[title="Live site preview"]').getAttribute('src'))!).port);
   await page.getByRole('button', { name: 'Emergency stop' }).click();

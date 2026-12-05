@@ -14,6 +14,9 @@ export interface Selected {
   domPath: number[];
 }
 
+/** The bridge's report when a drag handle is released (bridge.js startDrag/endDrag). */
+export interface Resized { id: string; domPath: number[]; property: 'width' | 'padding'; value: string }
+
 export interface Overrides {
   tokens: { name: string; value: string }[];
   rules: { id: string; prop: string; value: string; media?: string | null; has?: string[]; not?: string[] }[];
@@ -31,9 +34,13 @@ const isNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const reqId = (m: Record<string, unknown>) => isStrOrNull(m.requestId, 64);
 
-const SCHEMAS: Record<string, (m: Record<string, unknown>) => boolean> = {
+export const SCHEMAS: Record<string, (m: Record<string, unknown>) => boolean> = {
   ready: (m) => isStr(m.path, 500) && isStr(m.title, 500),
   selected: (m) => isStrOrNull(m.id, 600) && ['element', 'island', 'component', 'unmapped'].includes(m.kind as string) && isStr(m.tag, 60) && isNum(m.count) && isStr(m.text, 600) && isObj(m.computed) && Object.values(m.computed).every((v) => isStr(v, 500)) && isObj(m.rect) && isStr(m.outerHTML, 1600) && (m.islandProps === null || isObj(m.islandProps)) && Array.isArray(m.domPath) && m.domPath.length <= 60,
+  // A drag handle was released: the new width or padding, in whole or decimal px only.
+  resized: (m) => isStr(m.id, 600) && ['width', 'padding'].includes(m.property as string) && isStr(m.value, 80)
+    && (m.property === 'width' ? /^\d{1,5}(\.\d{1,2})?px$/ : /^\d{1,4}(\.\d{1,2})?px( \d{1,4}(\.\d{1,2})?px){1,3}$/).test(m.value as string)
+    && Array.isArray(m.domPath) && m.domPath.length <= 60 && m.domPath.every((x) => Number.isInteger(x) && (x as number) >= 0 && (x as number) < 10000),
   'browser-error': (m) => isStr(m.message, 600) && isStr(m.source, 300) && isNum(m.line),
   'blocked-request': (m) => isStr(m.url, 300) && isStr(m.directive, 60),
   'overrides-applied': reqId,
@@ -64,6 +71,7 @@ export class PreviewClient {
   onSelected: (s: Selected) => void = () => {};
   onBrowserError: (e: { message: string; source: string; line: number }) => void = () => {};
   onBlockedRequest: (b: { url: string; directive: string }) => void = () => {};
+  onResized: (r: Resized) => void = () => {};
   onRejected: (reason: string, detail: string) => void = () => {};
   private readonly listener: (e: MessageEvent) => void;
 
@@ -104,6 +112,7 @@ export class PreviewClient {
     if (type === 'ready') this.onReady(m as unknown as { path: string; title: string });
     else if (type === 'selected') this.onSelected(m as unknown as Selected);
     else if (type === 'browser-error') this.onBrowserError(m as unknown as { message: string; source: string; line: number });
+    else if (type === 'resized') this.onResized(m as unknown as Resized);
     else if (type === 'blocked-request') this.onBlockedRequest(m as unknown as { url: string; directive: string });
   }
 
@@ -122,6 +131,8 @@ export class PreviewClient {
 
   setMode(mode: 'edit' | 'browse') { this.send('mode', { mode }); }
   select(id: string) { this.send('select', { id }); }
+  /** Shows drag handles on the selected copy for the properties Studio can edit there (none hides them). */
+  setGrips(id: string, domPath: number[], props: ('width' | 'padding')[]) { this.send('grips', { id, domPath, props }); }
   applyOverrides(o: Overrides) { return this.request('overrides', { overrides: o }); }
   verify(checks: Check[]) { return this.request<{ results: VerifyResult[] }>('verify', { checks }, 15000).then((r) => r.results); }
   tokenUsers(token: string) { return this.request<{ token: string; relatedTokens: string[]; users: { selector: string; tag: string; id: string | null; text: string }[] }>('token-users', { token }); }

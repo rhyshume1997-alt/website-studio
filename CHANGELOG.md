@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased: drag handles for width and padding
+
+- **Drag to resize.** In Edit mode the selected element gets two handles: the right edge changes its width, the bottom edge its top and bottom padding. The size shows while you drag, and the files are not touched.
+- **Same safety as typing a value.** Releasing a handle makes an ordinary temporary style edit, with the same destination as the inspector (token, rule, variant or breakpoint), the same browser confirmation, diff, approval and check after reload. Handles only appear for properties Studio can edit on that element, and never on components or islands.
+- **Messages:** the preview sends `resized` (property and a plain px value only) and Studio sends `grips` (which handles to show). Both are checked on arrival; `tests/unit/messages.test.ts` covers the `resized` checks.
+- **Tests:** 2 new unit tests and an e2e test that drags both handles on the fixture's button, approves, and checks both after reload.
+
 ## Unreleased: slice C1, select and edit component usages
 
 - **Select a dropped-in component.** A component used in an `.astro` page without a `client:` directive (for example a React UI component from a registry) is now selectable in the preview. Clicking what it renders selects the usage, `<Badge>` say, instead of the section around it.

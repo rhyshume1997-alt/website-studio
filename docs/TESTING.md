@@ -402,4 +402,18 @@ Windows support is still **not verified**. That needs the owner to run `docs/WIN
 
 ### GitHub runs
 
-See the pull request. Results are added here once the runs finish.
+Both workflows ran on pull request 9 at commit `2220df3` (the code is the same as `ea40979`; `2220df3` only adds results to this file). Counts are from each run's job summary. Each step passes the suite's own exit status through (`.github/scripts/run-suite.sh`), and no step uses `continue-on-error`.
+
+| Suite | CI (Linux), run 47570154597 | CI (Windows, reporting), run 47570154838 |
+| --- | --- | --- |
+| Typecheck | Pass | Pass |
+| Licence check | Pass | Pass |
+| UI build | Pass | Pass |
+| Unit tests | 93 pass, 0 fail | 93 pass, 0 fail |
+| Phase 0 acceptance | 16 pass, 0 fail | 16 pass, 0 fail |
+| End-to-end | 19 pass, 0 fail, 0 skipped | 18 pass, 0 fail, 1 skipped |
+| Isolation | 4 pass, 0 fail | 4 pass, 0 fail |
+| Platform | 6 pass, 0 fail | 6 pass, 0 fail |
+| Overall | Success (2 min 42 s) | Success (4 min 4 s) |
+
+The Linux end-to-end run includes the fake-browser test. There, `main.ts --app` with `WS_BROWSER` received a launch code and never the session key. That test is the one skipped on Windows, for the reason given in the test.

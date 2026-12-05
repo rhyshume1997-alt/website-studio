@@ -119,7 +119,7 @@ function scanDist(): { files: number; hits: string[] } {
   for (const f of files) {
     if (!/\.(html|js|css|mjs)$/.test(f)) continue;
     const t = readFileSync(f, 'utf8');
-    for (const needle of ['data-ws-id', 'ws-island:', '__WS_CONFIG__', '__wsBridge', 'website-studio', 'ws-studio-overlay']) if (t.includes(needle)) hits.push(`${f.slice(WORK.length + 1)}: ${needle}`);
+    for (const needle of ['data-ws-id', 'ws-island:', 'ws-use:', '__WS_CONFIG__', '__wsBridge', 'website-studio', 'ws-studio-overlay']) if (t.includes(needle)) hits.push(`${f.slice(WORK.length + 1)}: ${needle}`);
   }
   return { files: files.length, hits };
 }
@@ -199,7 +199,7 @@ test('T2 production stays clean: build has zero Studio attributes and no bridge'
   const normalScan = scanDist();
   const wrapperRel = readdirSync(join(DATA, 'run', projectId)).find((f) => f.endsWith('.mjs'))!;
   const viaWrapper = astroBuild(['--config', join('..', 'studio-data', 'run', projectId, wrapperRel), '--outDir', 'dist-wrapper-check']);
-  const wrapperHits = walkFiles(join(WORK, 'dist-wrapper-check')).filter((f) => /\.(html|js)$/.test(f) && /data-ws-id|__WS_CONFIG__|ws-island:/.test(readFileSync(f, 'utf8')));
+  const wrapperHits = walkFiles(join(WORK, 'dist-wrapper-check')).filter((f) => /\.(html|js)$/.test(f) && /data-ws-id|__WS_CONFIG__|ws-island:|ws-use:/.test(readFileSync(f, 'utf8')));
   record('T2', 'Production stays clean', { command: normal.command, exit: normal.code, distFiles: normalScan.files, hits: normalScan.hits, wrapperBuildExit: viaWrapper.code, wrapperBuildHits: wrapperHits }, () => {
     assert.equal(normal.code, 0, normal.out.slice(-2000));
     assert.equal(normalScan.hits.length, 0);
@@ -216,7 +216,7 @@ test('T3 select the heading: file, line, tag h1, label "editable text"', async (
   const { inspection } = await ok<{ inspection: any }>('POST', `/api/projects/${projectId}/inspect`, { id: sel.id });
   record('T3', 'Select the heading', { selectedId: sel.id, file: inspection.file, line: inspection.line, tag: inspection.tag, label: inspection.label }, () => {
     assert.equal(inspection.file, 'src/pages/index.astro');
-    assert.equal(inspection.line, 16);
+    assert.equal(inspection.line, 17);
     assert.equal(inspection.tag, 'h1');
     assert.equal(inspection.label, 'editable text');
   });

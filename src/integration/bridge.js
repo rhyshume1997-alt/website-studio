@@ -11,6 +11,8 @@
   const NONCE = CFG.nonce;
   const ID_ATTR = 'data-ws-id';
   const MARK = 'ws-island:';
+  const USE = 'ws-use:';
+  const USE_END = '/ws-use:';
   const COMPUTED = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'margin', 'gap', 'border-radius', 'display', 'width', 'max-width', 'height'];
   const SAFE_VALUE = /^[^;{}<>\\]{1,200}$/;
   const SAFE_PROP = /^(--[a-zA-Z0-9-]{1,60}|[a-z-]{1,40})$/;
@@ -28,12 +30,15 @@
   const shadow = host.attachShadow({ mode: 'closed' });
   shadow.innerHTML = '<style>.b{position:fixed;pointer-events:none;z-index:2147483646;box-sizing:border-box;display:none}' +
     '.h{outline:1px dashed #2563eb;outline-offset:-1px}.s{outline:2px solid #2563eb;outline-offset:-2px}' +
-    '.t{position:fixed;z-index:2147483647;pointer-events:none;font:11px/1.4 system-ui,sans-serif;background:#2563eb;color:#fff;padding:1px 5px;display:none}</style>' +
-    '<div class="b h"></div><div class="b s"></div><div class="t"></div>';
-  const [hoverBox, selBox, tagBox] = shadow.querySelectorAll('div');
+    '.t{position:fixed;z-index:2147483647;pointer-events:none;font:11px/1.4 system-ui,sans-serif;background:#2563eb;color:#fff;padding:1px 5px;display:none}' +
+    '.g{position:fixed;z-index:2147483647;display:none;background:#2563eb;border:2px solid #fff;border-radius:4px;box-sizing:border-box;touch-action:none}' +
+    '.gw{width:10px;height:28px;cursor:ew-resize}.gp{width:28px;height:10px;cursor:ns-resize}</style>' +
+    '<div class="b h"></div><div class="b s"></div><div class="t"></div><div class="g gw" title="Drag to change the width"></div><div class="g gp" title="Drag to change the top and bottom padding"></div>';
+  const [hoverBox, selBox, tagBox, widthGrip, padGrip] = shadow.querySelectorAll('div');
   const attachOverlay = () => { if (!host.isConnected) document.documentElement.appendChild(host); };
 
   function place(box, el) {
+    if (box === selBox) placeGrips(el);
     if (!el || !el.isConnected) { box.style.display = 'none'; return; }
     const r = el.getBoundingClientRect();
     Object.assign(box.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
@@ -52,6 +57,24 @@
     return null;
   }
 
+  // A component usage rendered on the server is wrapped in <!--ws-use:ID--> ... <!--/ws-use:ID-->.
+  // Its first rendered element is the one directly after the start marker; the end marker must
+  // follow, so a component that rendered no element never claims the next element on the page.
+  function usageMarker(el) {
+    let id = null;
+    for (let n = el.previousSibling; n; n = n.previousSibling) {
+      if (n.nodeType === Node.COMMENT_NODE) { if (n.data.startsWith(USE)) id = n.data.slice(USE.length); break; }
+      if (skippable(n)) continue;
+      break;
+    }
+    if (!id) return null;
+    let steps = 0;
+    for (let n = el.nextSibling; n && steps < 5000; n = n.nextSibling, steps++) {
+      if (n.nodeType === Node.COMMENT_NODE && n.data === USE_END + id) return id;
+    }
+    return null;
+  }
+
   function targetOf(node) {
     if (!(node instanceof Element)) node = node && node.parentElement;
     if (!node || host.contains(node)) return null;
@@ -60,8 +83,17 @@
       const id = islandMarker(island);
       return id ? { id, el: island, kind: 'island' } : { id: null, el: island, kind: 'unmapped' };
     }
-    const el = node.closest('[' + ID_ATTR + ']');
-    return el ? { id: el.getAttribute(ID_ATTR), el, kind: 'element' } : { id: null, el: node, kind: 'unmapped' };
+    // The nearest tagged element or marked component usage, whichever comes first going up.
+    for (let n = node; n && n !== document.documentElement; n = n.parentElement) {
+      if (n.hasAttribute(ID_ATTR)) return { id: n.getAttribute(ID_ATTR), el: n, kind: 'element' };
+      const uid = usageMarker(n);
+      if (uid) return { id: uid, el: n, kind: 'component' };
+    }
+    return { id: null, el: node, kind: 'unmapped' };
+  }
+
+  function kindOf(el) {
+    return el.tagName === 'ASTRO-ISLAND' ? 'island' : el.hasAttribute(ID_ATTR) ? 'element' : 'component';
   }
 
   function elementsFor(id) {
@@ -75,6 +107,10 @@
         let n = c.nextSibling;
         while (n && skippable(n)) n = n.nextSibling;
         if (n && n.nodeName === 'ASTRO-ISLAND') out.push(n);
+      } else if (c.data === USE + id) {
+        let n = c.nextSibling;
+        while (n && skippable(n)) n = n.nextSibling;
+        if (n && n.nodeType === Node.ELEMENT_NODE && usageMarker(n) === id) out.push(n);
       }
     }
     return out;
@@ -111,7 +147,80 @@
     return n === document.body ? null : n;
   }
 
+  // ---------------------------------------------------------------- drag handles (width, padding)
+  // Studio says which handles the selected element may have (only properties it can edit there).
+  // Dragging changes the element in the preview only; on release the bridge reports the new value
+  // and Studio turns it into an ordinary temporary style edit, with the usual checks.
+  let grips = null; // { id, el, props: [] }
+  let dragging = null;
+  const GRIP_PROPS = ['width', 'padding'];
+  function placeGrips(el) {
+    const show = grips && mode === 'edit' && el && el === grips.el && el.isConnected;
+    const r = show ? el.getBoundingClientRect() : null;
+    const put = (g, on, x, y) => { g.style.display = on ? 'block' : 'none'; if (on) Object.assign(g.style, { left: x + 'px', top: y + 'px' }); };
+    put(widthGrip, !!(show && grips.props.includes('width')), r && r.right - 5, r && r.top + r.height / 2 - 14);
+    put(padGrip, !!(show && grips.props.includes('padding')), r && r.left + r.width / 2 - 14, r && r.bottom - 5);
+  }
+  const px = (n) => String(Math.round(n * 100) / 100) + 'px';
+  function startDrag(kind, e) {
+    if (!grips || mode !== 'edit' || !grips.el.isConnected) return;
+    e.preventDefault(); e.stopPropagation();
+    const el = grips.el;
+    const cs = getComputedStyle(el);
+    const n = (p) => parseFloat(cs.getPropertyValue(p)) || 0;
+    const prop = kind === 'width' ? 'width' : 'padding';
+    dragging = {
+      kind, el, prop, x: e.clientX, y: e.clientY, value: null,
+      w: el.getBoundingClientRect().width,
+      inner: cs.boxSizing === 'border-box' ? 0 : n('padding-left') + n('padding-right') + n('border-left-width') + n('border-right-width'),
+      padT: n('padding-top'), padB: n('padding-bottom'), padL: n('padding-left'), padR: n('padding-right'),
+      inline: el.style.getPropertyValue(prop), inlinePri: el.style.getPropertyPriority(prop),
+    };
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not all pointers can be captured */ }
+  }
+  function moveDrag(e) {
+    if (!dragging) return;
+    e.preventDefault(); e.stopPropagation();
+    const d = dragging;
+    if (d.kind === 'width') {
+      const outer = Math.max(16, Math.round(d.w + e.clientX - d.x));
+      d.value = px(outer - d.inner);
+    } else {
+      // Dragging the bottom edge grows the top and bottom padding equally.
+      const v = Math.max(0, Math.round(d.padT + (e.clientY - d.y) / 2));
+      const b = Math.max(0, Math.round(d.padB + (e.clientY - d.y) / 2));
+      d.value = d.padL !== d.padR ? [px(v), px(d.padR), px(b), px(d.padL)].join(' ')
+        : v !== b ? [px(v), px(d.padL), px(b)].join(' ') : px(v) + ' ' + px(d.padL);
+    }
+    d.el.style.setProperty(d.prop, d.value, 'important');
+    place(selBox, d.el);
+    const r = d.el.getBoundingClientRect();
+    tagBox.textContent = d.prop + ' ' + d.value;
+    Object.assign(tagBox.style, { display: 'block', left: r.left + 'px', top: Math.max(0, r.top - 18) + 'px' });
+  }
+  function endDrag(e) {
+    if (!dragging) return;
+    e.preventDefault(); e.stopPropagation();
+    const d = dragging;
+    dragging = null;
+    if (d.inline) d.el.style.setProperty(d.prop, d.inline, d.inlinePri); else d.el.style.removeProperty(d.prop);
+    tagBox.style.display = 'none';
+    place(selBox, d.el);
+    if (d.value && grips && grips.el === d.el) post('resized', { id: grips.id, domPath: domPath(d.el), property: d.prop, value: d.value });
+  }
+  for (const [g, kind] of [[widthGrip, 'width'], [padGrip, 'padding']]) {
+    g.addEventListener('pointerdown', (e) => startDrag(kind, e));
+    g.addEventListener('pointermove', moveDrag);
+    g.addEventListener('pointerup', endDrag);
+    g.addEventListener('pointercancel', endDrag);
+  }
+
+  function selectedEl() {
+    return grips && grips.el.isConnected ? grips.el : elementsFor(selectedId)[0];
+  }
+
   function select(t) {
+    if (!grips || grips.el !== t.el) grips = null;
     selectedId = t.id;
     place(selBox, t.el);
     post('selected', describe(t));
@@ -119,7 +228,7 @@
 
   // ---------------------------------------------------------------- edit mode input capture
   function onMove(e) {
-    if (mode !== 'edit') return;
+    if (mode !== 'edit' || dragging) return;
     const t = targetOf(e.target);
     place(hoverBox, t && t.el);
     if (t && t.el) {
@@ -130,6 +239,8 @@
   }
   function swallow(e) {
     if (mode !== 'edit') return;
+    // Events on Studio's own overlay (the drag handles) are handled there.
+    if (e.target === host) { if (e.type === 'click') { e.preventDefault(); e.stopPropagation(); } return; }
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
@@ -137,8 +248,8 @@
   }
   addEventListener('pointermove', onMove, true);
   for (const type of ['click', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'submit', 'auxclick', 'dblclick']) addEventListener(type, swallow, true);
-  addEventListener('scroll', () => { if (selectedId) place(selBox, elementsFor(selectedId)[0]); }, true);
-  addEventListener('resize', () => { if (selectedId) place(selBox, elementsFor(selectedId)[0]); });
+  addEventListener('scroll', () => { if (selectedId) place(selBox, selectedEl()); }, true);
+  addEventListener('resize', () => { if (selectedId) place(selBox, selectedEl()); });
 
   // ---------------------------------------------------------------- temporary overrides
   const styleEl = document.createElement('style');
@@ -157,16 +268,18 @@
     styleEl.textContent = css.join('\n');
     if (!styleEl.isConnected) document.head.appendChild(styleEl);
     const wanted = new Map((o.texts || []).map((t) => [t.id, t.text]));
+    // Only tagged elements: setting the text of a component's or island's root would wipe what it rendered.
+    const textTargets = (id) => elementsFor(id).filter((el) => el.hasAttribute(ID_ATTR));
     for (const [id, orig] of originalText) {
-      if (!wanted.has(id)) { for (const el of elementsFor(id)) el.textContent = orig; originalText.delete(id); }
+      if (!wanted.has(id)) { for (const el of textTargets(id)) el.textContent = orig; originalText.delete(id); }
     }
     for (const [id, text] of wanted) {
-      for (const el of elementsFor(id)) {
+      for (const el of textTargets(id)) {
         if (!originalText.has(id)) originalText.set(id, el.textContent);
         el.textContent = text;
       }
     }
-    if (selectedId) place(selBox, elementsFor(selectedId)[0]);
+    if (selectedId) place(selBox, selectedEl());
   }
 
   function validOverrides(o) {
@@ -209,6 +322,17 @@
         r.actual = (el.textContent || '').trim();
         r.expected = c.text.trim();
         r.ok = r.actual === r.expected;
+      } else if (c.kind === 'component-prop' && el && typeof c.value === 'string') {
+        // A server-rendered component keeps no props in the page: check that what it rendered
+        // now contains the new value (in an attribute, a style or its text).
+        const html = el.outerHTML.toLowerCase();
+        r.expected = c.value;
+        r.ok = html.includes(c.value.toLowerCase());
+        r.actual = r.ok ? 'present in the rendered HTML' : 'not found in the rendered HTML';
+      } else if (c.kind === 'component-text' && el && typeof c.text === 'string') {
+        r.actual = textOf(el).slice(0, 500);
+        r.expected = c.text.trim();
+        r.ok = textOf(el).includes(c.text.trim().replace(/\s+/g, ' '));
       } else if (c.kind === 'island-prop' && el) {
         let props = {};
         try { props = JSON.parse(el.getAttribute('props') || '{}'); } catch { props = {}; }
@@ -290,7 +414,8 @@
     const walk = (el, depth) => {
       for (const child of Array.from(el.children)) {
         if (child === host || child.tagName === 'SCRIPT' || child.tagName === 'STYLE') continue;
-        const t = child.tagName === 'ASTRO-ISLAND' ? { id: islandMarker(child), kind: 'island' } : child.hasAttribute(ID_ATTR) ? { id: child.getAttribute(ID_ATTR), kind: 'element' } : null;
+        const uid = child.tagName === 'ASTRO-ISLAND' || child.hasAttribute(ID_ATTR) ? null : usageMarker(child);
+        const t = child.tagName === 'ASTRO-ISLAND' ? { id: islandMarker(child), kind: 'island' } : child.hasAttribute(ID_ATTR) ? { id: child.getAttribute(ID_ATTR), kind: 'element' } : uid ? { id: uid, kind: 'component' } : null;
         if (t && t.id) {
           out.push({ id: t.id, kind: t.kind, tag: child.tagName.toLowerCase(), depth, text: textOf(child).slice(0, 40), cls: child.getAttribute('class') || '' });
           if (t.kind !== 'island') walk(child, depth + 1);
@@ -470,7 +595,7 @@
   }
 
   // ---------------------------------------------------------------- incoming messages
-  const TYPES = new Set(['mode', 'overrides', 'select', 'verify', 'token-users', 'tree', 'query', 'find', 'match-rules', 'probe']);
+  const TYPES = new Set(['mode', 'overrides', 'select', 'verify', 'token-users', 'tree', 'query', 'find', 'match-rules', 'probe', 'grips']);
   addEventListener('message', async (e) => {
     if (e.source !== window.parent || e.origin !== ORIGIN) return;
     const m = e.data;
@@ -478,14 +603,23 @@
     const reply = (type, payload) => post(type, Object.assign({ requestId: typeof m.requestId === 'string' ? m.requestId.slice(0, 64) : null }, payload));
     switch (m.type) {
       case 'mode':
-        if (m.mode === 'edit' || m.mode === 'browse') { mode = m.mode; if (mode === 'browse') { place(hoverBox, null); tagBox.style.display = 'none'; } }
+        if (m.mode === 'edit' || m.mode === 'browse') { mode = m.mode; if (mode === 'browse') { place(hoverBox, null); tagBox.style.display = 'none'; } placeGrips(grips && grips.el); }
         break;
+      case 'grips': {
+        // Which drag handles the selected copy may have. Only tagged elements, only known properties.
+        const okPath = Array.isArray(m.domPath) && m.domPath.length <= 60 && m.domPath.every((x) => Number.isInteger(x) && x >= 0 && x < 10000);
+        const props = Array.isArray(m.props) && m.props.length <= 2 && m.props.every((p) => GRIP_PROPS.includes(p)) ? m.props : null;
+        const el = okPath && typeof m.id === 'string' && props ? byPath(m.domPath) : null;
+        grips = el && el.getAttribute(ID_ATTR) === m.id && props.length ? { id: m.id, el, props } : null;
+        if (grips) { selectedId = m.id; place(selBox, el); } else placeGrips(null);
+        break;
+      }
       case 'overrides':
         if (validOverrides(m.overrides)) { applyOverrides(m.overrides); reply('overrides-applied', {}); }
         break;
       case 'select': {
         const el = typeof m.id === 'string' ? elementsFor(m.id)[0] : null;
-        if (el) { el.scrollIntoView({ block: 'center' }); select({ id: m.id, el, kind: el.tagName === 'ASTRO-ISLAND' ? 'island' : 'element' }); }
+        if (el) { el.scrollIntoView({ block: 'center' }); select({ id: m.id, el, kind: kindOf(el) }); }
         break;
       }
       case 'verify':
@@ -522,7 +656,7 @@
       }
       case 'query': {
         const el = typeof m.id === 'string' ? elementsFor(m.id)[0] : null;
-        reply('query-result', { item: el ? describe({ id: m.id, el, kind: el.tagName === 'ASTRO-ISLAND' ? 'island' : 'element' }) : null });
+        reply('query-result', { item: el ? describe({ id: m.id, el, kind: kindOf(el) }) : null });
         break;
       }
     }

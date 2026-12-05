@@ -22,7 +22,7 @@ const fence = (s: string) => {
 function contentSource(i: Inspection): string {
   if (i.label === 'shared') return 'Best guess, UNCONFIRMED: the repeated content comes from the data the loop iterates over, in the same file\'s frontmatter or an imported module.';
   if (i.label === 'read only') return `Best guess, UNCONFIRMED: ${i.labelReason}`;
-  if (i.label === 'island') return `Component source, UNCONFIRMED: ${i.island?.importFrom ?? 'unknown import'}`;
+  if (i.label === 'island' || i.label === 'component') return `Component source, UNCONFIRMED: ${i.island?.importFrom ?? 'unknown import'}`;
   return 'Same as the element source.';
 }
 

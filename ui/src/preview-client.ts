@@ -3,7 +3,7 @@
 // shape. Anything else is ignored and reported to the security log.
 export interface Selected {
   id: string | null;
-  kind: 'element' | 'island' | 'unmapped';
+  kind: 'element' | 'island' | 'component' | 'unmapped';
   tag: string;
   count: number;
   text: string;
@@ -21,7 +21,7 @@ export interface Overrides {
 }
 
 // domPath picks the exact copy when one source element is rendered several times (a loop).
-type Check = ({ kind: 'style'; id: string; prop: string; value: string } | { kind: 'text'; id: string; text: string } | { kind: 'island-prop'; id: string; prop: string; value: string } | { kind: 'font'; id?: string; family: string }) & { domPath?: number[] };
+type Check = ({ kind: 'style'; id: string; prop: string; value: string } | { kind: 'text'; id: string; text: string } | { kind: 'island-prop'; id: string; prop: string; value: string } | { kind: 'component-prop'; id: string; prop: string; value: string } | { kind: 'component-text'; id: string; text: string } | { kind: 'font'; id?: string; family: string }) & { domPath?: number[] };
 export type VerifyCheck = Check;
 export interface VerifyResult { check: Check; ok: boolean; actual: unknown; expected: unknown }
 
@@ -33,7 +33,7 @@ const reqId = (m: Record<string, unknown>) => isStrOrNull(m.requestId, 64);
 
 const SCHEMAS: Record<string, (m: Record<string, unknown>) => boolean> = {
   ready: (m) => isStr(m.path, 500) && isStr(m.title, 500),
-  selected: (m) => isStrOrNull(m.id, 600) && ['element', 'island', 'unmapped'].includes(m.kind as string) && isStr(m.tag, 60) && isNum(m.count) && isStr(m.text, 600) && isObj(m.computed) && Object.values(m.computed).every((v) => isStr(v, 500)) && isObj(m.rect) && isStr(m.outerHTML, 1600) && (m.islandProps === null || isObj(m.islandProps)) && Array.isArray(m.domPath) && m.domPath.length <= 60,
+  selected: (m) => isStrOrNull(m.id, 600) && ['element', 'island', 'component', 'unmapped'].includes(m.kind as string) && isStr(m.tag, 60) && isNum(m.count) && isStr(m.text, 600) && isObj(m.computed) && Object.values(m.computed).every((v) => isStr(v, 500)) && isObj(m.rect) && isStr(m.outerHTML, 1600) && (m.islandProps === null || isObj(m.islandProps)) && Array.isArray(m.domPath) && m.domPath.length <= 60,
   'browser-error': (m) => isStr(m.message, 600) && isStr(m.source, 300) && isNum(m.line),
   'blocked-request': (m) => isStr(m.url, 300) && isStr(m.directive, 60),
   'overrides-applied': reqId,

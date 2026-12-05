@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased: slice C1, select and edit component usages
+
+- **Select a dropped-in component.** A component used in an `.astro` page without a `client:` directive (for example a React UI component from a registry) is now selectable in the preview. Clicking what it renders selects the usage, `<Badge>` say, instead of the section around it.
+- **Edit the usage, not the component.** Existing plain string props (including `className` and colour props) and plain text between the tags can be changed, with the usual diff, approval and check after reload. Adding props, CSS edits on the usage and edits inside the component's own file are refused and left to an agent.
+- **How it works:** the dev-only integration wraps each such usage in `<!--ws-use:ID-->` and `<!--/ws-use:ID-->` comments. Nothing is passed into the component and nothing reaches a production build (checked by Phase 0 T2). Usages it can't safely mark are left alone (ARCHITECTURE.md lists the rules).
+- **Tests:** `tests/unit/components.test.ts` (6 tests) and one new end-to-end test. The fixture gains `Badge.tsx`, a server-rendered component, so five assertions in existing tests now expect line numbers in `index.astro` to be one higher (the new import adds a line). `ws-use:` is added to Phase 0's checks that builds contain no Studio markers.
+
 ## 0.4.0 (30 Nov 2026), final merge conditions, not released
 
 - **Tidy CSS:**

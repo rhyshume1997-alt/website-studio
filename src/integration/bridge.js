@@ -11,6 +11,8 @@
   const NONCE = CFG.nonce;
   const ID_ATTR = 'data-ws-id';
   const MARK = 'ws-island:';
+  const USE = 'ws-use:';
+  const USE_END = '/ws-use:';
   const COMPUTED = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'margin', 'gap', 'border-radius', 'display', 'width', 'max-width', 'height'];
   const SAFE_VALUE = /^[^;{}<>\\]{1,200}$/;
   const SAFE_PROP = /^(--[a-zA-Z0-9-]{1,60}|[a-z-]{1,40})$/;
@@ -52,6 +54,24 @@
     return null;
   }
 
+  // A component usage rendered on the server is wrapped in <!--ws-use:ID--> ... <!--/ws-use:ID-->.
+  // Its first rendered element is the one directly after the start marker; the end marker must
+  // follow, so a component that rendered no element never claims the next element on the page.
+  function usageMarker(el) {
+    let id = null;
+    for (let n = el.previousSibling; n; n = n.previousSibling) {
+      if (n.nodeType === Node.COMMENT_NODE) { if (n.data.startsWith(USE)) id = n.data.slice(USE.length); break; }
+      if (skippable(n)) continue;
+      break;
+    }
+    if (!id) return null;
+    let steps = 0;
+    for (let n = el.nextSibling; n && steps < 5000; n = n.nextSibling, steps++) {
+      if (n.nodeType === Node.COMMENT_NODE && n.data === USE_END + id) return id;
+    }
+    return null;
+  }
+
   function targetOf(node) {
     if (!(node instanceof Element)) node = node && node.parentElement;
     if (!node || host.contains(node)) return null;
@@ -60,8 +80,17 @@
       const id = islandMarker(island);
       return id ? { id, el: island, kind: 'island' } : { id: null, el: island, kind: 'unmapped' };
     }
-    const el = node.closest('[' + ID_ATTR + ']');
-    return el ? { id: el.getAttribute(ID_ATTR), el, kind: 'element' } : { id: null, el: node, kind: 'unmapped' };
+    // The nearest tagged element or marked component usage, whichever comes first going up.
+    for (let n = node; n && n !== document.documentElement; n = n.parentElement) {
+      if (n.hasAttribute(ID_ATTR)) return { id: n.getAttribute(ID_ATTR), el: n, kind: 'element' };
+      const uid = usageMarker(n);
+      if (uid) return { id: uid, el: n, kind: 'component' };
+    }
+    return { id: null, el: node, kind: 'unmapped' };
+  }
+
+  function kindOf(el) {
+    return el.tagName === 'ASTRO-ISLAND' ? 'island' : el.hasAttribute(ID_ATTR) ? 'element' : 'component';
   }
 
   function elementsFor(id) {
@@ -75,6 +104,10 @@
         let n = c.nextSibling;
         while (n && skippable(n)) n = n.nextSibling;
         if (n && n.nodeName === 'ASTRO-ISLAND') out.push(n);
+      } else if (c.data === USE + id) {
+        let n = c.nextSibling;
+        while (n && skippable(n)) n = n.nextSibling;
+        if (n && n.nodeType === Node.ELEMENT_NODE && usageMarker(n) === id) out.push(n);
       }
     }
     return out;
@@ -157,11 +190,13 @@
     styleEl.textContent = css.join('\n');
     if (!styleEl.isConnected) document.head.appendChild(styleEl);
     const wanted = new Map((o.texts || []).map((t) => [t.id, t.text]));
+    // Only tagged elements: setting the text of a component's or island's root would wipe what it rendered.
+    const textTargets = (id) => elementsFor(id).filter((el) => el.hasAttribute(ID_ATTR));
     for (const [id, orig] of originalText) {
-      if (!wanted.has(id)) { for (const el of elementsFor(id)) el.textContent = orig; originalText.delete(id); }
+      if (!wanted.has(id)) { for (const el of textTargets(id)) el.textContent = orig; originalText.delete(id); }
     }
     for (const [id, text] of wanted) {
-      for (const el of elementsFor(id)) {
+      for (const el of textTargets(id)) {
         if (!originalText.has(id)) originalText.set(id, el.textContent);
         el.textContent = text;
       }
@@ -209,6 +244,17 @@
         r.actual = (el.textContent || '').trim();
         r.expected = c.text.trim();
         r.ok = r.actual === r.expected;
+      } else if (c.kind === 'component-prop' && el && typeof c.value === 'string') {
+        // A server-rendered component keeps no props in the page: check that what it rendered
+        // now contains the new value (in an attribute, a style or its text).
+        const html = el.outerHTML.toLowerCase();
+        r.expected = c.value;
+        r.ok = html.includes(c.value.toLowerCase());
+        r.actual = r.ok ? 'present in the rendered HTML' : 'not found in the rendered HTML';
+      } else if (c.kind === 'component-text' && el && typeof c.text === 'string') {
+        r.actual = textOf(el).slice(0, 500);
+        r.expected = c.text.trim();
+        r.ok = textOf(el).includes(c.text.trim().replace(/\s+/g, ' '));
       } else if (c.kind === 'island-prop' && el) {
         let props = {};
         try { props = JSON.parse(el.getAttribute('props') || '{}'); } catch { props = {}; }
@@ -290,7 +336,8 @@
     const walk = (el, depth) => {
       for (const child of Array.from(el.children)) {
         if (child === host || child.tagName === 'SCRIPT' || child.tagName === 'STYLE') continue;
-        const t = child.tagName === 'ASTRO-ISLAND' ? { id: islandMarker(child), kind: 'island' } : child.hasAttribute(ID_ATTR) ? { id: child.getAttribute(ID_ATTR), kind: 'element' } : null;
+        const uid = child.tagName === 'ASTRO-ISLAND' || child.hasAttribute(ID_ATTR) ? null : usageMarker(child);
+        const t = child.tagName === 'ASTRO-ISLAND' ? { id: islandMarker(child), kind: 'island' } : child.hasAttribute(ID_ATTR) ? { id: child.getAttribute(ID_ATTR), kind: 'element' } : uid ? { id: uid, kind: 'component' } : null;
         if (t && t.id) {
           out.push({ id: t.id, kind: t.kind, tag: child.tagName.toLowerCase(), depth, text: textOf(child).slice(0, 40), cls: child.getAttribute('class') || '' });
           if (t.kind !== 'island') walk(child, depth + 1);
@@ -485,7 +532,7 @@
         break;
       case 'select': {
         const el = typeof m.id === 'string' ? elementsFor(m.id)[0] : null;
-        if (el) { el.scrollIntoView({ block: 'center' }); select({ id: m.id, el, kind: el.tagName === 'ASTRO-ISLAND' ? 'island' : 'element' }); }
+        if (el) { el.scrollIntoView({ block: 'center' }); select({ id: m.id, el, kind: kindOf(el) }); }
         break;
       }
       case 'verify':
@@ -522,7 +569,7 @@
       }
       case 'query': {
         const el = typeof m.id === 'string' ? elementsFor(m.id)[0] : null;
-        reply('query-result', { item: el ? describe({ id: m.id, el, kind: el.tagName === 'ASTRO-ISLAND' ? 'island' : 'element' }) : null });
+        reply('query-result', { item: el ? describe({ id: m.id, el, kind: kindOf(el) }) : null });
         break;
       }
     }

@@ -9,6 +9,9 @@ import { createHash } from 'node:crypto';
 
 export const ID_ATTR = 'data-ws-id';
 export const ISLAND_MARKER_PREFIX = 'ws-island:';
+/** Start and end comment markers around a component usage rendered on the server (no client: directive). */
+export const USAGE_MARKER_PREFIX = 'ws-use:';
+export const USAGE_END_PREFIX = '/ws-use:';
 
 /** Elements we never tag: their content is not markup, or Astro treats them specially. */
 const NEVER_TAG = new Set(['style', 'script', 'slot', 'template', 'Fragment']);
@@ -46,6 +49,13 @@ export interface ElementInfo {
   tag: string;
   isComponent: boolean;
   isIsland: boolean;
+  /**
+   * A component usage Studio marks with comments so the preview can select what it renders:
+   * not an island, not a layout (top level), outside loops, conditions and expressions, not in a
+   * named slot, and imported from a non-.astro file (an .astro component's own elements are
+   * already tagged in its own file).
+   */
+  usage: boolean;
   line: number;
   column: number;
   openStart: number;
@@ -237,6 +247,7 @@ export function indexAstro(source: string): AstroIndex {
 
   walk(ast, 'static', [], []);
   const byOffset = new Map(elements.map((e) => [e.offset, e]));
+  for (const el of elements) el.usage = isMarkableUsage(el, byOffset, imports);
   return { source, hash8: hashText(source).slice(0, 8), elements, byOffset, styles, imports, cssImports, diagnostics };
 }
 
@@ -300,6 +311,7 @@ function describeElement(source: string, node: AstNode, ctx: Context, ancestors:
     tag,
     isComponent,
     isIsland,
+    usage: false,
     line,
     column,
     openStart: open.start,
@@ -313,6 +325,21 @@ function describeElement(source: string, node: AstNode, ctx: Context, ancestors:
     text: textStatus(source, node, imports),
     taggable: !isComponent && !NEVER_TAG.has(tag),
   };
+}
+
+/** Elements whose content is raw text: a comment marker inside them would show as text. */
+const RAW_TEXT_PARENTS = new Set(['title', 'textarea', 'script', 'style']);
+
+function isMarkableUsage(el: ElementInfo, byOffset: Map<number, ElementInfo>, imports: Map<string, string>): boolean {
+  if (!el.isComponent || el.isIsland || NEVER_TAG.has(el.tag)) return false;
+  // Top-level usages are layouts: a comment before them would come before <html>.
+  if (el.context !== 'static' || el.outer.length === 0) return false;
+  // A comment would move into the default slot and could change what the parent renders.
+  if (el.attrs.some((a) => a.name === 'slot' || a.kind === 'spread')) return false;
+  const parent = el.ancestors.length ? byOffset.get(el.ancestors[0]) : undefined;
+  if (parent && RAW_TEXT_PARENTS.has(parent.tag.toLowerCase())) return false;
+  const spec = imports.get(el.tag);
+  return typeof spec === 'string' && !/\.astro$/.test(spec);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -452,8 +479,9 @@ function textStatus(source: string, node: AstNode, imports: Map<string, string>)
 }
 
 /**
- * Adds data-ws-id to every taggable element and an HTML comment marker before every React
- * island usage. Offsets in the IDs refer to the ORIGINAL source, so the service can find them.
+ * Adds data-ws-id to every taggable element, an HTML comment marker before every React island
+ * usage, and start and end comment markers around every marked component usage (see `usage`).
+ * Offsets in the IDs refer to the ORIGINAL source, so the service can find them.
  */
 export function tagAstroSource(source: string, relPath: string): { code: string; map: ReturnType<MagicString['generateMap']>; count: number; index: AstroIndex } {
   // Fail closed: a file whose path can't be written safely into an ID stays untagged (not selectable).
@@ -468,6 +496,10 @@ export function tagAstroSource(source: string, relPath: string): { code: string;
       count++;
     } else if (el.isIsland) {
       s.prependRight(el.offset, `<!--${ISLAND_MARKER_PREFIX}${id}-->`);
+      count++;
+    } else if (el.usage) {
+      s.prependRight(el.offset, `<!--${USAGE_MARKER_PREFIX}${id}-->`);
+      s.appendLeft(el.end, `<!--${USAGE_END_PREFIX}${id}-->`);
       count++;
     }
   }

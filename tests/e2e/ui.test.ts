@@ -403,6 +403,9 @@ test('Tailwind classes (C2): swap utilities on an element and on a component usa
   const before = readFileSync(twFile, 'utf8');
   await page.getByRole('button', { name: /^\/tailwind/ }).click();
   await frame.locator('section.tw a').waitFor();
+  // The element list is rebuilt only after the new page's bridge says it is ready (and edit mode is
+  // re-sent), so wait for it; clicking earlier can follow the link instead of selecting it.
+  await page.locator('.tree li', { hasText: 'Order ahead' }).first().waitFor();
   const startLink = await frame.locator('section.tw a').evaluate((el) => ({ radius: getComputedStyle(el).borderTopLeftRadius, padLeft: getComputedStyle(el).paddingLeft }));
   evidence.tailwindStart = startLink;
   assert.deepEqual(startLink, { radius: '6px', padLeft: '16px' }, 'Tailwind CSS is loaded on this page (rounded-md, px-4)');

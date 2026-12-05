@@ -394,6 +394,15 @@ Local run on the owner's Windows 11 machine, branch `claude/drag-resize` (stacke
 
 The first e2e attempt failed: the handles' CSS sat after the overlay's closing `</style>`, so the handles were not positioned and the drag hit the section underneath. Fixed in the bridge before the run above.
 
+**GitHub results for `a3d02bf`** (rhyshume1997-alt/website-studio#13), read from the runs' summaries:
+
+| Workflow | Result |
+| --- | --- |
+| `CI (Linux)` (run 47581112627) | success: typecheck, licences, UI build pass; unit 85/85, Phase 0 16/16, e2e 17/17, isolation 4/4, platform 6/6 |
+| `CI (Windows, reporting)` (run 47581112640) | success: typecheck, licences, UI build pass; unit 85/85, platform 6/6, Phase 0 16/16, e2e 17/17, isolation 4/4 |
+
+These results are recorded on the C2 branch, which is stacked on this one, so that the drag branch does not need rewriting.
+
 **Not covered:** touch screens (handles use pointer events but were only tested with a mouse), elements inside loops (the handle appears on the clicked copy and the edit follows the inspector's usual destination), and resizing from the left or top edges.
 
 ## Slice C2: Tailwind class edits (5 Dec 2026)
@@ -410,6 +419,24 @@ Local run on the owner's Windows 11 machine, branch `claude/c2-tailwind-classes`
 | platform | 6/6 |
 
 The first run of the chain failed 2 unit tests that list every page's `<h1>`: the new `/tailwind` page adds one. Their expected lists were updated and the chain was run again with the results above.
+
+**GitHub results for `14eb53d`** (rhyshume1997-alt/website-studio#14), read from the runs' summaries and the Linux job log:
+
+| Workflow | Result |
+| --- | --- |
+| `CI (Linux)` (run 47582192468) | failure: typecheck, licences, UI build pass; unit 91/91, Phase 0 16/16, isolation 4/4, platform 6/6; e2e 17/18. The new C2 test timed out (`ui.test.ts:412`) waiting for the inspector to show `<a>` after clicking the link on `/tailwind`. The page CSS check just before it passed. |
+| `CI (Windows, reporting)` (run 47582192479) | failure: typecheck, licences, UI build pass; unit 91/91, platform 6/6, Phase 0 16/16, isolation 4/4; e2e 17/18. The failing test is the known intermittent "loop copies". The C2 test passed. |
+
+Cause of the Linux failure: a race in the test. After switching to `/tailwind`, the test clicked the link as soon as it appeared, before the new page's bridge had reported ready and been put back into edit mode, so the click could follow the link instead of selecting it. The test now waits for the rebuilt element list (which Studio requests only after the bridge is ready and edit mode is re-sent) before clicking. Studio's code is unchanged. After the fix, the full local chain on the owner's Windows 11 machine (same command and versions as above, working tree on `14eb53d` plus this change) exited 0: unit 91/91, Phase 0 16/16, e2e 18/18, isolation 4/4, platform 6/6.
+
+**Manual check on a separate demo site** (5 Dec 2026, Studio at `14eb53d` on the owner's Windows 11 machine, Studio's in-app browser pane at 1361×1245). The site is a throwaway Astro 7.4.13 project outside this repository. It has Tailwind 4 and a server-rendered React button component dropped into `src/components/`, used as `<GradientSlideButton className="rounded-3xl" colorFrom="#F54900">`. Steps:
+
+1. Add the folder and start its dev server.
+2. Pick the button from the elements list. The inspector showed `<GradientSlideButton>` (component), a "Tailwind classes" field and a `colorFrom` prop.
+3. Set `colorFrom` to `#1d3557` and the classes to `rounded-md`.
+4. Review the diff: one line changed in `src/pages/index.astro`. Approve.
+
+Both checks showed "Verified" after reload. This was a manual run, not an automated test.
 
 **Not covered:** Tailwind 3 (`@tailwind` directives are detected but no Tailwind 3 project was run), arbitrary values other than colours and plain lengths, and live preview of class edits (not offered: Tailwind builds CSS from saved files).
 

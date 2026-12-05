@@ -320,3 +320,35 @@ Phase 1 is closed as an experimental release. Its editor and safety protections 
 - The owner approved automated testing on free standard runners as Phase 2 decision 10, with amendment 1.
 - This implementation awaits review in PR #3.
 - Making the Linux checks required is a repository setting for the owner.
+
+## D-029 Desktop app window with a one-time launch code
+
+**Decision:** Studio can open in its own app window, from a desktop shortcut, already signed in. It stays a local browser app (D-001): no Electron, Tauri or new packages.
+- `npm start -- --app` (or `npm run app`) finds Chrome or Edge and opens `<origin>/#launch=<code>` with `--app=`. The browser is started with `spawn` and an argument list, never a shell, and detached. `WS_BROWSER` chooses the browser. If none is found, Studio prints the usual address.
+- Browsers are looked for in known places: on Windows, Program Files, Program Files (x86) and LocalAppData; on macOS, `/Applications` and `~/Applications`; on Linux, `google-chrome`, `chromium` and `microsoft-edge` (and their `-stable` and `-browser` names) on `PATH`.
+- `npm run desktop-shortcut` writes a launcher to the Desktop, or to `--dir <folder>`: `Website Studio.cmd` on Windows, `Website Studio.command` on macOS, `website-studio.desktop` on Linux. It runs the current Node (`process.execPath`) on `src/service/main.ts` with `--app`. On Windows the Desktop folder comes from the registry's User Shell Folders, so a OneDrive Desktop is found. The script refuses folders that look like a project, so it never writes into a client project.
+- A web app manifest and an original icon (SVG, with 192 and 512 pixel PNGs rendered by the existing Playwright) are served with the interface.
+
+**Security reasoning:**
+- Studio keeps making a new session key on every start.
+- Putting the key on the browser's command line would expose it: other programs, and on a shared Linux or macOS machine other users, can read command lines with `ps`, and they stay readable for as long as the browser runs.
+- Instead the service makes a single-use launch code at start: 32 random bytes, expiring after 60 seconds.
+- `POST /api/launch {code}` swaps a valid code for the session key once. Only a hash of the code is kept, and comparison is in constant time on equal-length hashes.
+- The route keeps the Host, Origin and cross-site checks. It is the only API route that doesn't need the session key and CSRF token, because the code takes their place.
+- Wrong, reused and expired codes are refused and logged as security events.
+- The page removes the code from the address bar before anything else, so it doesn't stay in history.
+
+**Alternatives:**
+- Session key on the command line: simpler, but readable by other users for as long as the window is open.
+- A cookie set by a first request: needs cookie handling that Studio has avoided so far (credentials are always `omit`).
+- An installed progressive web app: depends on the browser's install flow and still needs a way to sign in.
+- Electron or Tauri: rejected in D-001.
+
+**Trade-offs:**
+- **Race window:** for the moment between the browser starting and the page using the code, another local user could race to use it first. If they win, the window says it has already been used, so it can't go unnoticed. Recorded under known gaps in SECURITY.md.
+- **Terminal output:** the terminal still prints the full `#token=` address, as before, so the owner can reopen Studio if the window is closed.
+- **Profile:** the app window uses the normal browser profile and its extensions.
+- **No icon on Windows:** a `.cmd` file can't carry its own icon. A `.lnk` would need PowerShell or COM, which this change avoids.
+- **Moving things:** if the repository moves or Node is updated, the shortcut must be made again.
+
+**Approval:** awaiting independent review and the owner. Windows remains unverified until the owner has run WINDOWS-TESTING.md.

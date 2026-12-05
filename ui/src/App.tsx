@@ -2,7 +2,7 @@
 // element in the real dev site, make temporary edits, review the exact source diff, approve it,
 // and see it verified in the browser after reload. Only panels that work are shown.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, session, hasToken, ApiError } from './api.ts';
+import { api, session, signIn, ApiError } from './api.ts';
 import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules } from './preview-client.ts';
 import { EditSession, type TempEdit } from './edit-session.ts';
 import type { Inspection, ResolvedProp, EditLevel } from '../../src/core/styles.ts';
@@ -103,8 +103,9 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!hasToken()) { setReady('No session key in this tab. Open the full address Studio printed when it started (it ends with #token=...).'); return; }
-    session().then(async () => {
+    signIn().then(async (problem) => {
+      if (problem) { setReady(problem); return; }
+      await session();
       const list = await loadProjects();
       if (list.length) setProjectId(list[0].id); else setAdding(true);
       setReady('ok');

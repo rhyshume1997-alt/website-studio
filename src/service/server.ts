@@ -14,8 +14,9 @@ import { buildHandoff } from '../core/handoff.ts';
 import { AdapterRegistry, PromptStore, GateRefused, SANDBOX_STATUS } from '../core/gates.ts';
 import { DevServer, commandFor } from './devserver.ts';
 import { scanProject } from '../core/safety-scan.ts';
+import { LaunchCodes } from './launch.ts';
 
-export interface StudioOptions { port: number; dataDir: string; uiDir: string; testAdapters?: boolean }
+export interface StudioOptions { port: number; dataDir: string; uiDir: string; testAdapters?: boolean; launchCodes?: LaunchCodes }
 
 interface ProjectRecord {
   id: string;
@@ -37,7 +38,7 @@ class HttpError extends Error {
   constructor(status: number, code: string, message: string) { super(message); this.status = status; this.code = code; }
 }
 
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2' };
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 
 export function redact(text: string, secrets: string[]): string {
   let out = text;
@@ -54,6 +55,9 @@ function safeEqual(a: string, b: string): boolean {
 export async function startStudio(opts: StudioOptions) {
   const token = randomBytes(32).toString('base64url');
   const csrf = randomBytes(32).toString('base64url');
+  // Single-use code for opening the app window without putting the session key on a command line.
+  const launchCodes = opts.launchCodes ?? new LaunchCodes();
+  const launchCode = launchCodes.issue();
   mkdirSync(opts.dataDir, { recursive: true });
   const dataDir = canonicalRoot(opts.dataDir);
   process.env.WS_NETGUARD_LOG ??= join(dataDir, 'netguard.log');
@@ -344,6 +348,20 @@ export async function startStudio(opts: StudioOptions) {
       if (origin !== undefined && !origins.includes(origin)) { security('service', 'bad-origin', { origin: String(origin).slice(0, 100), path: url.pathname }); throw new HttpError(403, 'bad_origin', 'Origin not allowed'); }
       if (req.headers['sec-fetch-site'] === 'cross-site') { security('service', 'cross-site', { path: url.pathname }); throw new HttpError(403, 'bad_origin', 'Cross-site request refused'); }
       if (req.method === 'OPTIONS') throw new HttpError(403, 'no_cors', 'CORS is not supported');
+      // Swapping the launch code is the one call made before the page has the session key. The
+      // Host, Origin and cross-site checks above still apply. The code takes the place of the
+      // session key and CSRF token, and works once only.
+      if (url.pathname === '/api/launch') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method', 'Method not allowed');
+        const result = launchCodes.redeem((await readJson(req)).code);
+        if (result !== 'ok') {
+          security('service', `launch-code-${result}`, { path: url.pathname });
+          throw new HttpError(result === 'wrong' ? 403 : 410, `launch_${result}`, result === 'wrong' ? 'Wrong launch code' : `Launch code already ${result}`);
+        }
+        security('service', 'launch-code-accepted', {});
+        send(res, 200, { token });
+        return;
+      }
       const auth = req.headers.authorization ?? '';
       if (!auth.startsWith('Bearer ') || !safeEqual(auth.slice(7), token)) { security('service', 'bad-token', { path: url.pathname }); throw new HttpError(401, 'unauthorised', 'Missing or wrong session token'); }
       let body: Record<string, unknown> = {};
@@ -390,5 +408,5 @@ export async function startStudio(opts: StudioOptions) {
     });
   };
 
-  return { server, port, origin: origins[0], url: `${origins[0]}/#token=${token}`, token, csrf, dataDir, close, devServers };
+  return { server, port, origin: origins[0], url: `${origins[0]}/#token=${token}`, launchUrl: `${origins[0]}/#launch=${launchCode}`, launchCode, token, csrf, dataDir, close, devServers };
 }

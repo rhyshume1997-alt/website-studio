@@ -39,7 +39,8 @@ jobs:
     steps:
       - name: Check out the commit under test (anonymous)
         run: |
-          git config --global core.autocrlf false
+          # Git for Windows' default, as on an owner's machine. .gitattributes must still give LF.
+          git config --global core.autocrlf true
           git init -q .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git -c protocol.version=2 fetch -q --no-tags --depth=1 origin "${GITHUB_SHA}"

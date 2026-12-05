@@ -379,4 +379,16 @@ Windows: these runs are automated evidence on GitHub's Windows runner. Windows s
 
 The 12 failures before the fix were tests 29, 31 to 34, 36 to 38, 64 to 66 and 68 (matching, revert and tidy-CSS tests). Every one compared output against an LF pattern.
 
-The first run of the four browser suites in that clone failed at once with `EPERM ... symlink`. That was my set-up: I had linked the fixture's packages to the main checkout instead of copying them. With a real copy, they passed as above. With `core.autocrlf=false`, nothing changes for checkout, because the repository is already LF. That setting is covered by the GitHub Linux run. Results: see the pull request.
+The first run of the four browser suites in that clone failed at once with `EPERM ... symlink`. That was my set-up: I had linked the fixture's packages to the main checkout instead of copying them. With a real copy, they passed as above. With `core.autocrlf=false`, nothing changes for checkout, because the repository is already LF. That setting is covered by the GitHub Linux run.
+
+**GitHub runs** on pull request 10, commit `f8d91aa`. The Windows run now uses `core.autocrlf=true`. Counts are from each run's job summary.
+
+| Suite | CI (Linux), run 47572153312 | CI (Windows, reporting), run 47572153301 |
+| --- | --- | --- |
+| Typecheck, licences, UI build | Pass | Pass |
+| Unit tests | 77 pass, 0 fail | 77 pass, 0 fail |
+| Phase 0 acceptance | 16 pass, 0 fail | 16 pass, 0 fail |
+| End-to-end | 15 pass, 0 fail | 15 pass, 0 fail |
+| Isolation | 4 pass, 0 fail | 4 pass, 0 fail |
+| Platform | 6 pass, 0 fail | 6 pass, 0 fail |
+| Overall | Success (2 min 35 s) | Success (3 min 37 s) |

@@ -352,3 +352,54 @@ The workflows run on GitHub's standard hosted runners for every pull request int
 | `4b5907b` (deliberate test removed) | **success**: unit 77, Phase 0 16, e2e 15, isolation 4, platform 6, all passing | **success**: every suite passed (unit 77, platform 6, Phase 0 16, e2e 15, isolation 4). One green run doesn't make the intermittent e2e finding above go away |
 
 Windows: these runs are automated evidence on GitHub's Windows runner. Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.
+
+## Desktop app window (D-029), branch `claude/desktop-app`
+
+### Automated suites on the owner's Windows machine (5 Dec 2026)
+
+Every command below was run on commit `ea40979`, in a fresh clone with `core.autocrlf=false` (the same setting the GitHub Windows workflow uses), with 0 uncommitted files. Run by the coding agent on the owner's computer.
+
+| Item | Value |
+| --- | --- |
+| OS | Windows 11 Home 10.0.26300 (build 26300), 64-bit |
+| Node | v22.23.5 |
+| Test browser | Chrome for Testing 153.0.8010.12 via Playwright 1.63.0 (`chromium-1243`, headless) |
+| Viewports | as in the existing suites; `launch.test.ts` uses 1280×800 |
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck` | Pass |
+| `npm run licences` | Pass (the same indirect exceptions as before, D-010) |
+| `npm run build:ui` | Pass |
+| `npm test` (unit) | **93 pass, 0 fail.** Includes 16 new tests in `desktop.test.ts`. |
+| `npm run test:phase0` | **16 pass, 0 fail** |
+| `npm run test:e2e` | **18 pass, 0 fail, 1 skipped.** Includes `launch.test.ts`: another website can't use the code; `/#launch=` signs in and the code leaves the URL; reuse shows the message. **Skipped on Windows:** "main.ts --app gives the browser a launch code, never the session key", because Windows can't run a script as a fake browser without a shell, and Studio never uses one. It runs on Linux CI. |
+| `npm run test:isolation` | **4 pass, 0 fail** |
+| `npm run test:platform` | **6 pass, 0 fail** |
+
+**Failures on the way, recorded:**
+- **Commit `279082f`:** Phase 0 T16 failed, as it should. Its static check lists every source file that starts processes, and the new `desktop.ts` (which starts the browser) wasn't on the list.
+- **Commit `c5fda12`:** T16 now lists `desktop.ts` on purpose, and also checks it has exactly one `spawn` with `shell: false` and no `exec`. That run failed T16 again, because the new check mistook a `RegExp.exec()` for a process call.
+- **Commit `ea40979`:** fixed; every suite passes.
+
+**Line endings on this machine (finding, not caused by this change):** the owner's normal clone has `core.autocrlf=true`, so git writes the fixture files with CRLF line endings. In that clone, 12 existing unit tests fail, and they fail the same way on untouched `main` (`20da086`: 65 pass, 12 fail). The tests compare output against LF text. GitHub's Windows workflow sets `core.autocrlf false` before checkout, so CI doesn't see this. `WINDOWS-TESTING.md` doesn't mention it yet, so an owner following it in a default Git for Windows setup will hit these 12 failures. Not fixed here; it needs its own change.
+
+### Owner-machine evidence: desktop shortcut (first real Windows run of the desktop app)
+
+Same machine and Node. Installed browsers: Google Chrome 158.0.8127.108 (`C:\Program Files\Google\Chrome\Application`) and Microsoft Edge (`C:\Program Files (x86)\Microsoft\Edge\Application`).
+
+| Step | Result |
+| --- | --- |
+| `npm ci --ignore-scripts` | Pass |
+| `npm run build:ui` | Pass |
+| `npm ci --ignore-scripts --prefix fixtures/astro-basic` | Pass |
+| `npm run desktop-shortcut` | Wrote `C:\Users\<owner>\Desktop\Website Studio.cmd`. The registry's User Shell Folders gave `%USERPROFILE%\Desktop` (OneDrive is installed but doesn't hold the Desktop on this machine). The file has CRLF line endings, runs `C:\Program Files\nodejs\node.exe` on `src\service\main.ts --app`, and holds no key or code. |
+| Opening the shortcut the way a double-click does (Explorer opening the `.cmd`) | **Worked.** A terminal window titled "Website Studio" opened, and Studio answered on `http://127.0.0.1:4317/` (HTTP 200). A Chrome window titled "Website Studio" opened, and `security.jsonl` recorded `launch-code-accepted` at 19:33:11 UTC: the window swapped the code for the session key, so it was signed in. |
+| Launch code left on a command line? | No. Chrome was already running, so the launcher process handed the address to the running Chrome and exited. Straight afterwards, no `chrome.exe` process had `--app=` on its command line. |
+| Seen by a person | **NOT RUN.** The screen-access request for a screenshot timed out while the owner was away. The owner should double-click the icon once and confirm the window shows the Studio interface (Add project), not a message. |
+
+Windows support is still **not verified**. That needs the owner to run `docs/WINDOWS-TESTING.md` in full.
+
+### GitHub runs
+
+See the pull request. Results are added here once the runs finish.

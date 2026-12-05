@@ -352,3 +352,53 @@ The workflows run on GitHub's standard hosted runners for every pull request int
 | `4b5907b` (deliberate test removed) | **success**: unit 77, Phase 0 16, e2e 15, isolation 4, platform 6, all passing | **success**: every suite passed (unit 77, platform 6, Phase 0 16, e2e 15, isolation 4). One green run doesn't make the intermittent e2e finding above go away |
 
 Windows: these runs are automated evidence on GitHub's Windows runner. Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.
+
+## Windows verification reliability (Step 3, D-028)
+
+**Investigation** (PR #6, temporary measurement-only test, removed before review). Real GitHub runs, Linux and Windows, measured after each save through Studio:
+- when the page HTML had the new value;
+- when the component's style module had it;
+- when a real browser showed it;
+- the dev server's raw file-watcher events.
+
+| Windows run | Finding |
+| --- | --- |
+| before the fix | e2e "loop copies" reported Mismatch in 3 of 11 complete Windows runs (`481758e`, `ac1b89c`, `2f19832`) |
+| investigation, `89864f6` | first save after start: HTML new after 228 ms, browser never (20 s) |
+| investigation, `b248fec` | same: HTML new after 225 ms; style module stale for 20 s (HTTP 304); browser never |
+| investigation, `93b3dd4` | no stale save; the watcher reported a plain `change` for every save |
+| investigation, `2f19832` | a stale save while the watcher reported a normal `change`, which rules out the event type. The e2e "loop copies" failed in the same run |
+| investigation, `50c60e0` | 2 stale saves, each detected at 3 s; the sync dropped 3 cached modules and the fresh CSS arrived 2–3 ms later |
+
+Linux: no stale save in about 120 measured on GitHub.
+
+**Regression tests** (`tests/e2e/verify.test.ts`, real browser; `tests/unit/dev-sync.test.ts`):
+
+| Requirement | Test |
+| --- | --- |
+| A deliberately delayed dev server update | e2e "delayed preview update": the old style module is served for 3 s after the save. Studio waits, syncs, and verifies after at least 3 s |
+| Successful verification once the updated preview is available | same test: verified, with the wait recorded in the change log |
+| A genuine incorrect rendered value | e2e "genuine wrong value": the preview has the saved change but a stronger rule renders another colour. Reported as **mismatch**, with the preview shown ready |
+| An update that never arrives | e2e "update never arrives": Studio reports **not verified** after the 15 s bound, not a mismatch. The save is kept |
+| The selected looped button | the delayed test edits the second chip (`chip chip--alt`). The clicked copy shows the saved colour and the other copy is unchanged |
+| No changes to source during verification | each of the three e2e tests polls the file every 25 ms: exactly one content change (the save) |
+| Sync endpoint safety | unit: needs the secret (missing, wrong or short tokens refused), refuses paths outside the project and absolute paths, invalidates in every environment, changes no file |
+| Verification outcomes | unit: `verified`, `mismatch` and `not-ready` are recorded and must agree with `ok` |
+| Linux behaviour intact | all suites on Linux CI |
+
+**Local run** (Linux, this branch before review):
+- typecheck and licences pass;
+- unit 80, Phase 0 16, e2e 18 (`ui` 6, `confirm` 9, `verify` 3), isolation 4, platform 6;
+- 0 failures.
+
+**Five consecutive Windows runs, first candidate `6b37cde`** (GitHub run 46611709274, attempts 1–5; Linux run 46611709285 passed every suite):
+
+| Attempt | Result | Details |
+| --- | --- | --- |
+| 1 | pass | typecheck, licences, UI build; unit 80, platform 6, Phase 0 16, e2e 18, isolation 4 |
+| 2 | pass | same |
+| 3 | pass | same |
+| 4 | **fail** | e2e 16/18. "Vertical slice" read the temporary preview straight after pressing Enter on its second edit, before Studio had applied it. Since D-024, each edit waits for Studio's impact check and the browser's confirmation, and the Windows runner was slower. The colour had applied; the padding not yet. "Impact is shown before approval" then failed because that unfinished edit was still pending. Both are timing faults in the older `ui.test.ts`, before any save; the new verification passed. |
+| 5 | pass | same as 1 |
+
+**Fix (test only):** `ui.test.ts` now waits for the Diff tab's pending count after each edit, here and in two similar places (one used a fixed 500 ms wait). Studio's behaviour is unchanged. Because the test changed, the five-run series is repeated on the new candidate.

@@ -320,3 +320,30 @@ Phase 1 is closed as an experimental release. Its editor and safety protections 
 - The owner approved automated testing on free standard runners as Phase 2 decision 10, with amendment 1.
 - This implementation awaits review in PR #3.
 - Making the Linux checks required is a repository setting for the owner.
+
+## D-028 Saving and checking are separate; wait for evidence before checking (Windows reliability)
+
+**Problem:** on GitHub's Windows runner, the check after a save sometimes reported "Mismatch" although the file was saved correctly (end-to-end "loop copies", in 3 of the 11 complete Windows runs before the fix).
+
+**Cause, established from GitHub's Windows runs** (temporary measurement-only test, PR #6, since removed):
+- After the save, the dev server's file watcher reported a normal `change`.
+- The page HTML was rebuilt with the new CSS within about 100–800 ms.
+- But the dev server kept serving its **old cached client style module** for that component: HTTP 304, old CSS, for 20 s and more, until the next change to the file. The browser applies that module over the HTML, so it showed the old value.
+- It happened near page loads or the first save after start, in 5 of about 120 Windows saves measured. It was not seen in any of about 120 Linux saves on GitHub.
+- Calling the new sync endpoint, which drops the cached modules for that one file, made the fresh CSS available within 2–3 ms in both cases tested on Windows.
+- The previous code waited a fixed 700 ms, reloaded and checked, up to three times. That couldn't detect or recover from this state, so it reported a mismatch.
+- A separate finding: Studio's temporary save file is created next to the target (for example in `src/pages/`), and Astro's route watcher sometimes logs an `ENOENT` error for it once it has been renamed away. That error was not present in the failing cases. It is left for a separate change.
+
+**Decision:**
+1. **Saving and checking are separate.** A save is reported as saved. The check runs only once the preview is shown to have the saved change: each saved CSS declaration in the loaded stylesheet, or the new content hash on the file's elements.
+2. **Waiting:** if a reload still shows the previous version, Studio asks the dev server to drop its cached modules for exactly the saved files (dev-only, secret-token endpoint, writes nothing), then reloads and checks again. The wait is paced and bounded at 15 s. There is no fixed delay before checking, and the value is never re-checked until it happens to pass.
+3. **Three outcomes:**
+   - **verified;**
+   - **mismatch:** the preview had the saved change but renders a different value. This is genuine and never hidden.
+   - **not verified:** the preview never showed the saved change within the bound. The save is kept.
+
+**Limits:**
+- The sync works on the dev server Studio started. A site run some other way is not covered.
+- The 15 s bound is fixed.
+- Windows stays reporting-only until reviewed.
+

@@ -320,3 +320,11 @@ Phase 1 is closed as an experimental release. Its editor and safety protections 
 - The owner approved automated testing on free standard runners as Phase 2 decision 10, with amendment 1.
 - This implementation awaits review in PR #3.
 - Making the Linux checks required is a repository setting for the owner.
+
+## D-030 Component drop-in: build C1 and C2 before the rest of Phase 2
+
+**Decision:** the owner answered decision 1 of `COMPONENT-DROPIN-PLAN.md` on 5 Dec 2026 with "yes build". Slices C1 (select and edit component usages) and C2 (Tailwind class edits) come before the remaining Phase 2 slices, P2-3 and P2-4. The open prompt-library PRs (P2-1, P2-2) are unaffected.
+
+**How it is built:** one slice at a time, each with a stop for the owner's review. C1 first.
+
+**Still open:** decisions 2 to 6 of the plan. C1 needs none of them: it never adds a `client:` directive (decision 6 is followed by default) and never inserts code. C2 needs decision 3 (whether Studio supports Tailwind class edits), which is to be confirmed before C2 starts.

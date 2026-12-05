@@ -1,6 +1,6 @@
 # Plan: drop in components from 21st.dev and similar, then design them in Studio
 
-**Status: PROPOSED, awaiting the owner's decision.** Nothing here is built. Written 5 Dec 2026 on `main` at `20da086`.
+**Status: decision 1 approved by the owner on 5 Dec 2026 (D-030): build C1, then C2. Decisions 2 to 6 are still open.** Nothing here is built yet. Written 5 Dec 2026 on `main` at `20da086`.
 
 It brings parts of Phase 3 (controlled component insertion, MASTER-PROMPT §15 and §33) forward, so it changes the approved Phase 2 order (D-026). Section 6 lists the decisions needed.
 

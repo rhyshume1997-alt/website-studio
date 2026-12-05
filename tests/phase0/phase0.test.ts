@@ -610,7 +610,8 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
     const desktopSrc = readFileSync(join(REPO, 'src/service/desktop.ts'), 'utf8');
     assert.equal((desktopSrc.match(/\bspawn\(/g) ?? []).length, 1, 'one spawn call in desktop.ts');
     assert.match(desktopSrc, /spawn\(browser, appWindowArgs\(launchUrl\), \{ shell: false,/);
-    assert.doesNotMatch(desktopSrc, /\bexec(Sync|File|FileSync)?\(/);
+    assert.doesNotMatch(desktopSrc, /(?<![.\w])exec(Sync|File|FileSync)?\(/, 'no child_process exec (a RegExp .exec() is fine)');
+    assert.doesNotMatch(desktopSrc, /import \{[^}]*\bexec/, 'exec is not imported');
     assert.deepEqual(gitUse, []);
   });
 });

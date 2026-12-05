@@ -35,7 +35,7 @@ Other programs running as you on the same computer are inside the trust boundary
 | Ambiguous edits | Refused: duplicate token definitions, unevaluable rules that may win, equal-priority rules across stylesheets, computed classes. Impact shown before approval; partly unknown impact needs an extra tick. | `impact.test.ts`, e2e |
 | Client site copy | Safety scan before approval and every start: secrets, env files and keys block; integrations, forms, data files and git remotes need acknowledgement of the exact list | `safety-scan.test.ts`, isolation suite |
 | Preview browser requests | Content-Security-Policy allows only this machine; violations reported (including during page load); outside form posts and links cancelled; frame sandboxed against pop-ups and top navigation | isolation suite, e2e |
-| Commands | `spawn(program, [args])` with `shell: false`. One fixed command shape per project, shown in full and approved before first use. | T16 (static check) |
+| Commands | `spawn(program, [args])` with `shell: false`. One fixed command shape per project, shown in full and approved before first use. The only other process Studio starts is the browser for the app window (`--app` only, D-029). | T16 (static check) |
 | Dev server environment | Built from scratch: `PATH` and OS basics only. No inherited secrets, proxy variables or Studio token. Astro telemetry and update check off. | T16 |
 | Outbound network | `netguard.mjs` (loaded with `node --import` into the service and every dev server and build) blocks and logs non-loopback connections and DNS. | T16 (logs empty), manual check that `fetch('https://example.com')` is blocked |
 | Imported prompts | Stored byte-for-byte as inert data. Never templated, evaluated or executed. | T15 |

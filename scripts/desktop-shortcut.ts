@@ -53,6 +53,6 @@ writeFileSync(file, launcher.content, { encoding: 'utf8', mode: launcher.mode })
 if (process.platform !== 'win32') chmodSync(file, launcher.mode);
 
 console.log(`Wrote ${file}`);
-console.log('Double-click it to start Website Studio in its own window. Keep the terminal window it opens: closing it stops Studio.');
+console.log('Double-click it to start Website Studio in its own window. Keep open the terminal window it starts in: closing that window stops Studio.');
 if (!existsSync(join(repoRoot, 'ui', 'dist', 'index.html'))) console.log('Note: the interface is not built yet. Run: npm run build:ui');
 if (process.platform === 'linux') console.log('On some desktops you need to right-click the icon once and choose "Allow Launching".');

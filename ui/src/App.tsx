@@ -26,7 +26,7 @@ const SECTIONS: { title: string; props: string[] }[] = [
   { title: 'Spacing', props: ['padding', 'margin', 'gap'] },
   { title: 'Layout', props: ['display', 'width', 'max-width', 'border-radius'] },
 ];
-const LABEL_CLASS: Record<string, string> = { 'editable text': 'ok', 'style only': 'ok', island: 'ok', shared: 'warn', 'read only': 'muted', 'needs agent': 'muted' };
+const LABEL_CLASS: Record<string, string> = { 'editable text': 'ok', 'style only': 'ok', island: 'ok', component: 'ok', shared: 'warn', 'read only': 'muted', 'needs agent': 'muted' };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
 
@@ -162,12 +162,13 @@ export function App() {
       // its source-side answer (and tell which copy of a loop was selected).
       // The preview may be mid-reload (e.g. just after a save), so ask a few times.
       let observed: ObservedRules | null = null;
-      for (let attempt = 0; attempt < 4 && !observed; attempt++) {
+      // Islands and component usages have no tagged element of their own, so there is nothing to match.
+      for (let attempt = 0; s.kind === 'element' && attempt < 4 && !observed; attempt++) {
         if (attempt) await sleep(500);
         observed = await clientRef.current?.matchRules(s.id, s.domPath, 3000).catch(() => null) ?? null;
       }
       observedRef.current = observed;
-      setUnconfirmed(!observed);
+      setUnconfirmed(s.kind === 'element' && !observed);
       const r = await api.post<{ inspection: Inspection; excerpt: { file: string; startLine: number; lines: string[] } }>(`/api/projects/${projectId}/inspect`, { id: s.id, ...(observed ? { observed } : {}) });
       setInspection(r.inspection); setExcerpt(r.excerpt);
     } catch (e) { setInspection(null); setExcerpt(null); setInspectError((e as Error).message); }
@@ -265,7 +266,7 @@ export function App() {
     edits.add(e); setEditsVersion((v) => v + 1); setProposals([]); setVerify(null); setTab('changes');
     if (beforeRef.current) { beforeRef.current = false; setShowBefore(false); }
     await pushOverrides();
-    setNotice({ kind: 'info', text: e.kind === 'prop' ? 'Prop change noted. Props show in the preview after you approve the diff.' : 'Temporary change shown in the preview. Files are unchanged until you approve a diff.' });
+    setNotice({ kind: 'info', text: e.kind === 'prop' ? 'Prop change noted. Props show in the preview after you approve the diff.' : e.kind === 'text' && e.component ? 'Text change noted. Text passed to a component shows in the preview after you approve the diff.' : 'Temporary change shown in the preview. Files are unchanged until you approve a diff.' });
   };
   const undo = useCallback(async () => { if (edits.undo()) { setEditsVersion((v) => v + 1); setProposals([]); await pushOverrides(); } }, [edits, pushOverrides]);
   const redo = useCallback(async () => { if (edits.redo()) { setEditsVersion((v) => v + 1); setProposals([]); await pushOverrides(); } }, [edits, pushOverrides]);
@@ -302,8 +303,8 @@ export function App() {
       const id = item?.id ?? e.id;
       // The exact copy that was edited, when the element is repeated by a loop.
       const domPath = item ? e.domPath : undefined;
-      if (e.kind === 'text') out.push({ kind: 'text', id, text: e.text, domPath });
-      else if (e.kind === 'prop') out.push({ kind: 'island-prop', id, prop: e.prop, value: e.value, domPath });
+      if (e.kind === 'text') out.push(e.component ? { kind: 'component-text', id, text: e.text, domPath } : { kind: 'text', id, text: e.text, domPath });
+      else if (e.kind === 'prop') out.push(e.component ? { kind: 'component-prop', id, prop: e.prop, value: e.value, domPath } : { kind: 'island-prop', id, prop: e.prop, value: e.value, domPath });
       else {
         out.push({ kind: 'style', id, prop: e.property, value: e.value, domPath });
         const fam = e.property === 'font-family' ? /^\s*["']([^"']+)["']/.exec(e.value)?.[1] : null;
@@ -464,7 +465,7 @@ export function App() {
         {selected && (
           <div className="inspector">
             <div className="insp-head">
-              <code className="tag">&lt;{selected.tag}&gt;</code>
+              <code className="tag">&lt;{selected.kind === 'component' && inspection ? inspection.tag : selected.tag}&gt;</code>
               {inspection && <span className={`badge badge-${LABEL_CLASS[inspection.label] ?? 'muted'}`}>{inspection.label}</span>}
               {!selected.id && <span className="badge badge-muted">no source mapping</span>}
             </div>
@@ -480,19 +481,19 @@ export function App() {
               <section className="group">
                 <h3>Text</h3>
                 {inspection.text.editable
-                  ? <TextEditor key={`${selected.id}-${editsVersion}-${inspection.text.value}`} initial={(pending.find((e) => e.kind === 'text' && e.id === selected.id) as { text?: string } | undefined)?.text ?? inspection.text.value ?? ''} onCommit={(t) => addEdit({ kind: 'text', id: selected.id!, text: t, label: `Text of <${selected.tag}>`, domPath: selected.domPath })} />
+                  ? <TextEditor key={`${selected.id}-${editsVersion}-${inspection.text.value}`} initial={(pending.find((e) => e.kind === 'text' && e.id === selected.id) as { text?: string } | undefined)?.text ?? inspection.text.value ?? ''} onCommit={(t) => addEdit({ kind: 'text', id: selected.id!, text: t, label: inspection.label === 'component' ? `Text passed to ${inspection.island?.component ?? 'component'}` : `Text of <${selected.tag}>`, domPath: selected.domPath, component: inspection.label === 'component' })} />
                   : <p className="hint">{inspection.text.reason}{inspection.label === 'read only' ? '' : '.'}</p>}
               </section>
             )}
 
             {inspection?.island && (
               <section className="group">
-                <h3>Component props <small>({inspection.island.component}, React island)</small></h3>
+                <h3>Component props <small>({inspection.island.component}, {inspection.island.hydrated ? 'React island' : 'rendered on the server'})</small></h3>
                 {inspection.island.props.map((p) => (
                   <div className="row" key={p.name}>
                     <span className="prop">{p.name}</span>
                     {p.editable
-                      ? <ValueInput key={`${selected.id}-${p.name}-${editsVersion}-${p.value}`} initial={p.value ?? ''} label={`Prop ${p.name}`} onCommit={(v) => addEdit({ kind: 'prop', id: selected.id!, prop: p.name, value: v, label: `Prop ${p.name} of ${inspection.island!.component}`, domPath: selected.domPath })} />
+                      ? <ValueInput key={`${selected.id}-${p.name}-${editsVersion}-${p.value}`} initial={p.value ?? ''} label={`Prop ${p.name}`} onCommit={(v) => addEdit({ kind: 'prop', id: selected.id!, prop: p.name, value: v, label: `Prop ${p.name} of ${inspection.island!.component}`, domPath: selected.domPath, component: !inspection.island!.hydrated })} />
                       : <span className="hint">{p.kind === 'expression' ? `{${p.value}} (expression: needs agent)` : String(p.value)}</span>}
                   </div>
                 ))}

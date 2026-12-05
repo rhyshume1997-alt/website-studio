@@ -91,7 +91,7 @@ test('vertical slice: open fixture, click the button, change colour and padding,
   assert.equal(await page.locator('.insp-head .tag').textContent(), '<a>');
   const where = await page.locator('.where code').textContent();
   evidence.selectedSource = where;
-  assert.equal(where, 'src/pages/index.astro:18');
+  assert.equal(where, 'src/pages/index.astro:19');
   const bgSource = await page.locator('.prop-block', { has: page.getByLabel('background-color', { exact: true }) }).locator('.src').textContent();
   evidence.colourSource = bgSource;
   assert.match(bgSource ?? '', /token --color-brand = #1d4ed8 · src\/styles\/tokens\.css:9/);
@@ -128,7 +128,7 @@ test('vertical slice: open fixture, click the button, change colour and padding,
   assert.ok(diffs.some((d) => d.includes('src/pages/index.astro') && d.includes('-    padding: 0.75rem 1.25rem;') && d.includes('+    padding: 1rem 2rem;')));
   const impacts = await page.locator('.impact').allTextContents();
   evidence.impactsShown = impacts;
-  assert.ok(impacts.some((t) => /Global design token --color-brand/.test(t) && /<a\.btn> src\/pages\/index\.astro:18/.test(t)), impacts.join('\n'));
+  assert.ok(impacts.some((t) => /Global design token --color-brand/.test(t) && /<a\.btn> src\/pages\/index\.astro:19/.test(t)), impacts.join('\n'));
   assert.ok(impacts.some((t) => /Shared CSS rule "\.btn".*One known element uses this rule/.test(t)), impacts.join('\n'));
   await page.screenshot({ path: join(RUN, '03-diff.png') });
 
@@ -231,7 +231,7 @@ test('browser confirmation: the real browser\'s matched rules are sent, and a ru
   const answered = page.waitForResponse((r) => r.url().endsWith('/inspect') && r.request().method() === 'POST' && r.url().includes('/projects/'));
   await frame.locator('section.hero h1').click();
   await answered;
-  await page.waitForFunction(() => document.querySelector('.where code')?.textContent?.endsWith(':16'));
+  await page.waitForFunction(() => document.querySelector('.where code')?.textContent?.endsWith(':17'));
   const observed = sent.at(-1)?.observed as { classes: string[]; rules: Record<string, { file: string; selector: string }[]> } | undefined;
   evidence.observedForHeading = observed;
   if (!observed) {
@@ -288,6 +288,54 @@ test('loop copies: a variant edit is previewed and verified on the copy that was
   assert.equal(await bg(1), 'rgb(167, 243, 208)');
   assert.ok(readFileSync(pageFile, 'utf8').includes('--chip-bg: #a7f3d0;'));
   await page.screenshot({ path: join(RUN, '07-loop-variant.png') });
+});
+
+test('component usage (C1): click a server-rendered component, change a prop and its text, approve, verified after reload', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const pageFile = join(WORK, 'src/pages/index.astro');
+  const pageBefore = readFileSync(pageFile, 'utf8');
+  const usageBefore = '<Badge tone="#0f766e" className="badge--hero">Fresh bread daily</Badge>';
+  const usageAfter = '<Badge tone="#1d3557" className="badge--hero">Fresh bread every day</Badge>';
+  assert.ok(pageBefore.includes(usageBefore));
+  // Clicking what the component rendered selects the usage, not the section around it.
+  await frame.locator('span.badge').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<Badge>');
+  const head = await page.locator('.insp-head').textContent();
+  const where = await page.locator('.where code').textContent();
+  const propsHeading = await page.locator('.group h3', { hasText: 'Component props' }).textContent();
+  evidence.componentSelected = { head, where, propsHeading };
+  assert.match(head ?? '', /component/);
+  assert.equal(where, 'src/pages/index.astro:20');
+  assert.match(propsHeading ?? '', /Badge, rendered on the server/);
+  assert.equal(await page.getByLabel('background-color', { exact: true }).count(), 0, 'no CSS editing on a component usage');
+
+  await page.getByLabel('Prop tone', { exact: true }).fill('#1d3557');
+  await page.getByLabel('Prop tone', { exact: true }).press('Enter');
+  await page.getByLabel('Text', { exact: true }).fill('Fresh bread every day');
+  await page.getByLabel('Text', { exact: true }).press('Enter');
+  // Nothing is written, and the component's rendered output is left alone until approval.
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore);
+  assert.match(await frame.locator('span.badge').textContent() ?? '', /Fresh bread daily/);
+  assert.equal(await frame.locator('span.badge .badge-dot').count(), 1);
+
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForSelector('.diff-file');
+  const diff = (await page.locator('.diff-file').allTextContents()).join('\n');
+  evidence.componentDiff = diff;
+  assert.ok(diff.includes(`-    ${usageBefore}`) && diff.includes(`+    ${usageAfter}`), diff);
+  const ack = page.getByLabel(/I have read what Studio could not determine/);
+  if (await ack.count()) await ack.check();
+  await page.getByRole('button', { name: 'Approve and write' }).click();
+  await page.waitForSelector('.verify li', { timeout: 60_000 });
+  const checks = await page.locator('.verify li').allTextContents();
+  evidence.componentChecks = checks;
+  assert.equal(checks.length, 2, checks.join('\n'));
+  assert.ok(checks.every((c) => c.startsWith('Verified')), checks.join('\n'));
+  const rendered = await frame.locator('span.badge').evaluate((el) => ({ border: getComputedStyle(el).borderTopColor, text: el.textContent }));
+  evidence.componentAfterReload = rendered;
+  assert.deepEqual(rendered, { border: 'rgb(29, 53, 87)', text: 'Fresh bread every day' });
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore.replace(usageBefore, usageAfter), 'only the usage line changed');
+  await page.screenshot({ path: join(RUN, '08-component-usage.png') });
 });
 
 test('emergency stop stops the dev server', async () => {

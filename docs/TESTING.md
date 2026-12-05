@@ -352,3 +352,29 @@ The workflows run on GitHub's standard hosted runners for every pull request int
 | `4b5907b` (deliberate test removed) | **success**: unit 77, Phase 0 16, e2e 15, isolation 4, platform 6, all passing | **success**: every suite passed (unit 77, platform 6, Phase 0 16, e2e 15, isolation 4). One green run doesn't make the intermittent e2e finding above go away |
 
 Windows: these runs are automated evidence on GitHub's Windows runner. Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.
+
+## Slice C1: select and edit component usages (5 Dec 2026)
+
+Local run on the owner's Windows 11 machine, branch `claude/c1-component-usages` before its first commit (base `main` at `20da086`, with the C1 changes in the working tree). Node 22.23.5, Playwright 1.63.0 (Chrome for Testing), viewport 1600×1000 with the preview 1440 wide. Command: `npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform`, exit 0.
+
+| Suite | Result |
+| --- | --- |
+| typecheck, licences, UI build | pass |
+| unit | 83/83 (6 new in `tests/unit/components.test.ts`) |
+| Phase 0 | 16/16 |
+| e2e | 16/16 (new: "component usage (C1)": click the server-rendered `Badge`, change its `tone` prop and its text, review the one-line diff, approve, both checks "Verified" after reload) |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+The first run of the chain failed Phase 0 T3 (15/16) because the test expected the heading on line 16; the fixture's new import moved it to line 17. The expectation was updated and the whole chain was run again with the results above.
+
+Windows: this is a local run on Windows 11, not the owner's `WINDOWS-TESTING.md` run, so Windows support is still not claimed.
+
+**GitHub results for `b35e0b4`** (rhyshume1997-alt/website-studio#12), read from the runs' summaries:
+
+| Workflow | Result |
+| --- | --- |
+| `CI (Linux)` (run 47579861407) | success: typecheck, licences, UI build pass; unit 83/83, Phase 0 16/16, e2e 16/16, isolation 4/4, platform 6/6 |
+| `CI (Windows, reporting)` (run 47579861397) | failure: typecheck, licences, UI build pass; unit 83/83, platform 6/6, Phase 0 16/16, isolation 4/4; e2e 15/16. The failing test is "loop copies", the intermittent Windows finding already recorded for `481758e` (the check read the old colour after a save). The C1 test passed. |
+
+**What C1 does not do:** add props, edit inside a component's own file, CSS edits on a usage, Tailwind class edits (C2), or select usages inside loops, conditions, named slots or `.astro` components (those keep today's behaviour).

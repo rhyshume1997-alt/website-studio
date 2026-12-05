@@ -1,0 +1,16 @@
+# Check out every text file with LF line endings on every machine, whatever core.autocrlf says.
+# The fixtures and expected outputs are LF. Studio's handling of Windows (CRLF) files is tested on
+# purpose with CRLF copies made at run time (tests/unit/core.test.ts, tests/platform/platform.test.ts).
+* text=auto eol=lf
+
+# Binary files: never convert.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.otf binary
+*.ttf binary
+*.woff binary
+*.woff2 binary

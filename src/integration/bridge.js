@@ -333,6 +333,12 @@
         r.actual = textOf(el).slice(0, 500);
         r.expected = c.text.trim();
         r.ok = textOf(el).includes(c.text.trim().replace(/\s+/g, ' '));
+      } else if (c.kind === 'classes' && el && Array.isArray(c.add) && Array.isArray(c.remove) && c.add.length + c.remove.length <= 100) {
+        // Tailwind class edit: the saved classes are on the element (or the component's root).
+        const has = (x) => typeof x === 'string' && el.classList.contains(x);
+        r.expected = { add: c.add, remove: c.remove };
+        r.actual = Array.from(el.classList).slice(0, 60);
+        r.ok = c.add.every(has) && !c.remove.some(has);
       } else if (c.kind === 'island-prop' && el) {
         let props = {};
         try { props = JSON.parse(el.getAttribute('props') || '{}'); } catch { props = {}; }

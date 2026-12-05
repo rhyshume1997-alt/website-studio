@@ -270,7 +270,7 @@ export function App() {
     edits.add(e); setEditsVersion((v) => v + 1); setProposals([]); setVerify(null); setTab('changes');
     if (beforeRef.current) { beforeRef.current = false; setShowBefore(false); }
     await pushOverrides();
-    setNotice({ kind: 'info', text: e.kind === 'prop' ? 'Prop change noted. Props show in the preview after you approve the diff.' : e.kind === 'text' && e.component ? 'Text change noted. Text passed to a component shows in the preview after you approve the diff.' : 'Temporary change shown in the preview. Files are unchanged until you approve a diff.' });
+    setNotice({ kind: 'info', text: e.kind === 'classes' ? 'Class change noted. Tailwind builds the new classes when the file is saved, so they show after you approve the diff.' : e.kind === 'prop' ? 'Prop change noted. Props show in the preview after you approve the diff.' : e.kind === 'text' && e.component ? 'Text change noted. Text passed to a component shows in the preview after you approve the diff.' : 'Temporary change shown in the preview. Files are unchanged until you approve a diff.' });
   };
   const undo = useCallback(async () => { if (edits.undo()) { setEditsVersion((v) => v + 1); setProposals([]); await pushOverrides(); } }, [edits, pushOverrides]);
   const redo = useCallback(async () => { if (edits.redo()) { setEditsVersion((v) => v + 1); setProposals([]); await pushOverrides(); } }, [edits, pushOverrides]);
@@ -308,7 +308,11 @@ export function App() {
       // The exact copy that was edited, when the element is repeated by a loop.
       const domPath = item ? e.domPath : undefined;
       if (e.kind === 'text') out.push(e.component ? { kind: 'component-text', id, text: e.text, domPath } : { kind: 'text', id, text: e.text, domPath });
-      else if (e.kind === 'prop') out.push(e.component ? { kind: 'component-prop', id, prop: e.prop, value: e.value, domPath } : { kind: 'island-prop', id, prop: e.prop, value: e.value, domPath });
+      else if (e.kind === 'classes') {
+        const before = e.before.split(/\s+/).filter(Boolean);
+        const after = e.value.split(/\s+/).filter(Boolean);
+        out.push({ kind: 'classes', id, add: after.filter((x) => !before.includes(x)), remove: before.filter((x) => !after.includes(x)), domPath });
+      } else if (e.kind === 'prop') out.push(e.component ? { kind: 'component-prop', id, prop: e.prop, value: e.value, domPath } : { kind: 'island-prop', id, prop: e.prop, value: e.value, domPath });
       else {
         out.push({ kind: 'style', id, prop: e.property, value: e.value, domPath });
         const fam = e.property === 'font-family' ? /^\s*["']([^"']+)["']/.exec(e.value)?.[1] : null;
@@ -522,10 +526,20 @@ export function App() {
               </section>
             )}
 
+            {inspection?.tailwind && (
+              <section className="group">
+                <h3>Tailwind classes <small>({inspection.tailwind.attr}{inspection.tailwind.version ? `, Tailwind ${inspection.tailwind.version}` : ''})</small></h3>
+                {inspection.tailwind.editable
+                  ? <ValueInput key={`${selected.id}-classes-${editsVersion}-${inspection.tailwind.value}`} initial={(pending.find((e) => e.kind === 'classes' && e.id === selected.id) as { value?: string } | undefined)?.value ?? inspection.tailwind.value ?? ''} label="Tailwind classes" onCommit={(v) => addEdit({ kind: 'classes', id: selected.id!, value: v, before: inspection.tailwind!.value ?? '', label: `Classes of ${inspection.label === 'component' ? inspection.island?.component ?? 'component' : `<${selected.tag}>`}`, domPath: selected.domPath })} />
+                  : <p className="hint">{inspection.tailwind.value ?? ''}</p>}
+                <p className="hint">{inspection.tailwind.reason}</p>
+              </section>
+            )}
+
             {inspection?.island && (
               <section className="group">
                 <h3>Component props <small>({inspection.island.component}, {inspection.island.hydrated ? 'React island' : 'rendered on the server'})</small></h3>
-                {inspection.island.props.map((p) => (
+                {inspection.island.props.filter((p) => !(inspection.tailwind?.editable && p.name === inspection.tailwind.attr)).map((p) => (
                   <div className="row" key={p.name}>
                     <span className="prop">{p.name}</span>
                     {p.editable

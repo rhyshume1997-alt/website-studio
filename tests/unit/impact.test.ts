@@ -43,7 +43,7 @@ test('global design token: scope, every rule using it, the known elements', () =
 test('token used by a global rule: all matching elements across files, and the React component stated as unknown', () => {
   const op = style(id('h1'), 'font-size', '3rem');
   assert.equal(op.impact.scope, 'token');
-  assert.deepEqual(op.impact.elements.map((e) => e.file).sort(), ['src/pages/contact.astro', 'src/pages/index.astro']);
+  assert.deepEqual(op.impact.elements.map((e) => e.file).sort(), ['src/pages/contact.astro', 'src/pages/index.astro', 'src/pages/tailwind.astro']);
   assert.equal(op.impact.certainty, 'partial');
   assert.ok(op.impact.unknowns.some((u) => /component file\(s\) Studio does not analyse: .*src\/components\/Counter\.tsx/.test(u)), op.impact.unknowns.join('\n'));
 });

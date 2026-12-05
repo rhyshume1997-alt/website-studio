@@ -172,4 +172,5 @@ Not built yet: resizable panels, contrast warnings, Monaco, side-by-side devices
 | Static text | yes | plain text between the tags of a server-rendered usage (C1); not for islands | no | no |
 | Tokens / declarations / breakpoints | yes (CSS, scoped `<style>`) | no (refused on usages: change props or class names instead) | no | no |
 | Props | n/a | existing plain string literal props, islands and server-rendered usages (C1); adding props is not supported | no | no |
-| SCSS / `lang` styles, Tailwind classes | no (styles with `lang` are skipped) | no | no | no |
+| SCSS / `lang` styles | no (styles with `lang` are skipped) | no | no | no |
+| Tailwind classes (C2) | plain `class` strings that already use utilities, whole-word swaps from a known list | plain `className`/`class` strings on server-rendered usages; islands use the prop | no | no |

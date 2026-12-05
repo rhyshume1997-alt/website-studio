@@ -24,7 +24,7 @@ export interface Overrides {
 }
 
 // domPath picks the exact copy when one source element is rendered several times (a loop).
-type Check = ({ kind: 'style'; id: string; prop: string; value: string } | { kind: 'text'; id: string; text: string } | { kind: 'island-prop'; id: string; prop: string; value: string } | { kind: 'component-prop'; id: string; prop: string; value: string } | { kind: 'component-text'; id: string; text: string } | { kind: 'font'; id?: string; family: string }) & { domPath?: number[] };
+type Check = ({ kind: 'style'; id: string; prop: string; value: string } | { kind: 'text'; id: string; text: string } | { kind: 'island-prop'; id: string; prop: string; value: string } | { kind: 'component-prop'; id: string; prop: string; value: string } | { kind: 'component-text'; id: string; text: string } | { kind: 'classes'; id: string; add: string[]; remove: string[] } | { kind: 'font'; id?: string; family: string }) & { domPath?: number[] };
 export type VerifyCheck = Check;
 export interface VerifyResult { check: Check; ok: boolean; actual: unknown; expected: unknown }
 

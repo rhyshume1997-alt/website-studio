@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: slice C2, Tailwind class edits
+
+- **Edit Tailwind classes.** In a project that uses Tailwind (it's listed in `package.json` and a CSS file imported by a page imports it), the inspector shows a "Tailwind classes" field for elements and component usages whose plain `class` or `className` string already uses Tailwind utilities. For example, swap `rounded-md` for `rounded-none`, or `px-4` for `px-8`.
+- **Whole words only, no CSS written.** The class string is replaced in the source. Any class can be removed. Added classes must be on Studio's list of Tailwind utilities: spacing, sizing, radius, colour, font size and weight, border, shadow, opacity and simple layout, with breakpoint and hover prefixes, and arbitrary values limited to colours and plain lengths (`bg-[#1d3557]`, `p-[12px]`). Anything else is refused with the class named.
+- **Shown after approval.** Tailwind only builds CSS for classes in saved files, so class edits are not previewed. After approval and reload, Studio checks that the element (or the component's first rendered element) has the new classes and not the removed ones.
+- **Not offered:** expressions (`class={...}`), `class:list`, loops and conditions, islands (use their `className` prop), and elements with no Tailwind utility yet (Studio can't tell whether that page loads Tailwind).
+- **Fixture:** gains Tailwind 4.3.5 (`tailwindcss` and `@tailwindcss/vite`, MIT, exact pins, installed with `--ignore-scripts`) and a `/tailwind` page. Tailwind's theme and utility layers only, no preflight, so the other pages are unchanged. New indirect licence: `graceful-fs@4.2.12` (BlueOak-1.0.0, fixture only) added to the exception list for owner approval.
+- **Tests:** `tests/unit/tailwind.test.ts` (6) and an e2e test that swaps classes on a link and a component usage, approves, and checks the new computed radius and padding after reload.
+
 ## Unreleased: drag handles for width and padding
 
 - **Drag to resize.** In Edit mode the selected element gets two handles: the right edge changes its width, the bottom edge its top and bottom padding. The size shows while you drag, and the files are not touched.

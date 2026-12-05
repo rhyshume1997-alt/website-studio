@@ -397,6 +397,65 @@ test('drag handles: drag the bottom edge for padding and the right edge for widt
   await page.screenshot({ path: join(RUN, '09-drag-handles.png') });
 });
 
+test('Tailwind classes (C2): swap utilities on an element and on a component usage, approve, verified after reload', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const twFile = join(WORK, 'src/pages/tailwind.astro');
+  const before = readFileSync(twFile, 'utf8');
+  await page.getByRole('button', { name: /^\/tailwind/ }).click();
+  await frame.locator('section.tw a').waitFor();
+  const startLink = await frame.locator('section.tw a').evaluate((el) => ({ radius: getComputedStyle(el).borderTopLeftRadius, padLeft: getComputedStyle(el).paddingLeft }));
+  evidence.tailwindStart = startLink;
+  assert.deepEqual(startLink, { radius: '6px', padLeft: '16px' }, 'Tailwind CSS is loaded on this page (rounded-md, px-4)');
+
+  // Element: square corners and wider padding, as whole-word swaps.
+  await frame.locator('section.tw a').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<a>');
+  const heading = await page.locator('.group h3', { hasText: 'Tailwind classes' }).textContent();
+  evidence.tailwindHeading = heading;
+  assert.match(heading ?? '', /class, Tailwind 4\.3\.5/);
+  await page.getByLabel('Tailwind classes', { exact: true }).fill('inline-block rounded-none bg-sky-700 px-8 py-2 text-white');
+  await page.getByLabel('Tailwind classes', { exact: true }).press('Enter');
+
+  // Component usage: the className passed to Badge.
+  await frame.locator('section.tw span.badge').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<Badge>');
+  assert.equal(await page.getByLabel('Prop className', { exact: true }).count(), 0, 'className is edited in the Tailwind field, not twice');
+  await page.getByLabel('Tailwind classes', { exact: true }).fill('rounded-md px-3');
+  await page.getByLabel('Tailwind classes', { exact: true }).press('Enter');
+  assert.equal(readFileSync(twFile, 'utf8'), before, 'nothing written before approval');
+
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForSelector('.diff-file');
+  const diff = (await page.locator('.diff-file').allTextContents()).join('\n');
+  evidence.tailwindDiff = diff;
+  assert.ok(diff.includes('+    <a class="inline-block rounded-none bg-sky-700 px-8 py-2 text-white" href="/contact">Order ahead</a>'), diff);
+  assert.ok(diff.includes('+    <Badge tone="#0f766e" className="rounded-md px-3">Vegan options</Badge>'), diff);
+  const ack = page.getByLabel(/I have read what Studio could not determine/);
+  if (await ack.count()) await ack.check();
+  await page.getByRole('button', { name: 'Approve and write' }).click();
+  await page.waitForSelector('.verify li', { timeout: 60_000 });
+  const checks = await page.locator('.verify li').allTextContents();
+  evidence.tailwindChecks = checks;
+  assert.equal(checks.length, 2, checks.join('\n'));
+  assert.ok(checks.every((c) => c.startsWith('Verified')), checks.join('\n'));
+  // Tailwind generated the new utilities from the saved file.
+  const after = await frame.locator('section.tw a').evaluate((el) => ({ radius: getComputedStyle(el).borderTopLeftRadius, padLeft: getComputedStyle(el).paddingLeft }));
+  evidence.tailwindAfterReload = after;
+  assert.deepEqual(after, { radius: '0px', padLeft: '32px' });
+  assert.equal(await frame.locator('section.tw span.badge').evaluate((el) => getComputedStyle(el).paddingLeft), '12px');
+  await page.screenshot({ path: join(RUN, '10-tailwind.png') });
+
+  // A class Studio does not know is refused before anything is proposed.
+  await frame.locator('section.tw a').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<a>');
+  await page.getByLabel('Tailwind classes', { exact: true }).fill('inline-block evil-class');
+  await page.getByLabel('Tailwind classes', { exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForFunction(() => /Not a Tailwind utility Studio knows: evil-class/.test(document.body.textContent ?? ''), null, { timeout: 15_000 });
+  await page.getByRole('button', { name: /Discard all/ }).click();
+  assert.ok(readFileSync(twFile, 'utf8').includes('px-8'), 'the refused edit wrote nothing');
+});
+
 test('emergency stop stops the dev server', async () => {
   const devPort = Number(new URL((await page.locator('iframe[title="Live site preview"]').getAttribute('src'))!).port);
   await page.getByRole('button', { name: 'Emergency stop' }).click();

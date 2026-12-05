@@ -395,3 +395,21 @@ Local run on the owner's Windows 11 machine, branch `claude/drag-resize` (stacke
 The first e2e attempt failed: the handles' CSS sat after the overlay's closing `</style>`, so the handles were not positioned and the drag hit the section underneath. Fixed in the bridge before the run above.
 
 **Not covered:** touch screens (handles use pointer events but were only tested with a mouse), elements inside loops (the handle appears on the clicked copy and the edit follows the inspector's usual destination), and resizing from the left or top edges.
+
+## Slice C2: Tailwind class edits (5 Dec 2026)
+
+Local run on the owner's Windows 11 machine, branch `claude/c2-tailwind-classes` (stacked on the drag handles, `a3d02bf`), working tree before its commit. Node 22.23.5, Playwright 1.63.0, Tailwind 4.3.5 in the fixture, viewport 1600×1000 with the preview 1440 wide. Same full command as above, exit 0.
+
+| Suite | Result |
+| --- | --- |
+| typecheck, licences, UI build | pass (licences: one new indirect exception, `graceful-fs@4.2.12` BlueOak-1.0.0, fixture only, for owner approval) |
+| unit | 91/91 (6 new in `tests/unit/tailwind.test.ts`) |
+| Phase 0 | 16/16 |
+| e2e | 18/18 (new: "Tailwind classes (C2)": on `/tailwind`, swap `rounded-md px-4` for `rounded-none px-8` on a link and set a `Badge` usage's `className` to `rounded-md px-3`; diff, approve, both "Verified" after reload; computed radius 6px → 0px, padding-left 16px → 32px, the badge's padding-left 12px; `evil-class` refused and nothing written) |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+The first run of the chain failed 2 unit tests that list every page's `<h1>`: the new `/tailwind` page adds one. Their expected lists were updated and the chain was run again with the results above.
+
+**Not covered:** Tailwind 3 (`@tailwind` directives are detected but no Tailwind 3 project was run), arbitrary values other than colours and plain lengths, and live preview of class edits (not offered: Tailwind builds CSS from saved files).
+

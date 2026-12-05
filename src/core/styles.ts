@@ -15,6 +15,7 @@ import type { ProjectFiles, SourceFile } from './project.ts';
 import { projectModel, tokenDefinitions, tokenImpact, tokenUsers, ruleImpact, elementImpact, locationOf, hasDynamicClass, ctxFor, elementsForRule, type Impact, type ProjectModel, type SourceLocation } from './impact.ts';
 import { matchIn, ancestorCtx, withClasses, type Ctx } from './context.ts';
 import { PathRefused } from './paths.ts';
+import { detectTailwind, isKnownUtility, classTokens } from './tailwind.ts';
 
 export class EditRefused extends Error {
   readonly reason: string;
@@ -64,6 +65,11 @@ export interface Inspection {
   /** A component usage: a React island (hydrated) or a marked usage rendered on the server only. */
   island: null | { component: string; importFrom: string | null; hydrated: boolean; props: { name: string; kind: string; value: string | null; editable: boolean }[] };
   styles: Record<string, ResolvedProp>;
+  /**
+   * Tailwind class editing (slice C2): present when the project uses Tailwind and the element
+   * (or component usage) has a class or className attribute.
+   */
+  tailwind: null | { version: string | null; attr: string; value: string | null; editable: boolean; reason: string };
 }
 
 export const INSPECTED_PROPERTIES = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'margin', 'gap', 'display', 'width', 'max-width', 'border-radius'];
@@ -566,7 +572,53 @@ export function inspect(files: ProjectFiles, id: string, observed?: Observed): I
     const model = projectModel(files);
     for (const p of INSPECTED_PROPERTIES) styles[p] = resolveProperty(files, file, index, el, p, sources, model, observed);
   }
-  return { id, file: file.rel, line: el.line, column: el.column, tag: el.tag, classes: el.classes, label, labelReason, context: el.context, text, island, styles };
+  return { id, file: file.rel, line: el.line, column: el.column, tag: el.tag, classes: el.classes, label, labelReason, context: el.context, text, island, styles, tailwind: tailwindFor(files, el) };
+}
+
+/** Where an element's classes are written: class on elements, className or class on components. */
+function classAttrOf(el: ElementInfo) {
+  const names = el.isComponent ? ['className', 'class'] : ['class'];
+  return el.attrs.find((a) => names.includes(a.name)) ?? null;
+}
+
+function tailwindFor(files: ProjectFiles, el: ElementInfo): Inspection['tailwind'] {
+  const attr = classAttrOf(el);
+  if (!attr) return null;
+  const tw = detectTailwind(files);
+  if (!tw) return null;
+  const base = { version: tw.version, attr: attr.name, value: attr.kind === 'string' ? attr.value : null };
+  if (el.isIsland) return { ...base, editable: false, reason: 'React island: change its className in Component props.' };
+  if (el.isComponent && !el.usage) return { ...base, editable: false, reason: 'This component usage is not selectable for edits (see the label).' };
+  if (attr.kind !== 'string') return { ...base, editable: false, reason: `The ${attr.name} is an expression ({...}); class edits need an agent.` };
+  if (el.context !== 'static') return { ...base, editable: false, reason: 'Inside a loop or condition: one class string makes every copy, so class edits need an agent for now.' };
+  if (el.attrs.some((a) => a.name === 'class:list')) return { ...base, editable: false, reason: 'Classes also come from class:list; class edits need an agent.' };
+  // Studio can't tell whether every page that shows this element loads Tailwind's CSS, so it only
+  // edits class strings that already use Tailwind utilities.
+  if (!classTokens(attr.value ?? '').some(isKnownUtility)) return { ...base, editable: false, reason: 'No Tailwind utilities on this element yet. Adding the first one needs an agent: Studio cannot tell whether this page loads Tailwind.' };
+  return { ...base, editable: true, reason: `Tailwind ${tw.version ?? '(version unknown)'} found (${tw.cssFile}). Classes are changed as whole words in the ${attr.name} string; no CSS is written.` };
+}
+
+/**
+ * C2: replace the class string of an element or component usage in a Tailwind project. Classes
+ * can be removed freely; every added class must be a Tailwind utility from Studio's known list.
+ */
+function planClasses(files: ProjectFiles, id: string, value: unknown): PlannedOp {
+  const { file, index, el } = loadElement(files, id);
+  if (typeof value !== 'string' || value.length > 500 || /["'`{}<>&\\\u0000-\u001f]/.test(value)) throw new EditRefused('Classes cannot contain quotes, braces, < > & or backslashes (500 characters at most)');
+  const tw = tailwindFor(files, el);
+  if (!tw) throw new EditRefused('Class edits are only for Tailwind projects, on elements with a class or className attribute');
+  if (!tw.editable) throw new EditRefused(tw.reason);
+  const attr = classAttrOf(el)!;
+  const before = classTokens(attr.value ?? '');
+  const after = classTokens(value);
+  if (!after.length) throw new EditRefused('Removing every class needs an agent');
+  const added = after.filter((c) => !before.includes(c));
+  const unknown = added.filter((c) => !isKnownUtility(c));
+  if (unknown.length) throw new EditRefused(`Not a Tailwind utility Studio knows: ${unknown.slice(0, 5).join(', ')}. Studio adds spacing, sizing, radius, colour, font size and weight, border, shadow and layout utilities.`);
+  const removed = before.filter((c) => !after.includes(c));
+  if (!added.length && !removed.length && before.join(' ') === after.join(' ')) throw new EditRefused('No change');
+  const what = [removed.length ? `removes ${removed.join(' ')}` : '', added.length ? `adds ${added.join(' ')}` : ''].filter(Boolean).join(', ') || 'reorders the classes';
+  return { file: file.rel, kind: 'classes', summary: `Classes of <${el.tag}> at ${file.rel}:${el.line}`, splices: [{ start: attr.valueStart!, end: attr.valueEnd!, text: after.join(' ') }], impact: elementImpact(file, index, el, `Changes the ${attr.name} of this ${el.isComponent ? `${el.tag} usage` : 'element'} only: ${what}.`) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -597,7 +649,7 @@ export interface EditTarget {
 }
 
 export interface PlannedOp {
-  file: string; splices: Splice[]; summary: string; kind: 'text' | 'token' | 'declaration' | 'prop'; impact: Impact;
+  file: string; splices: Splice[]; summary: string; kind: 'text' | 'token' | 'declaration' | 'prop' | 'classes'; impact: Impact;
   impacts?: Impact[]; cssOps?: CssOp[]; insert?: InsertPlan; target?: EditTarget;
 }
 
@@ -605,7 +657,8 @@ export type EditRequest =
   | { kind: 'text'; id: string; text: string }
   | { kind: 'style'; id: string; property: string; value: string; media?: string | null; level?: LevelKey; observed?: Observed; confirm?: Confirmation }
   | { kind: 'token'; file: string; name: string; value: string }
-  | { kind: 'prop'; id: string; prop: string; value: string };
+  | { kind: 'prop'; id: string; prop: string; value: string }
+  | { kind: 'classes'; id: string; value: string };
 
 /** The browser's answer for one EditTarget (bridge.js probe). */
 export interface Confirmation { key: string; result: 'wins' | 'loses' | 'not-found' | 'stale' | 'error'; detail?: string }
@@ -628,6 +681,7 @@ export function planEdit(files: ProjectFiles, req: EditRequest, mode: PlanMode =
     }
     case 'token': return planToken(files, req.file, req.name, req.value);
     case 'prop': return planProp(files, req.id, req.prop, req.value);
+    case 'classes': return planClasses(files, req.id, req.value);
     default: throw new EditRefused('Unknown edit kind');
   }
 }

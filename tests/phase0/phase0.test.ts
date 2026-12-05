@@ -593,7 +593,8 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
     return !['127.0.0.1', 'localhost'].includes(host);
   });
   const isRepo = existsSync(join(WORK, '.git'));
-  // Static check: Studio's source never runs git and only spawns node (dev server) or taskkill.
+  // Static check: Studio's source never runs git and only spawns node (dev server), taskkill, or
+  // (desktop app, D-029) the browser for the app window.
   const srcFiles = walkFiles(join(REPO, 'src')).filter((f) => /\.(ts|mjs|js)$/.test(f));
   const spawners = srcFiles.filter((f) => /child_process/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1).replace(/\\/g, '/')); // same answer on Windows
   const gitUse = srcFiles.filter((f) => /spawn\(\s*['"]git|exec\w*\(\s*['"]git|['"]push['"]/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1).replace(/\\/g, '/'));
@@ -603,7 +604,14 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
     assert.equal(svcNet, '');
     assert.equal(buildNet, '');
     assert.equal(isRepo, false);
-    assert.deepEqual(spawners, ['src/service/devserver.ts']);
+    // desktop.ts (D-029) starts only the user's Chrome or Edge for the app window: an argument
+    // list, never a shell, and only after an explicit --app.
+    assert.deepEqual(spawners, ['src/service/desktop.ts', 'src/service/devserver.ts']);
+    const desktopSrc = readFileSync(join(REPO, 'src/service/desktop.ts'), 'utf8');
+    assert.equal((desktopSrc.match(/\bspawn\(/g) ?? []).length, 1, 'one spawn call in desktop.ts');
+    assert.match(desktopSrc, /spawn\(browser, appWindowArgs\(launchUrl\), \{ shell: false,/);
+    assert.doesNotMatch(desktopSrc, /(?<![.\w])exec(Sync|File|FileSync)?\(/, 'no child_process exec (a RegExp .exec() is fine)');
+    assert.doesNotMatch(desktopSrc, /import \{[^}]*\bexec/, 'exec is not imported');
     assert.deepEqual(gitUse, []);
   });
 });

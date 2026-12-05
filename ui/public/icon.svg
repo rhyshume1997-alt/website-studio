@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Website Studio</title>
+  <rect width="512" height="512" rx="112" fill="#1d3557"/>
+  <rect x="88" y="120" width="336" height="256" rx="28" fill="#f1faee"/>
+  <path d="M88 148a28 28 0 0 1 28-28h280a28 28 0 0 1 28 28v28H88z" fill="#a8dadc"/>
+  <circle cx="124" cy="148" r="10" fill="#1d3557"/>
+  <circle cx="156" cy="148" r="10" fill="#1d3557"/>
+  <rect x="124" y="212" width="168" height="24" rx="12" fill="#457b9d"/>
+  <rect x="124" y="256" width="120" height="16" rx="8" fill="#a8dadc"/>
+  <rect x="124" y="288" width="144" height="16" rx="8" fill="#a8dadc"/>
+  <rect x="120" y="206" width="176" height="36" rx="6" fill="none" stroke="#e63946" stroke-width="6" stroke-dasharray="14 10"/>
+  <path d="M318 236l112 52-48 14 34 58-26 15-34-58-38 32z" fill="#e63946" stroke="#f1faee" stroke-width="10" stroke-linejoin="round"/>
+</svg>

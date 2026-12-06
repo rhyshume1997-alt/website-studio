@@ -76,6 +76,8 @@ export function App() {
   const [ackPartial, setAckPartial] = useState(false);
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
+  /** Set when an AI agent signed in with the agent key (D-033): it can only work on copies in this folder. */
+  const [agentFolder, setAgentFolder] = useState<string | null>(null);
   const [verify, setVerify] = useState<VerifyResult[] | null>(null);
   const [changes, setChanges] = useState<ChangeView[]>([]);
   const [errors, setErrors] = useState<{ time: string; text: string; kind: 'browser' | 'security' | 'blocked' }[]>([]);
@@ -112,7 +114,8 @@ export function App() {
   useEffect(() => {
     signIn().then(async (problem) => {
       if (problem) { setReady(problem); return; }
-      await session();
+      const s = await session();
+      if (s.role === 'agent') setAgentFolder(s.workFolder ?? '');
       const list = await loadProjects();
       if (list.length) setProjectId(list[0].id); else setAdding(true);
       setReady('ok');
@@ -493,6 +496,7 @@ export function App() {
         <button type="button" className="danger" onClick={emergencyStop} title="Stops every dev server Studio started">Emergency stop</button>
       </header>
 
+      {agentFolder !== null && <div className="notice notice-info agent-banner" role="status">Agent session: works only on copies in {agentFolder}. Every change it approves is logged.</div>}
       {notice && <div className={`notice notice-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.text}<button type="button" className="link" onClick={() => setNotice(null)} aria-label="Dismiss">×</button></div>}
 
       <aside className="left" aria-label="Pages and elements">

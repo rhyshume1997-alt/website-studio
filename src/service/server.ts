@@ -4,7 +4,7 @@
 // in your browser cannot read responses or make authenticated calls.
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, rmSync } from 'node:fs';
 import { join, extname, resolve, relative, sep } from 'node:path';
 import { canonicalRoot, isInside, PathRefused } from '../core/paths.ts';
 import { ProjectFiles, detectAstroProject } from '../core/project.ts';
@@ -25,6 +25,8 @@ import { LaunchCodes } from './launch.ts';
 
 export interface StudioOptions {
   port: number; dataDir: string; uiDir: string; testAdapters?: boolean; launchCodes?: LaunchCodes;
+  /** Agent access (D-033): a second session key for AI agents, written to agent-access.json in the data folder. Agents may only work on copies in the import folder. */
+  agents?: boolean;
   /** Test seam: replaces npm for component insertions (lookups and installs). Production passes nothing. */
   packages?: { tool: PackageTool; lookup: typeof lookupPackages };
   /** Test seams for opening a site from a link: replacement tools, local sources, and where copies go. Production passes nothing. */
@@ -68,6 +70,8 @@ function safeEqual(a: string, b: string): boolean {
 export async function startStudio(opts: StudioOptions) {
   const token = randomBytes(32).toString('base64url');
   const csrf = randomBytes(32).toString('base64url');
+  const agentToken = opts.agents ? randomBytes(32).toString('base64url') : null;
+  const secrets = agentToken ? [token, csrf, agentToken] : [csrf, token];
   // Single-use code for opening the app window without putting the session key on a command line.
   const launchCodes = opts.launchCodes ?? new LaunchCodes();
   const launchCode = launchCodes.issue();
@@ -95,6 +99,13 @@ export async function startStudio(opts: StudioOptions) {
     // Copies never go inside Studio's data or its own code (tests choose a folder under test-artifacts/).
     forbidden: opts.imports?.parent ? [dataDir] : [dataDir, resolve(opts.uiDir, '..', '..')],
   });
+  /** Agents (D-033) only work on copies inside the import folder, never on the owner's other projects. */
+  const inAgentScope = (root: string): boolean => {
+    let parent: string;
+    try { parent = canonicalRoot(importer.parent); } catch { return false; }
+    return root !== parent && isInside(parent, root);
+  };
+  const agentScopeError = () => new HttpError(403, 'agent_scope', `Agents can only work on copies in ${importer.parent}. Open the site from a link first.`);
   const linkOpts = { allowFileRepos: !!opts.imports?.allowLocalSources, allowLoopbackSites: !!opts.imports?.allowLocalSources };
   const readLink = (v: unknown) => { try { return parseLink(str(v, 'link', 2000), linkOpts); } catch (e) { throw new HttpError(400, 'bad_link', (e as Error).message); } };
 
@@ -126,7 +137,7 @@ export async function startStudio(opts: StudioOptions) {
   };
 
   const security = (source: string, event: string, detail: unknown) => {
-    const line = redact(JSON.stringify({ time: new Date().toISOString(), source, event, detail }), [token, csrf]);
+    const line = redact(JSON.stringify({ time: new Date().toISOString(), source, event, detail }), secrets);
     appendFileSync(securityLog, line + '\n');
   };
 
@@ -178,13 +189,13 @@ export async function startStudio(opts: StudioOptions) {
     }
   }
 
-  type Handler = (ctx: { req: IncomingMessage; body: Record<string, unknown>; params: string[]; url: URL }) => Promise<unknown> | unknown;
+  type Handler = (ctx: { req: IncomingMessage; body: Record<string, unknown>; params: string[]; url: URL; who: 'owner' | 'agent' }) => Promise<unknown> | unknown;
   const routes: { method: string; re: RegExp; handler: Handler }[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, re: new RegExp(`^${path.replace(/:\w+/g, '([A-Za-z0-9_-]{1,64})')}$`), handler });
 
-  route('GET', '/api/session', () => ({ csrf, version: '0.1.0', node: process.version, platform: process.platform, sandbox: SANDBOX_STATUS }));
+  route('GET', '/api/session', ({ who }) => ({ csrf, version: '0.1.0', node: process.version, platform: process.platform, sandbox: SANDBOX_STATUS, role: who, workFolder: who === 'agent' ? importer.parent : null }));
 
-  route('GET', '/api/projects', () => ({ projects: loadProjects().map(({ astroBin: _b, ...p }) => p) }));
+  route('GET', '/api/projects', ({ who }) => ({ projects: loadProjects().filter((p) => who === 'owner' || inAgentScope(p.root)).map(({ astroBin: _b, ...p }) => p) }));
 
   route('POST', '/api/projects/inspect', ({ body }) => {
     let root: string;
@@ -301,7 +312,7 @@ export async function startStudio(opts: StudioOptions) {
     const d = devServers.get(project(params[0]).id);
     const after = Number(url.searchParams.get('after') ?? 0) || 0;
     const logs = d ? d.logs : [];
-    return { total: logs.length, logs: logs.slice(after).map((l) => ({ ...l, text: redact(l.text, [token, csrf]) })) };
+    return { total: logs.length, logs: logs.slice(after).map((l) => ({ ...l, text: redact(l.text, secrets) })) };
   });
 
   // Outside requests the preview's browser refused, as reported by the browser itself.
@@ -519,7 +530,9 @@ export async function startStudio(opts: StudioOptions) {
         return;
       }
       const auth = req.headers.authorization ?? '';
-      if (!auth.startsWith('Bearer ') || !safeEqual(auth.slice(7), token)) { security('service', 'bad-token', { path: url.pathname }); throw new HttpError(401, 'unauthorised', 'Missing or wrong session token'); }
+      const given = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+      const who: 'owner' | 'agent' | null = given && safeEqual(given, token) ? 'owner' : given && agentToken && safeEqual(given, agentToken) ? 'agent' : null;
+      if (!who) { security('service', 'bad-token', { path: url.pathname }); throw new HttpError(401, 'unauthorised', 'Missing or wrong session token'); }
       let body: Record<string, unknown> = {};
       if (req.method === 'POST') {
         const c = req.headers['x-ws-csrf'];
@@ -529,7 +542,22 @@ export async function startStudio(opts: StudioOptions) {
       for (const r of routes) {
         if (r.method !== req.method) continue;
         const m = r.re.exec(url.pathname);
-        if (m) { send(res, 200, await r.handler({ req, body, params: m.slice(1), url })); return; }
+        if (!m) continue;
+        if (who === 'agent') {
+          // Agents stay inside the import folder: per-project routes, and checking or approving a folder.
+          const pm = /^\/api\/projects\/([A-Za-z0-9_-]{1,64})\//.exec(url.pathname);
+          if (pm && !inAgentScope(project(pm[1]).root)) { security('agent', 'agent-scope-refused', { path: url.pathname }); throw agentScopeError(); }
+          if (url.pathname === '/api/projects/inspect' || url.pathname === '/api/projects/approve') {
+            let root = '';
+            try { root = canonicalRoot(String(body.path ?? '')); } catch { /* the route reports a bad path */ }
+            if (root && !inAgentScope(root)) { security('agent', 'agent-scope-refused', { path: url.pathname }); throw agentScopeError(); }
+          }
+        }
+        const result = await r.handler({ req, body, params: m.slice(1), url, who });
+        // Every change an agent makes or approves is in the security log (D-033).
+        if (who === 'agent' && req.method === 'POST') security('agent', 'agent-action', { path: url.pathname });
+        send(res, 200, result);
+        return;
       }
       throw new HttpError(404, 'not_found', 'No such API route');
     } catch (e) {
@@ -540,7 +568,7 @@ export async function startStudio(opts: StudioOptions) {
       if (e instanceof EditRefused) { send(res, 409, { error: e.reason, code: 'refused' }); return; }
       if (e instanceof PathRefused) { security('service', 'path-refused', { message: e.message, path: url.pathname }); send(res, 403, { error: e.message, code: 'path_refused' }); return; }
       if (e instanceof GateRefused) { send(res, 403, { error: e.message, code: 'gate' }); return; }
-      const msg = redact(String((e as Error)?.message ?? e), [token, csrf]);
+      const msg = redact(String((e as Error)?.message ?? e), secrets);
       console.error('[studio] internal error:', msg);
       send(res, 500, { error: 'Internal error', detail: msg.slice(0, 300), code: 'internal' });
     }
@@ -552,10 +580,18 @@ export async function startStudio(opts: StudioOptions) {
   });
   const port = (server.address() as { port: number }).port;
   origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+  const agentUrl = agentToken ? `${origins[0]}/#token=${agentToken}` : null;
+  const agentFile = join(dataDir, 'agent-access.json');
+  if (agentUrl) {
+    // Readable by the owner's account only (on Windows the data folder sits in the owner's profile). Removed when Studio stops.
+    writeFileSync(agentFile, JSON.stringify({ url: agentUrl, workFolder: importer.parent, startedAt: new Date().toISOString(), pid: process.pid, note: 'Agent session key for Website Studio. Valid until Studio stops. Agents may only open, edit and approve copies inside workFolder.' }, null, 2), { mode: 0o600 });
+    security('service', 'agent-access-on', { workFolder: importer.parent });
+  } else if (existsSync(agentFile)) rmSync(agentFile, { force: true });
 
   // Shutdown must never hang: idle browser connections are closed at once, and any connection
   // still open after 2 seconds is closed forcibly (found as an intermittent hang in testing).
   const close = async () => {
+    if (agentUrl) rmSync(agentFile, { force: true });
     for (const d of devServers.values()) await d.stop();
     await new Promise<void>((r) => {
       server.close(() => r());
@@ -564,5 +600,5 @@ export async function startStudio(opts: StudioOptions) {
     });
   };
 
-  return { server, port, origin: origins[0], url: `${origins[0]}/#token=${token}`, launchUrl: `${origins[0]}/#launch=${launchCode}`, launchCode, token, csrf, dataDir, close, devServers };
+  return { server, port, origin: origins[0], url: `${origins[0]}/#token=${token}`, launchUrl: `${origins[0]}/#launch=${launchCode}`, launchCode, token, csrf, dataDir, close, devServers, agentUrl, agentFile: agentUrl ? agentFile : null };
 }

@@ -2,6 +2,7 @@
 //   npm start                      (port 4317, data in ./.studio-data)
 //   npm start -- --port 4400 --data-dir D:\studio-data
 //   npm start -- --app             (also opens Studio in its own Chrome or Edge window; npm run app)
+//   npm start -- --agents          (also lets AI agents in: see docs/AGENTS.md, D-033)
 import './netguard.mjs';
 import { resolve, join } from 'node:path';
 import { existsSync, statSync } from 'node:fs';
@@ -17,10 +18,11 @@ const arg = (name: string) => { const i = args.indexOf(name); return i >= 0 ? ar
 const port = Number(arg('--port') ?? process.env.WS_PORT ?? 4317);
 const dataDir = resolve(arg('--data-dir') ?? process.env.WS_DATA_DIR ?? join(repoRoot, '.studio-data'));
 const appWindow = args.includes('--app');
+const agents = args.includes('--agents');
 
 let studio: Awaited<ReturnType<typeof startStudio>>;
 try {
-  studio = await startStudio({ port, dataDir, uiDir: join(repoRoot, 'ui', 'dist'), testAdapters: process.env.WS_TEST_ADAPTERS === '1' });
+  studio = await startStudio({ port, dataDir, uiDir: join(repoRoot, 'ui', 'dist'), testAdapters: process.env.WS_TEST_ADAPTERS === '1', agents });
 } catch (e) {
   if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') {
     console.error(`Port ${port} is already in use. Website Studio may already be running: use its window, or close it first.`);
@@ -52,6 +54,7 @@ if (appWindow) {
 console.log(opened ? `If you close the Studio window, open this address in your browser: ${studio.url}` : `Open: ${studio.url}`);
 console.log('(The part after # is your session key. It changes every time Studio starts. Do not share it.)');
 console.log(`Data folder: ${studio.dataDir}`);
+if (studio.agentFile) console.log(`Agent access is on. Agents read their own session key from ${studio.agentFile} and can only work on copies in your StudioWork folder.`);
 console.log('Stop: press Ctrl+C here. This also stops any dev server Studio started.');
 
 let stopping = false;

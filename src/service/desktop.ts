@@ -75,6 +75,8 @@ export interface LauncherInput {
   node: string;
   /** Studio's repository folder. */
   repoRoot: string;
+  /** Also start Studio with agent access (D-033). */
+  agents?: boolean;
 }
 
 /** Windows batch files: `%` must be doubled, even inside quotes. Paths can't contain `"`. */
@@ -106,7 +108,8 @@ export function desktopString(value: string): string {
   return value.replace(/\\/g, '\\\\');
 }
 
-export function launcherFor({ platform, node, repoRoot }: LauncherInput): Launcher {
+export function launcherFor({ platform, node, repoRoot, agents }: LauncherInput): Launcher {
+  const flags = agents ? '--app --agents' : '--app';
   if (platform === 'win32') {
     const main = win32.join(repoRoot, 'src', 'service', 'main.ts');
     const lines = [
@@ -116,7 +119,7 @@ export function launcherFor({ platform, node, repoRoot }: LauncherInput): Launch
       'rem Starts Website Studio and opens it in its own window. Keep this window open while you',
       'rem use Studio: closing it stops Studio and any dev server it started.',
       `cd /d ${cmdQuote(repoRoot)}`,
-      `${cmdQuote(node)} ${cmdQuote(main)} --app`,
+      `${cmdQuote(node)} ${cmdQuote(main)} ${flags}`,
       'echo.',
       'echo Website Studio has stopped. You can close this window.',
       'pause >nul',
@@ -131,7 +134,7 @@ export function launcherFor({ platform, node, repoRoot }: LauncherInput): Launch
       '# Starts Website Studio and opens it in its own window. Keep this Terminal window open while',
       '# you use Studio: closing it stops Studio and any dev server it started.',
       `cd ${shQuote(repoRoot)} || exit 1`,
-      `exec ${shQuote(node)} ${shQuote(main)} --app`,
+      `exec ${shQuote(node)} ${shQuote(main)} ${flags}`,
       '',
     ];
     return { fileName: 'Website Studio.command', content: lines.join('\n'), mode: 0o755 };
@@ -142,7 +145,7 @@ export function launcherFor({ platform, node, repoRoot }: LauncherInput): Launch
     'Version=1.0',
     'Name=Website Studio',
     'Comment=Local visual editor for Astro sites. Keep the terminal open while you use it.',
-    `Exec=${desktopExecArg(node)} ${desktopExecArg(main)} --app`,
+    `Exec=${desktopExecArg(node)} ${desktopExecArg(main)} ${flags}`,
     `Path=${desktopString(repoRoot)}`,
     `Icon=${desktopString(posix.join(repoRoot, 'ui', 'public', 'icon-512.png'))}`,
     'Terminal=true',

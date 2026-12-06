@@ -3,7 +3,8 @@
 //      push link or .env file, checked, approved, started and shown in the preview;
 //   2. a live website (served on 127.0.0.1 by this test): rebuilt as an Astro project, approved,
 //      started, shown with its stylesheet, image and literal braces, then a text edit is approved
-//      and verified.
+//      and verified;
+//   3. an AI agent with its own key (D-033) edits the rebuilt copy and approves the change itself.
 // Test seams: local sources are allowed, copies go under test-artifacts/, and "npm install" copies
 // the fixture's node_modules (no registry access). git and Chromium run for real.
 //
@@ -79,7 +80,7 @@ before(async () => {
   siteUrl = `http://127.0.0.1:${(site.address() as { port: number }).port}/`;
 
   studio = await startStudio({
-    port: 0, dataDir: join(RUN, 'studio-data'), uiDir: join(REPO, 'ui/dist'),
+    port: 0, dataDir: join(RUN, 'studio-data'), uiDir: join(REPO, 'ui/dist'), agents: true,
     imports: {
       allowLocalSources: true,
       parent: WORK,
@@ -232,4 +233,51 @@ test('a website can be linked to its repository once, and Studio remembers it', 
   assert.equal(refused.status, 400, 'rebuild needs the ownership confirmation');
   evidence.linkRemembered = true;
   assert.deepEqual(consoleProblems.filter((p) => !/Content Security Policy|ERR_BLOCKED|favicon/i.test(p)), []);
+});
+
+test('an agent with its own key edits a copy in StudioWork and approves the change itself', async () => {
+  const access = JSON.parse(readFileSync(join(studio.dataDir, 'agent-access.json'), 'utf8')) as { url: string; workFolder: string };
+  assert.equal(access.workFolder, WORK);
+  const copy = join(WORK, '127.0.0.1-rebuilt');
+  const list = await (await fetch(`${studio.origin}/api/projects`, { headers: { Authorization: `Bearer ${studio.token}` } })).json() as { projects: { id: string; root: string }[] };
+  const id = list.projects.find((p) => p.root === copy)!.id;
+
+  const agent = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  try {
+    await agent.goto(access.url);
+    await agent.waitForFunction(() => !location.hash.includes('token='));
+    const banner = await agent.locator('.agent-banner').textContent();
+    evidence.agentBanner = banner;
+    assert.match(banner ?? '', /Agent session: works only on copies in/);
+    await agent.getByLabel('Project').selectOption(id);
+    await agent.getByRole('button', { name: 'Start dev server' }).first().click();
+    await agent.waitForSelector('.status-running', { timeout: 90_000 });
+    const frame = agent.frameLocator('iframe[title="Live site preview"]');
+    await frame.locator('p.lede').waitFor();
+    await agent.getByRole('button', { name: 'Edit', exact: true }).click();
+    const before = readFileSync(join(copy, 'src/pages/index.astro'), 'utf8');
+    await frame.locator('p.lede').click();
+    await agent.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<p>');
+    await agent.getByLabel('Text', { exact: true }).fill('Fresh bread every morning.');
+    await agent.getByLabel('Text', { exact: true }).press('Enter');
+    await agent.getByRole('button', { name: 'Review diff' }).click();
+    await agent.waitForSelector('.diff-file');
+    const ack = agent.getByLabel(/I have read what Studio could not determine/);
+    if (await ack.count()) await ack.check();
+    await agent.getByRole('button', { name: 'Approve and write' }).click();
+    await agent.waitForSelector('.verify li', { timeout: 60_000 });
+    const checks = await agent.locator('.verify li').allTextContents();
+    evidence.agentEditChecks = checks;
+    assert.ok(checks.length > 0 && checks.every((c) => c.startsWith('Verified')), checks.join(' | '));
+    assert.equal(readFileSync(join(copy, 'src/pages/index.astro'), 'utf8'), before.replace('Bread and buns baked each morning.', 'Fresh bread every morning.'));
+    const log = readFileSync(join(studio.dataDir, 'security.jsonl'), 'utf8');
+    const applied = log.split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l) as { event: string; detail: { path?: string } | null })
+      .filter((e) => e.event === 'agent-action' && e.detail?.path?.startsWith(`/api/projects/${id}/proposals/`) && e.detail.path.endsWith('/apply'));
+    assert.equal(applied.length, 1, 'the agent\'s approval is in the security log');
+    await agent.screenshot({ path: join(RUN, '04-agent-edited.png') });
+    await agent.getByRole('button', { name: 'Stop dev server' }).click();
+    await agent.waitForSelector('.status-stopped', { timeout: 15_000 });
+  } finally {
+    await agent.close();
+  }
 });

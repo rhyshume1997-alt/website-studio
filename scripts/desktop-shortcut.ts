@@ -1,6 +1,7 @@
 // Writes a launcher that starts Website Studio in its own window (D-029).
 //   npm run desktop-shortcut                     (to your Desktop)
 //   npm run desktop-shortcut -- --dir <folder>   (somewhere else)
+//   npm run desktop-shortcut -- --agents         (the launcher also lets AI agents in, D-033)
 // Windows: "Website Studio.cmd". macOS: "Website Studio.command". Linux: website-studio.desktop.
 // The launcher runs this Node (process.execPath) on src/service/main.ts with --app. It never
 // writes anything into a client project: it refuses a folder that looks like a website project.
@@ -47,7 +48,7 @@ if (marker) {
   process.exit(1);
 }
 
-const launcher = launcherFor({ platform: process.platform, node: process.execPath, repoRoot });
+const launcher = launcherFor({ platform: process.platform, node: process.execPath, repoRoot, agents: args.includes('--agents') });
 const file = join(target, launcher.fileName);
 writeFileSync(file, launcher.content, { encoding: 'utf8', mode: launcher.mode });
 if (process.platform !== 'win32') chmodSync(file, launcher.mode);

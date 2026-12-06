@@ -352,3 +352,31 @@ Phase 1 is closed as an experimental release. Its editor and safety protections 
 - **Moving things:** if the repository moves or Node is updated, the shortcut must be made again.
 
 **Approval:** awaiting independent review and the owner. Windows remains unverified until the owner has run WINDOWS-TESTING.md.
+
+## D-033 Agent access: AI agents open, edit and approve copies in StudioWork
+
+**Decision (owner, 6 Dec 2026):** AI agents may use Studio and approve their own changes, but only on copies inside the import folder (`StudioWork` in the owner's home folder by default, D-032). The owner's other projects stay owner-only.
+- Off unless Studio is started with `--agents` (`npm start -- --agents`, or a launcher made with `npm run desktop-shortcut -- --agents`).
+- With `--agents`, Studio makes a second session key at each start, separate from the owner's, and writes `{ url, workFolder, startedAt, pid }` to `agent-access.json` in its data folder. The file is removed when Studio stops, and a stale one is removed at start.
+- An agent opens that address in a browser and uses the normal interface: open a site from a link, approve the folder, start the preview, edit, review the diff and approve. The interface shows an "Agent session" banner.
+- With the agent key, the service refuses (403 `agent_scope`) any project route for a project outside the import folder, and checking or approving any folder outside it (or the import folder itself). The project list only shows copies inside it. Imports are allowed, because they only ever create new copies there.
+- Every POST an agent makes is logged to `security.jsonl` as `agent-action` with its path, and refusals as `agent-scope-refused`. Keys are redacted from logs as before.
+- Several agents can share one Studio: dev servers already run per project, each on its own port.
+
+**Security reasoning:**
+- A separate key means the owner's key never has to be handed to an agent, and the service knows which requests came from an agent.
+- The boundary is the place copies are made. Everything there was made by Studio from a link, without its push link or secret files, so an agent's mistakes stay in a throwaway copy.
+- The key is on disk while Studio runs. Anything running as the owner's user account can read it, but such a program can already read and change the owner's files directly, so this adds little. On Windows the data folder sits in the owner's profile, which other accounts cannot read by default; on macOS and Linux the file is created with mode 600.
+- Approvals still go through every existing check: re-parse before proposing, impact, base-hash checks, check after reload.
+
+**Alternatives:**
+- Agents only prepare changes and the owner approves: safer, but not hands-off, which is what the owner asked for.
+- A separate HTTP API for agents without the interface: Studio's check after reload happens in the browser, so agents would skip it.
+- Handing agents the owner's key: no boundary and no record of who did what.
+
+**Trade-offs:**
+- One agent key per Studio start, shared by every agent using that Studio. The log records agent actions, not which agent.
+- An agent can stop dev servers with the emergency stop, including the owner's.
+- An agent can install packages into a copy (C3) when it approves them, like the owner.
+
+**Approval:** decided by the owner in chat on 6 Dec 2026 ("Agents approve"). Awaiting independent review.

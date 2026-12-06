@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased: agent access (D-033)
+
+- **AI agents can use Studio.** Start Studio with `--agents` (or make a launcher with `npm run desktop-shortcut -- --agents`). Agents read their own session key from `agent-access.json` in the data folder and use the normal interface. See `docs/AGENTS.md`.
+- **Kept to StudioWork.** With the agent key, Studio only allows copies inside the import folder. Agents can open sites from links, edit them and approve their own changes there. Other projects are refused and hidden.
+- **Logged.** Every agent change is in `security.jsonl` as `agent-action`. The interface shows an "Agent session" banner.
+- **Fix:** GitHub links to a branch with a slash in its name (`/tree/feature/new-look/...`) now work. Studio tries each reading of the link.
+- **Tests:** `tests/unit/agents.test.ts` (3), 2 new tests in `tests/unit/import.test.ts`, and an e2e test where an agent edits a rebuilt copy and approves it.
+
 ## Unreleased: slice C2, Tailwind class edits
 
 - **Edit Tailwind classes.** In a project that uses Tailwind (it's listed in `package.json` and a CSS file imported by a page imports it), the inspector shows a "Tailwind classes" field for elements and component usages whose plain `class` or `className` string already uses Tailwind utilities. For example, swap `rounded-md` for `rounded-none`, or `px-4` for `px-8`.

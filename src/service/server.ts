@@ -207,6 +207,18 @@ export async function startStudio(opts: StudioOptions) {
     const line = redact(JSON.stringify({ time: new Date().toISOString(), source, event, detail }), secrets);
     appendFileSync(securityLog, line + '\n');
   };
+  // An install the owner allowed but Studio stopped during is not finished: the copy keeps waiting, with
+  // its packages still to install, so the owner can allow it again.
+  {
+    const list = loadCopies();
+    const interrupted = list.filter((c) => c.installing);
+    for (const c of interrupted) {
+      c.installing = false;
+      c.installError = 'Studio stopped while its packages were being installed. Allow it again to finish.';
+      security('service', 'agent-copy-install-interrupted', { path: c.path });
+    }
+    if (interrupted.length) saveCopies(list);
+  }
 
   const publicProposal = (p: Proposal) => ({ id: p.id, file: p.file, diff: p.diff, linesAdded: p.linesAdded, linesRemoved: p.linesRemoved, summaries: p.summaries, kind: p.kind, revertOf: p.revertOf, baseHash: p.baseHash, newHash: p.newHash, impacts: p.impacts });
 

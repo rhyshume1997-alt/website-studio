@@ -279,6 +279,35 @@ test('agent imports: a source on the owner\'s list can run straight away; any ot
   }
 });
 
+test('an install Studio stopped during keeps the copy waiting, and allowing it again finishes it', async () => {
+  const dir = tmp();
+  const work = join(dir, 'StudioWork');
+  const dataDir = join(dir, 'data');
+  const copy = join(work, 'site');
+  mkdirSync(copy, { recursive: true });
+  mkdirSync(dataDir);
+  writeFileSync(join(dataDir, 'import-copies.json'), JSON.stringify({ copies: [{ ...copyRecord(copy, 'agent', 'waiting', 'stranger/site'), allowedBy: null, install: { dir: copy, command: 'ci' }, installing: true }] }));
+  const installs: string[] = [];
+  const tools: ImportTools = { async git() { return { code: 1, stdout: '', stderr: '' }; }, async install(folder) { installs.push(folder); }, async capture() { throw new Error('not used'); } };
+  const studio = await startStudio({ port: 0, dataDir, uiDir: join(dir, 'no-ui'), agents: true, imports: { parent: work, tools } });
+  try {
+    const csrf = ((await (await fetch(`${studio.origin}/api/session`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()) as { csrf: string }).csrf;
+    const view = async () => ((await (await fetch(`${studio.origin}/api/agent-access`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()) as { copies: { agents: string; installing: boolean; packagesWaiting: boolean; installError: string | null }[] }).copies[0];
+    const before = await view();
+    assert.deepEqual([before.agents, before.installing, before.packagesWaiting], ['waiting', false, true]);
+    assert.match(before.installError ?? '', /Studio stopped while its packages were being installed/);
+    const r = await fetch(`${studio.origin}/api/agent-access/copy`, { method: 'POST', headers: { Authorization: `Bearer ${studio.token}`, 'X-WS-CSRF': csrf, 'Content-Type': 'application/json' }, body: JSON.stringify({ path: copy, agents: 'yes' }) });
+    assert.equal(r.status, 200);
+    for (let i = 0; i < 100 && (await view()).installing; i++) await new Promise((res) => setTimeout(res, 20));
+    const after = await view();
+    assert.deepEqual([after.agents, after.packagesWaiting, after.installError], ['yes', false, null]);
+    assert.deepEqual(installs, [copy]);
+    assert.match(readFileSync(join(dataDir, 'security.jsonl'), 'utf8'), /agent-copy-install-interrupted/);
+  } finally {
+    await studio.close();
+  }
+});
+
 test('agent access is off unless asked for: no file, and no second key is accepted', async () => {
   const dir = tmp();
   const dataDir = join(dir, 'data');

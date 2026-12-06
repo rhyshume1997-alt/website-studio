@@ -805,3 +805,30 @@ Full chain on `df68396`, same clone method, machine and versions as above:
 | `npm run test:platform` | 6 of 6 passed |
 
 GitHub runs on `c222a16`: CI (Linux) passed; CI (Windows, reporting) failed at Phase 0 acceptance, as does the latest Windows run on `main` (`20da086`), so it is not from this branch. The job log needs a GitHub sign-in and was not read.
+
+### Second review and the owner's decision on running imported code
+
+ChatGPT and Grok re-checked `df68396` on 6 Dec 2026. Grok: fixes correct and complete, no way round the route list or copy check; chose owner approval for running imported code. ChatGPT: "request changes, but substantially improved"; no way round the route list; chose a source list with owner approval for anything else, and listed: git could still pick up the owner's settings, copy records were paths only, imports were shared, agents could write security events, and tests were not behavioural. The owner chose both combined.
+
+Fixed in `71d53d8` and `360fbf6`:
+
+- An agent's copy runs only if its source is on the owner's list (Agents panel) or the owner allowed it; otherwise approving or starting it is refused with 403 `agent_needs_owner`. Rebuilt sites may run. Agents cannot plan or add components or packages.
+- Agent clones run git with an empty home folder and no system or global settings. Tested with real git: a URL rewrite in the home folder's `.gitconfig` applies to the owner's clone and not to the agent's.
+- Copies are recorded with the folder's identity; a folder replaced at the same path is refused. The owner's own imports stay owner-only unless shared.
+- Agents only see and finish their own imports. Events from an agent's page are logged as `agent-ui`.
+- Agent POSTs are logged as soon as the key is checked, before CSRF and body, with one request number. Tested with a wrong CSRF token.
+- The emergency stop test now has an owner dev server running and checks it keeps running.
+- New e2e test: an agent copies a repository not on the owner's list, approving is refused, the owner clicks "Allow its code to run" in the Agents panel, then the agent approves, starts the preview, edits the heading and approves it (verified after reload); a site the agent rebuilds is recorded as allowed; the owner's imports stay owner-only.
+
+Full chain on `360fbf6`, same clone method, machine and versions as above:
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run licences`, `npm run build:ui` | passed |
+| `npm test` | 159 of 159 passed |
+| `npm run test:phase0` | 16 of 16 passed (T16's check of the git spawn line now expects `gitEnv(isolated)`) |
+| `npm run test:e2e` | 26 passed, 1 skipped (the designed Windows skip), 0 failed |
+| `npm run test:isolation` | 4 of 4 passed |
+| `npm run test:platform` | 6 of 6 passed |
+
+NOT RUN: a live run of the Agents panel with real agents on the owner's Studio (covered by the e2e test only).

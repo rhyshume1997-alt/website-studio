@@ -455,9 +455,9 @@ Fix in `src/integration/bridge.js`: checks now wait for the page's `load` event 
 
 Linux failed the same way on all three runs that reached this check, and Windows passed it every time.
 
-A first guess was Tailwind skipping the git-ignored `test-artifacts/` copy. The fixture got an `@source "../";` line (`0c3d31c`), but that made things worse: Linux still failed the C2 test (run 47586220806, e2e 17/18), and Windows failed it as well, together with "loop copies" (run 47586220811, e2e 16/18). That change has been reverted. **Open:** on GitHub's Linux runner, a utility used for the first time by a class edit does not get CSS after the save. Windows passes it. Studio's "classes" check confirms the class string only, so Studio can say "Verified" while the new utility is not yet styled.
+A first guess was Tailwind skipping the git-ignored `test-artifacts/` copy. The fixture got an `@source "../";` line (`0c3d31c`), but that made things worse: Linux still failed the C2 test (run 47586220806, e2e 17/18), and Windows failed it as well, together with "loop copies" (run 47586220811, e2e 16/18). That change has been reverted. **Open (fixed later, see "Stale CSS after save"):** on GitHub's Linux runner, a utility used for the first time by a class edit does not get CSS after the save. Windows passes it. Studio's "classes" check confirms the class string only, so Studio can say "Verified" while the new utility is not yet styled.
 
-The stale-after-save flake is also still open: "drag handles" failed again in a local run, and "loop copies" failed on Windows. The saved file is correct, but the dev server sometimes keeps serving that file's old CSS. It predates C2 (first recorded for `481758e`) and is left for a separate investigation. The bridge's wait for `load` stays, because it removes one real race.
+The stale-after-save flake is also still open (update: both problems are fixed in "Stale CSS after save" below, and GitHub CI passes on `be16e6c`): "drag handles" failed again in a local run, and "loop copies" failed on Windows. The saved file is correct, but the dev server sometimes keeps serving that file's old CSS. It predates C2 (first recorded for `481758e`) and is left for a separate investigation. The bridge's wait for `load` stays, because it removes one real race.
 
 **Manual check on a separate demo site** (5 Dec 2026, Studio at `14eb53d` on the owner's Windows 11 machine, Studio's in-app browser pane at 1361×1245). The site is a throwaway Astro 7.4.13 project outside this repository. It has Tailwind 4 and a server-rendered React button component dropped into `src/components/`, used as `<GradientSlideButton className="rounded-3xl" colorFrom="#F54900">`. Steps:
 
@@ -540,6 +540,13 @@ Full check chain (`npm run typecheck && npm run licences && npm run build:ui && 
 The chain ran in a fresh clone of the commit checked out with LF line endings, as the Windows CI job does (`core.autocrlf false`). The first attempt ran in this worktree, which Git had checked out with CRLF line endings (`core.autocrlf true`). There, 12 unit tests failed (85/97) because they compare edited fixture files against `
 ` line endings. That has nothing to do with this change: the same tests pass on the LF checkout.
 
-**NOT RUN:** GitHub CI (Linux and Windows) for this branch. The branch was pushed on 6 Dec 2026 with the owner's go-ahead, but both workflows run only on pull requests to `main` and pushes to `main`, so the push started no runs. CI will run once a pull request to `main` is opened.
+**GitHub CI.** Pushing `claude/stale-css-after-save` on its own started no runs, because both workflows run only on pull requests to `main` and pushes to `main`. On 6 Dec 2026, with the owner's go-ahead, the C2 branch `claude/c2-tailwind-classes` (draft pull request 14 into `main`) was fast-forwarded to `be16e6c`, which includes this fix, and pushed. Results read from GitHub's public Actions API (run, job and step conclusions):
+
+| Run | Runner | Result |
+| --- | --- | --- |
+| 47658263118, CI (Linux) | `ubuntu-24.04` | success. Job "Typecheck, licences, UI build, unit tests": every step success. Job "Phase 0, end-to-end, isolation and platform tests": Phase 0, end-to-end, isolation and platform steps all success (14:00:40 to 14:03:35 UTC) |
+| 47658262928, CI (Windows, reporting) | `windows-2025` | success. Typecheck, licences, UI build, unit, platform, Phase 0, end-to-end and isolation steps all success (14:00:38 to 14:04:24 UTC) |
+
+This is the first Linux pass of the C2 end-to-end test ("Tailwind classes (C2)"), which failed on every earlier Linux run. Per-test counts were not read, because GitHub's job logs need sign-in; a passing end-to-end step means every e2e test passed. One clean run on each platform is good evidence for the Tailwind case, which failed every time before. For the rarer component case it is one more clean run, not proof.
 
 **Follow-up worth considering:** the e2e and acceptance tests copy the fixture *with* its `node_modules`, so Tailwind scans more than 10,000 files on every rebuild. Excluding them would make builds faster and the race window much shorter. This change doesn't need it.

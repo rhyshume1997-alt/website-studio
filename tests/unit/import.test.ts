@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, cpSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { parseLink, isPrivateHost, filesToLeaveOut, findAstroApps, installFolder, SiteLinks, freeFolder, LinkRefused } from '../../src/core/site-link.ts';
+import { parseLink, isPrivateHost, filesToLeaveOut, findAstroApps, installFolder, SiteLinks, freeFolder, LinkRefused, branchSplits, isMissingBranch } from '../../src/core/site-link.ts';
 import { routeFor, assetPath, rewriteCssUrls, processCss, resolveMarkers, buildAstroSite, astroString, type CapturedPage } from '../../src/core/rebuild.ts';
 import { indexAstro } from '../../src/core/astro-source.ts';
 import { Importer, cloneArgs, REMOVE_REMOTE_ARGS, type ImportTools, type ImportJob } from '../../src/service/importer.ts';
@@ -217,6 +217,40 @@ test('Importer (repo): clone, remove the remote, leave out secrets, install, rea
   assert.deepEqual(calls.map((c) => c.replace(parent, 'P')), [`git clone --depth 1 --single-branch --no-tags -- https://github.com/acme/site.git ${join('P', 'site')}`, 'git remote remove origin', `npm ci in ${join('P', 'site')}`]);
   assert.ok(done.steps.every((s) => s.state === 'done'));
   assert.match(done.notes.join(' '), /\.env/);
+});
+
+test('branchSplits and isMissingBranch: a branch name with a slash in a /tree/ link', () => {
+  const link = parseLink('https://github.com/acme/site/tree/feature/new-look/apps/web') as { branch: string; subdir: string };
+  assert.deepEqual(branchSplits(link), [
+    { branch: 'feature', subdir: 'new-look/apps/web' },
+    { branch: 'feature/new-look', subdir: 'apps/web' },
+    { branch: 'feature/new-look/apps', subdir: 'web' },
+    { branch: 'feature/new-look/apps/web', subdir: null },
+  ]);
+  assert.deepEqual(branchSplits({ branch: 'main', subdir: null }), [{ branch: 'main', subdir: null }]);
+  assert.deepEqual(branchSplits({ branch: null, subdir: null }), [{ branch: null, subdir: null }]);
+  assert.equal(isMissingBranch('warning: Could not find remote branch feature to clone.\nfatal: Remote branch feature not found in upstream origin'), true);
+  assert.equal(isMissingBranch('fatal: repository not found'), false);
+});
+
+test('Importer (repo): a slashed branch is found by trying each reading of the link', async () => {
+  const parent = tmp();
+  const calls: string[] = [];
+  const tools = fakeTools((d) => { astroApp(d, 'apps/web'); put(d, 'apps/web/package-lock.json', '{}'); }, calls);
+  const realGit = tools.git;
+  tools.git = async (args, cwd) => {
+    const b = args.indexOf('--branch');
+    if (b >= 0 && args[b + 1] !== 'feature/new-look') { calls.push(`git clone --branch ${args[b + 1]} (missing)`); return { code: 128, stdout: '', stderr: `fatal: Remote branch ${args[b + 1]} not found in upstream origin` }; }
+    return realGit(args, cwd);
+  };
+  const imp = new Importer({ parent, allowFileRepos: false, allowLoopbackSites: false, forbidden: [], tools });
+  const job = imp.startRepo(parseLink('https://github.com/acme/site/tree/feature/new-look/apps/web') as never);
+  const done = await waitFor(() => imp.get(job.id)!, ['done', 'failed']);
+  assert.equal(done.status, 'done', done.error ?? '');
+  assert.equal(done.root, join(parent, 'site', 'apps', 'web'));
+  assert.equal(done.label, 'acme/site (feature/new-look)');
+  assert.equal(calls[0], 'git clone --branch feature (missing)');
+  assert.match(calls[1], /--branch feature\/new-look -- /);
 });
 
 test('Importer (repo): several Astro sites wait for a choice; a repo without one is refused and its copy removed', async () => {

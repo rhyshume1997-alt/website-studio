@@ -38,6 +38,29 @@ function checkRef(ref: string): string {
 }
 
 /**
+ * A /tree/<branch>/<folder> link is ambiguous when the branch name has a slash in it
+ * (/tree/feature/new-look/site could be branch "feature" or "feature/new-look"). Studio cannot ask
+ * GitHub which branches exist, so it tries the shortest branch first and then moves one folder
+ * name at a time into the branch, up to 4 tries in all.
+ */
+export function branchSplits(src: Pick<RepoSource, 'branch' | 'subdir'>): { branch: string | null; subdir: string | null }[] {
+  const out = [{ branch: src.branch, subdir: src.subdir }];
+  if (!src.branch || !src.subdir) return out;
+  const parts = src.subdir.split('/');
+  for (let n = 1; n <= Math.min(3, parts.length); n++) {
+    const branch = [src.branch, ...parts.slice(0, n)].join('/');
+    try { checkRef(branch); } catch { break; }
+    out.push({ branch, subdir: parts.slice(n).join('/') || null });
+  }
+  return out;
+}
+
+/** True when git's message says the branch asked for does not exist. */
+export function isMissingBranch(gitOutput: string): boolean {
+  return /Remote branch .{1,200} not found/i.test(gitOutput);
+}
+
+/**
  * Reads a pasted link. GitHub repository links (https://github.com/owner/repo, .git, /tree/branch/path,
  * git@github.com:owner/repo.git) become a repository source. Any other http(s) address is a website.
  * `allowFileRepos` is a test seam for local repositories (file:// links); production never sets it.

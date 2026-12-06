@@ -19,7 +19,7 @@ import { cleanEnv } from './devserver.ts';
 import { runNpm } from './packages.ts';
 import { captureSite, type CaptureOptions, type CaptureResult } from './capture.ts';
 import { canonicalRoot, isInside, resolveInside } from '../core/paths.ts';
-import { filesToLeaveOut, findAstroApps, freeFolder, installFolder, type RepoSource, type WebsiteSource } from '../core/site-link.ts';
+import { branchSplits, filesToLeaveOut, findAstroApps, freeFolder, installFolder, isMissingBranch, type RepoSource, type WebsiteSource } from '../core/site-link.ts';
 import { buildAstroSite } from '../core/rebuild.ts';
 import { indexAstro } from '../core/astro-source.ts';
 
@@ -134,7 +134,8 @@ export class Importer {
     if (removeCopy && existsSync(removeCopy)) { try { rmSync(removeCopy, { recursive: true, force: true, maxRetries: 3 }); job.notes.push('The unfinished copy was removed.'); } catch { job.notes.push(`The unfinished copy is still at ${removeCopy}; you can delete it.`); } }
   }
 
-  startRepo(src: RepoSource): ImportJob {
+  startRepo(link: RepoSource): ImportJob {
+    let src = link;
     const parent = this.parentFolder();
     const dest = freeFolder(parent, src.repoName);
     const job = this.newJob('repo', src.label + (src.branch ? ` (${src.branch})` : ''), dest, ['Copy the repository (latest version only)', 'Remove the push link', 'Leave out secret files', 'Find the Astro site', 'Install packages (scripts never run)']);
@@ -142,7 +143,19 @@ export class Importer {
       try {
         await this.step(job, 0, async (say) => {
           say(`Copying ${src.label} into ${dest}`);
-          const r = await this.s.tools.git(cloneArgs(src, dest, this.s.allowFileRepos), parent);
+          // A branch name with a slash is ambiguous in a /tree/ link: try each reading in turn.
+          const splits = branchSplits(link);
+          let r = { code: 1, stdout: '', stderr: '' };
+          for (const [i, split] of splits.entries()) {
+            src = { ...link, ...split };
+            r = await this.s.tools.git(cloneArgs(src, dest, this.s.allowFileRepos), parent);
+            if (r.code === 0 || i === splits.length - 1 || !isMissingBranch(r.stderr + r.stdout)) break;
+            if (existsSync(dest)) rmSync(dest, { recursive: true, force: true, maxRetries: 3 });
+          }
+          if (r.code === 0 && src.branch !== link.branch) {
+            job.label = `${src.label} (${src.branch})`;
+            say(`Copied branch ${src.branch}${src.subdir ? `, site in ${src.subdir}` : ''}`);
+          }
           if (r.code !== 0) {
             const why = (r.stderr || r.stdout).split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' ');
             throw new Error(/not found|could not read Username|Authentication failed|terminal prompts disabled/i.test(why)

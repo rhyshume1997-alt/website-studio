@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, cpSync
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parseLink, isPrivateHost, filesToLeaveOut, findAstroApps, installFolder, SiteLinks, freeFolder, LinkRefused, branchSplits, isMissingBranch } from '../../src/core/site-link.ts';
-import { routeFor, assetPath, rewriteCssUrls, processCss, resolveMarkers, buildAstroSite, astroString, rebuiltCodeProblems, type CapturedPage } from '../../src/core/rebuild.ts';
+import { routeFor, assetPath, rewriteCssUrls, processCss, resolveMarkers, buildAstroSite, astroString, rebuiltCodeProblems, astroTreeProblems, type CapturedPage } from '../../src/core/rebuild.ts';
 import { indexAstro } from '../../src/core/astro-source.ts';
 import { Importer, cloneArgs, realImportTools, REMOVE_REMOTE_ARGS, type ImportTools, type ImportJob } from '../../src/service/importer.ts';
 import { spawnSync } from 'node:child_process';
@@ -297,6 +297,54 @@ test('rebuiltCodeProblems: a hostile live page still rebuilds as Studio-only cod
   assert.match(swap('astro.config.mjs', "import evil from 'evil';\nexport default { integrations: [evil()] };\n"), /astro\.config\.mjs: not the one Studio writes/);
   assert.match(rebuiltCodeProblems([...good, { rel: 'vite.config.mjs', content: 'export default {}', role: 'config' }]).join(' '), /vite\.config\.mjs: not a file Studio writes/);
   assert.match(rebuiltCodeProblems([...good, { rel: 'src/pages/api.ts', content: 'export const GET = () => {}', role: 'page' }]).join(' '), /src\/pages\/api\.ts: not a file Studio writes/);
+});
+
+test('astroTreeProblems: Astro\'s own parser agrees the generated files are Studio-only, and catches each bad case by itself', () => {
+  const hostile = page('https://x.com/', '<main><h1>Hi Astro.glob(\'/\')</h1><p title="a<b c=\'d\'">---\nimport fs from \'node:fs\'\n---</p><style>p{color:red}</style></main>', {
+    title: '"}{process.exit(1)}{"', description: '</title><script>alert(1)</script> {x}', canonical: 'https://x.com/"}{x}',
+    metas: [[['name', 'x{y}'], ['content', '{"a":1} </meta><script>']]], jsonLd: ['</script><script>alert(1)</script>{"@type":"Thing"}'],
+  });
+  const built = buildAstroSite({ origin: 'https://x.com', date: '2026-12-06', siteName: 'x.com', pages: [hostile, page('https://x.com/a', '<main>ok</main>')], sheets: [{ url: 'https://x.com/site.css', css: 'body{color:red}' }], assets: [] });
+  const astro = built.files.filter((f) => f.rel.endsWith('.astro'));
+  assert.ok(astro.some((f) => f.rel === 'src/layouts/Site.astro') && astro.some((f) => f.rel.startsWith('src/components/')));
+  for (const f of astro) assert.deepEqual(astroTreeProblems(f.rel, f.content as string, f.rel === 'src/layouts/Site.astro'), [], f.rel);
+
+  const index = (built.files.find((f) => f.rel === 'src/pages/a.astro')!.content as string);
+  const tree = (content: string) => astroTreeProblems('src/pages/a.astro', content, false).join(' ');
+  const body = (html: string) => tree(index.replace('<main>ok</main>', html));
+  assert.equal(tree(index), '');
+  assert.match(body('<p>{Astro.glob("/")}</p>'), /an expression from the page/);
+  assert.match(body('<p title={x}>a</p>'), /an expression from the page/);
+  assert.match(body('<p {...x}>a</p>'), /an attribute Studio does not write/);
+  assert.match(body('<script>alert(1)</script>'), /a script/);
+  assert.match(body('<SCRIPT>alert(1)</SCRIPT>'), /a script/);
+  assert.match(body('<script type="application/ld+json" is:inline set:html={x}></script>'), /a script/);
+  assert.match(body('<script type="application/ld+json" is:inline set:html={"{}"}>alert(1)</script>'), /a script/);
+  assert.match(body('<Evil />'), /component from the page: Evil/);
+  assert.match(body('<x.Evil />'), /an element Studio does not write/);
+  assert.match(body('<div set:html="<b>x</b>"></div>'), /Astro directive from the page: set:html/);
+  assert.match(body('<style define:vars="x">p{}</style>'), /Astro directive from the page: define:vars/);
+  assert.match(body('<div client:load></div>'), /Astro directive/);
+  assert.match(body('<>x</>'), /something Studio does not write/);
+  assert.equal(body('<div data-x="transition:all; set:html {x}">ok &#123;</div><!-- {x} -->'), '', 'words and braces inside values, entities and comments are fine');
+  // The Site props must be JSON string literals; anything else is code.
+  assert.match(tree(index.replace(/title=\{"[^"]*"\}/, 'title={`${process.env.X}`}')), /an expression from the page/);
+  assert.match(tree(index.replace(/title=\{"[^"]*"\}/, 'title={1}')), /an expression from the page/);
+  assert.match(tree(index.replace(/<Site /, '<Site onload={x} ')), /an expression from the page/);
+  // Frontmatter: only Studio's imports, with the name matching the file.
+  assert.match(tree(index.replace('---\n<Site', "import fs from 'node:fs';\n---\n<Site")), /code in the frontmatter/);
+  assert.match(tree(index.replace("import Site from '../layouts/Site.astro';", "import Site from '../components/SiteHeader.astro';")), /code in the frontmatter/);
+  assert.match(tree(index.replace("import Site from '../layouts/Site.astro';", "import * as Site from '../layouts/Site.astro';")), /code in the frontmatter/);
+  assert.match(tree(index.replace('---\n<Site', "import '../styles/site/a.css' with { type: 'css' };\n---\n<Site")), /code in the frontmatter/);
+  assert.match(tree(index.replace('---\n<Site', 'globalThis.x = 1;\n---\n<Site')), /code in the frontmatter/);
+  // A line separator ends a // comment for the parser, so what follows it would be code.
+  assert.match(tree(index.replace('// Rebuilt on', '// Rebuilt process.exit(1) on')), /code in the frontmatter|could not read it/);
+  // The layout's fixed lines and expressions are allowed only in the layout.
+  const layout = built.files.find((f) => f.rel === 'src/layouts/Site.astro')!.content as string;
+  assert.match(tree(index.replace('<main>ok</main>', '<title>{title}</title>')), /an expression from the page/);
+  assert.match(astroTreeProblems('src/layouts/Site.astro', layout.replace('<title>{title}</title>', '<title>{Astro.url}</title>'), true).join(' '), /an expression from the page/);
+  assert.match(astroTreeProblems('src/layouts/Site.astro', layout.replace('---\n<!doctype', 'const x = await fetch("https://x");\n---\n<!doctype'), true).join(' '), /code in the frontmatter/);
+  assert.match(tree('---\n<p>unclosed'), /./, 'anything the parser cannot read is refused');
 });
 
 test('branchSplits and isMissingBranch: a branch name with a slash in a /tree/ link', () => {

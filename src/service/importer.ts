@@ -131,6 +131,8 @@ export interface CopyInfo {
   install?: { dir: string; command: 'ci' | 'install' };
   /** For a rebuilt site: anything in the generated files that is not Studio's own code (rebuiltCodeProblems). */
   codeProblems?: string[];
+  /** The service's decision, made once in mayInstall and used again when the copy is recorded, so the two agree. */
+  allowedBy?: 'source' | 'rebuilt' | null;
 }
 
 export class Importer {
@@ -321,12 +323,17 @@ export class Importer {
           }
           say(`${built.files.length} file(s) in ${dest}`);
         });
-        await this.step(job, 4, async (say) => {
+        const info: CopyInfo = { by, kind: 'website', source: src.host, codeProblems };
+        if (this.s.mayInstall && !this.s.mayInstall(info)) {
+          info.install = { dir: canonicalRoot(dest), command: 'install' };
+          job.steps[4].state = 'skipped';
+          job.steps[4].detail = 'Waits for the owner: packages are installed when the owner allows this copy.';
+        } else await this.step(job, 4, async (say) => {
           say('npm install --ignore-scripts');
           await this.s.tools.install(dest, 'install');
         });
         job.root = canonicalRoot(dest);
-        const note = this.s.onCopyReady?.(job.root, { by, kind: 'website', source: src.host, codeProblems });
+        const note = this.s.onCopyReady?.(job.root, info);
         if (note) job.notes.push(note);
         job.status = 'done';
         job.finished = new Date().toISOString();

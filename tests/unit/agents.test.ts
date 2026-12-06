@@ -1,7 +1,7 @@
 // Agent access (D-033): a second session key for AI agents, kept to copies in the import folder.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startStudio } from '../../src/service/server.ts';
@@ -182,7 +182,12 @@ test('agent imports: a source on the owner\'s list can run straight away; any ot
       if (args.includes('clone')) { const dest = args[args.length - 1]; mkdirSync(dest, { recursive: true }); writeFileSync(join(dest, 'package.json'), JSON.stringify({ name: 'x', dependencies: { astro: '7.4.13' } })); writeFileSync(join(dest, 'astro.config.mjs'), 'export default {};\n'); }
       return { code: 0, stdout: '', stderr: '' };
     },
-    async install(folder) { installs.push(folder); mkdirSync(join(folder, 'node_modules'), { recursive: true }); },
+    async install(folder) {
+      installs.push(folder);
+      mkdirSync(join(folder, 'node_modules'), { recursive: true });
+      if (removeSourcesOnInstall) { removeSourcesOnInstall = false; writeFileSync(join(dataDir, 'agent-sources.json'), JSON.stringify({ sources: [] })); }
+      if (replaceOnInstall && folder === replaceOnInstall) { renameSync(folder, `${folder}-moved`); mkdirSync(folder); replaceOnInstall = ''; }
+    },
     // A live page; on bad.example the capture lets a raw expression through, as a capture bug might.
     async capture(o) {
       const host = new URL(o.url).host;
@@ -191,6 +196,8 @@ test('agent imports: a source on the owner\'s list can run straight away; any ot
     },
   };
   const installs: string[] = [];
+  let removeSourcesOnInstall = false;
+  let replaceOnInstall = '';
   const studio = await startStudio({ port: 0, dataDir, uiDir: join(dir, 'no-ui'), agents: true, imports: { parent: work, tools } });
   try {
     const agentKey = studio.agentUrl!.split('#token=')[1];
@@ -232,7 +239,24 @@ test('agent imports: a source on the owner\'s list can run straight away; any ot
     assert.equal(good.status, 'done');
     assert.equal(bad.status, 'done');
     assert.match(bad.notes.join(' '), /Not plain generated code: src\/pages\/index\.astro: an expression from the page/);
-    assert.deepEqual((await copies()).filter((c) => c.source.endsWith('.example')).map((c) => `${c.source} ${c.agents} ${c.allowedBy}`), ['good.example yes rebuilt', 'bad.example waiting null']);
+    assert.deepEqual((await copies()).filter((c) => c.source.endsWith('.example')).map((c) => `${c.source} ${c.agents} ${c.allowedBy} ${c.packagesWaiting}`), ['good.example yes rebuilt false', 'bad.example waiting null true']);
+    assert.deepEqual(installs.slice(3), [good.root], 'the waiting rebuild gets no packages either');
+
+    // The folder is checked again after its packages are installed: replaced meanwhile, agents are not let in.
+    replaceOnInstall = bad.root;
+    await post(studio.token, '/api/agent-access/copy', { path: bad.root, agents: 'yes' });
+    for (let i = 0; i < 100 && (await copies()).find((c) => c.path === bad.root)!.installing; i++) await new Promise((r) => setTimeout(r, 20));
+    const swapped = (await get(studio.token, '/api/agent-access')).copies as (CopyView & { installError: string | null; present: boolean })[];
+    const badNow = swapped.find((c) => c.path === bad.root)!;
+    assert.deepEqual([badNow.agents, badNow.present], ['waiting', false]);
+    assert.match(badNow.installError ?? '', /folder changed while its packages were being installed/);
+
+    // One decision per import: a source taken off the list while its copy is being made leaves the copy waiting.
+    removeSourcesOnInstall = true;
+    const racer = await finish(agentKey, ((await post(agentKey, '/api/imports/start', { link: 'https://github.com/trusted/racer' })).job as { id: string }).id);
+    assert.equal(installs.at(-1), racer.root, 'it was listed when its packages were installed');
+    assert.equal((await copies()).find((c) => c.path === racer.root)!.agents, 'waiting', 'but no longer when it was recorded');
+    writeFileSync(join(dataDir, 'agent-sources.json'), JSON.stringify({ sources: ['trusted'] }));
 
     // Taking agents off a copy, or its source off the list, stops anything of it that is running.
     writeFileSync(join(dataDir, 'projects.json'), JSON.stringify({ projects: [record('listedcopy1', listed.root), record('allowedcop1', unlisted.root)] }));

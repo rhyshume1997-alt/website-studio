@@ -9,6 +9,7 @@
 //   U+E004 ... U+E005        a srcset value; each candidate is U+E002 url U+E003 plus its descriptor
 //   U+E010 / U+E011          where the shared header / footer was (sent separately)
 import { createHash } from 'node:crypto';
+import { parseAstroSource, type AstNode } from './astro-source.ts';
 
 export const ASTRO_VERSION = '7.4.13';
 export const ASSET_DIR = 'site-assets';
@@ -382,6 +383,98 @@ export function rebuiltCodeProblems(files: GeneratedFile[]): string[] {
     if (components.length) problems.push(`${f.rel}: component(s) from the page: ${[...new Set(components)].slice(0, 5).join(', ')}`);
     const directive = /\s(?:set|define|is|client|server|transition):[\w-]*/i.exec(bare);
     if (directive) problems.push(`${f.rel}: Astro directive from the page: ${directive[0].trim()}`);
+    // The same rules again, on the tree Astro's own parser builds, so text the patterns above misread is still caught.
+    problems.push(...astroTreeProblems(f.rel, text, isLayout));
   }
   return problems;
+}
+
+const SITE_PROPS = new Set(['title', 'description', 'canonical', 'viewport', 'lang', 'htmlClass', 'bodyClass']);
+const OWN_COMPONENTS = new Set(['Site', 'SiteHeader', 'SiteFooter', 'Fragment']);
+const CSS_IMPORT = /^(?:\.\.\/){1,12}styles\/site\/[A-Za-z0-9_.-]+\.css$/;
+const COMPONENT_IMPORT = /^(?:\.\.\/){1,12}(?:layouts\/(Site)|components\/(SiteHeader|SiteFooter))\.astro$/;
+const LAYOUT_EXPRESSION_SET = new Set(LAYOUT_EXPRESSIONS);
+
+/**
+ * Checks a generated .astro file with Astro's own parser (the one Astro builds with). Deny by default:
+ * the frontmatter may only import the generated layout, components and stylesheets; the template may only
+ * hold plain elements, text, HTML comments, Studio's own components, JSON string literals as Site props
+ * or JSON-LD data, and (in the layout only) the layout's fixed expressions.
+ */
+export function astroTreeProblems(rel: string, text: string, isLayout: boolean): string[] {
+  const out: string[] = [];
+  let ast: AstNode;
+  try { ast = parseAstroSource(text).ast; } catch { return [`${rel}: Astro's parser could not read it`]; }
+  const src = (n: AstNode) => text.slice(n.start, n.end);
+  const isString = (n: unknown): boolean => !!n && (n as AstNode).type === 'Literal' && typeof (n as { value?: unknown }).value === 'string';
+  const bad = (what: string) => { if (out.length < 20) out.push(`${rel}: ${what} (Astro's parser)`); };
+
+  const front = ast.frontmatter as AstNode | null | undefined;
+  const program = front ? front.program as AstNode | undefined : undefined;
+  for (const s of (program?.body as AstNode[] | undefined) ?? []) {
+    if (s.type === 'ImportDeclaration') {
+      const from = (s.source as { value?: unknown } | undefined)?.value;
+      const specs = (s.specifiers as AstNode[] | undefined) ?? [];
+      const plain = s.importKind === 'value' && !s.phase && !((s.attributes as unknown[] | undefined)?.length);
+      const m = typeof from === 'string' ? COMPONENT_IMPORT.exec(from) : null;
+      const local = specs[0] && (specs[0].local as { name?: unknown } | undefined)?.name;
+      if (plain && typeof from === 'string' && specs.length === 0 && CSS_IMPORT.test(from)) continue;
+      if (plain && m && specs.length === 1 && specs[0].type === 'ImportDefaultSpecifier' && local === (m[1] ?? m[2])) continue;
+    } else if (isLayout && LAYOUT_FRONTMATTER.has(src(s))) continue;
+    bad(`code in the frontmatter: ${src(s).slice(0, 80)}`);
+  }
+
+  const elementName = (open: AstNode): string | null => {
+    const n = open.name as AstNode | undefined;
+    return n && n.type === 'JSXIdentifier' && typeof n.name === 'string' ? n.name : null;
+  };
+  const isJsonLd = (open: AstNode, kids: AstNode[]): boolean => {
+    const attrs = (open.attributes as AstNode[] | undefined) ?? [];
+    if (attrs.length !== 3 || attrs.some((a) => a.type !== 'JSXAttribute')) return false;
+    const [t, inline, html] = attrs.map((a) => ({ name: (a.name as AstNode).type === 'JSXIdentifier' ? (a.name as { name?: unknown }).name : null, value: a.value as AstNode | null }));
+    return t.name === 'type' && isString(t.value) && (t.value as { value?: unknown }).value === 'application/ld+json'
+      && inline.name === 'is:inline' && inline.value === null
+      && html.name === 'set:html' && html.value?.type === 'JSXExpressionContainer' && isString(html.value.expression)
+      && kids.every((k) => k.type === 'JSXText' && (k as { value?: unknown }).value === '');
+  };
+
+  const walk = (n: AstNode) => {
+    switch (n.type) {
+      case 'JSXText': case 'AstroComment': case 'AstroDoctype': return;
+      case 'JSXExpressionContainer':
+        if (isLayout && LAYOUT_EXPRESSION_SET.has(src(n))) return;
+        bad(`an expression from the page: ${src(n).slice(0, 60)}`);
+        return;
+      case 'JSXElement': {
+        const open = n.openingElement as AstNode;
+        const name = elementName(open);
+        const kids = (n.children as AstNode[] | undefined) ?? [];
+        if (name === null) { bad(`an element Studio does not write: ${src(open).slice(0, 60)}`); return; }
+        if (/^[A-Z]/.test(name) && !OWN_COMPONENTS.has(name)) bad(`component from the page: ${name}`);
+        if (name.toLowerCase() === 'script') {
+          if (!isJsonLd(open, kids)) bad('a script');
+          return;
+        }
+        for (const a of (open.attributes as AstNode[] | undefined) ?? []) {
+          if (a.type !== 'JSXAttribute' || (a.name as AstNode).type !== 'JSXIdentifier') { bad(`an attribute Studio does not write: ${src(a).slice(0, 60)}`); continue; }
+          const attr = String((a.name as { name?: unknown }).name);
+          const v = a.value as AstNode | null;
+          if (attr.includes(':')) bad(`Astro directive from the page: ${attr}`);
+          if (!v || v.type === 'Literal') { if (v && !isString(v)) bad(`an attribute Studio does not write: ${src(a).slice(0, 60)}`); continue; }
+          if (v.type === 'JSXExpressionContainer') {
+            const e = v.expression as AstNode | undefined;
+            if (name === 'Site' && SITE_PROPS.has(attr) && isString(e)) continue;
+            if (isLayout && e?.type === 'Identifier' && SITE_PROPS.has(String((e as { name?: unknown }).name))) continue;
+          }
+          bad(`an expression from the page: ${src(a).slice(0, 60)}`);
+        }
+        for (const k of kids) walk(k);
+        return;
+      }
+      default:
+        bad(`something Studio does not write: ${n.type}`);
+    }
+  };
+  for (const n of (ast.body as AstNode[] | undefined) ?? []) walk(n);
+  return out;
 }

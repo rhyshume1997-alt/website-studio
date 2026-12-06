@@ -99,7 +99,8 @@ export async function startStudio(opts: StudioOptions) {
     // Copies never go inside Studio's data or its own code (tests choose a folder under test-artifacts/).
     forbidden: opts.imports?.parent ? [dataDir] : [dataDir, resolve(opts.uiDir, '..', '..')],
     onCopyReady: (folder, info) => recordCopy(folder, info),
-    mayInstall: (info) => runsWithoutAsking(info) !== null || info.by === 'owner',
+    // One decision per import: made here, kept on the copy's info and used again when the copy is recorded.
+    mayInstall: (info) => { info.allowedBy = runsWithoutAsking(info); return info.allowedBy !== null || info.by === 'owner'; },
   });
   /** Agents (D-033) only work on copies Studio itself made from a link (recorded here when an import
    * finishes) inside the import folder, never on the owner's other projects or anything else placed there. */
@@ -122,12 +123,24 @@ export async function startStudio(opts: StudioOptions) {
    * generated code (checked by rebuiltCodeProblems before it is written); a repository's only if its source is listed. */
   const runsWithoutAsking = (info: CopyInfo): 'rebuilt' | 'source' | null => (info.by !== 'agent' ? null : info.kind === 'website' ? (info.codeProblems?.length ? null : 'rebuilt') : onList(info.source) ? 'source' : null);
   function recordCopy(folder: string, info: CopyInfo): string | void {
-    const allowedBy = runsWithoutAsking(info);
+    // The decision made before installing, so packages and permission agree. If its source was taken off the
+    // list while the import ran, it waits after all (its packages are already installed, without scripts).
+    let allowedBy = info.allowedBy !== undefined ? info.allowedBy : runsWithoutAsking(info);
+    if (allowedBy === 'source' && !onList(info.source)) allowedBy = null;
     const agents: CopyRecord['agents'] = info.by === 'owner' ? 'no' : allowedBy ? 'yes' : 'waiting';
     const rec: CopyRecord = { path: folder, id: folderId(folder), by: info.by, kind: info.kind, source: info.source, made: new Date().toISOString(), agents, allowedBy, install: info.install ?? null };
     saveCopies([...loadCopies().filter((c) => c.path !== folder), rec]);
     security('service', 'copy-recorded', { folder, by: info.by, source: info.source, agents, packagesWaiting: !!info.install });
     if (agents === 'waiting') return `${info.source} is not on the owner's list of sources, so this copy waits for the owner. Its packages are installed, and its code can run, only once the owner allows it. Until then an agent can look at it but not approve or start it.`;
+  }
+  /** The real install folder for a copy, if the copy is still the folder Studio made (same identity, inside the
+   * import folder) and the install folder, with links resolved, is inside it. Null otherwise. */
+  function installDirOf(c: CopyRecord, dir: string): string | null {
+    if (!c.id || folderId(c.path) !== c.id) return null;
+    let parent: string; let real: string; let copy: string;
+    try { parent = canonicalRoot(importer.parent); copy = canonicalRoot(c.path); real = canonicalRoot(dir); } catch { return null; }
+    if (copy !== c.path || !isInside(parent, copy)) return null;
+    return real === copy || isInside(copy, real) ? real : null;
   }
   /** Stops the dev servers of every project inside a copy (when agents lose the right to run it). */
   async function stopCopy(path: string): Promise<string[]> {
@@ -572,15 +585,26 @@ export async function startStudio(opts: StudioOptions) {
     const install = c.install;
     if (install) {
       // Packages were put off until now: install them (scripts never run), then let agents run it.
-      if (!(install.dir === c.path || isInside(c.path, install.dir))) throw new HttpError(409, 'copy_changed', 'The install folder is not inside the copy');
+      const dir = installDirOf(c, install.dir);
+      if (!dir) throw new HttpError(409, 'copy_changed', 'The install folder is not inside the copy, or the copy has been replaced');
       c.installing = true;
       c.installError = null;
       saveCopies(list);
       security('service', 'agent-copy-allowed', { path: c.path, source: c.source, installing: true });
-      void importer.installLater(install.dir, install.command).then(() => {
+      void importer.installLater(dir, install.command).then(() => {
         const now = loadCopies();
         const x = now.find((y) => y.path === c.path);
-        if (x) { x.installing = false; x.install = null; x.agents = 'yes'; x.allowedBy = 'owner'; saveCopies(now); }
+        if (!x) return;
+        x.installing = false;
+        // Checked again before granting: the same folder (by identity) and the install folder still inside it.
+        if (x.id !== c.id || installDirOf(x, install.dir) !== dir) {
+          x.installError = 'The folder changed while its packages were being installed, so agents were not allowed to run it.';
+          saveCopies(now);
+          security('service', 'agent-copy-install-failed', { path: c.path, why: 'folder changed' });
+          return;
+        }
+        x.install = null; x.agents = 'yes'; x.allowedBy = 'owner';
+        saveCopies(now);
         security('service', 'agent-copy-installed', { path: c.path });
       }, (e: Error) => {
         const now = loadCopies();

@@ -650,4 +650,16 @@ The install step in these tests copies the fixture's `node_modules` instead of r
 **NOT RUN:**
 - **A private GitHub repository.** It needs the owner's git sign-in on this machine. Studio passes the clone to git unchanged, so git's own credential helper is used.
 - **A real multi-page site with web fonts, lazy images and CSS-in-JS.** Covered by the code and by unit tests of each part, but not tried on a real site yet. The rebuilt site's look should be checked by eye.
-- **GitHub CI for this branch.** It will run once a pull request to `main` is opened.
+
+### GitHub CI
+
+Draft pull request 16 (`claude/import-from-link` into `main`, stacked on pull requests 15 and 14). Results read from GitHub's public Actions API, and for the failure from the job page while signed in, 6 Dec 2026:
+
+| Commit | Run | Result |
+| --- | --- | --- |
+| `3ba1789` | 47665518301, CI (Linux), `ubuntu-24.04` | success |
+| `3ba1789` | 47665518279, CI (Windows, reporting), `windows-2025` | **failure in the unit tests, 130/133.** Three `Importer` tests compared the result folder with the temp path as given (`C:\Users\RUNNER~1\...`), while Studio correctly returns the real long path (`C:\Users\runneradmin\...`). A test-only problem: the tests now use the real path. Platform, Phase 0, end-to-end and isolation steps passed in the same run. |
+| `f0ae2f5` | 47666067962, CI (Linux), `ubuntu-24.04` | success. Both jobs, every step (15:18:12 to 15:21:22 UTC) |
+| `f0ae2f5` | 47666067832, CI (Windows, reporting), `windows-2025` | success. Every suite (15:18:13 to 15:23:45 UTC) |
+
+Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.

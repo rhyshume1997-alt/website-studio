@@ -176,6 +176,7 @@ test('planInsert: an existing src/lib/utils is used as it is', () => {
 test('planInsert refuses Node modules, missing imports, overwrites, name clashes, loops and void elements', () => {
   assert.throws(() => planInsert(files, req({ code: `import { readFileSync } from 'node:fs';\n${PLAIN}` })), /Node's "node:fs" module/);
   assert.throws(() => planInsert(files, req({ code: `import cp from 'child_process';\n${PLAIN}` })), /Node's "child_process" module/);
+  assert.throws(() => planInsert(files, req({ code: `import w from 'worker_threads';\n${PLAIN}` })), /Node's "worker_threads" module/);
   assert.throws(() => planInsert(files, req({ code: `import x from './missing';\n${PLAIN}` })), /not in the pasted code/);
   assert.throws(() => planInsert(files, req({ code: `import x from '@/components/nowhere';\n${PLAIN}` })), /neither in the pasted code nor in the project/);
   assert.throws(() => planInsert(files, req({ code: 'export const x = 1;\n' })), /No exported React component/);

@@ -10,6 +10,7 @@
 //   - the page edit: an import line in the frontmatter and the usage next to the selected element.
 // The page edit is re-parsed with Astro's parser before it is proposed. New code files are
 // syntax-checked by the caller (the dev server's own parser), because Studio has no TSX parser.
+import { builtinModules } from 'node:module';
 import { posix } from 'node:path';
 import MagicString from 'magic-string';
 import { escapeAstroText, indexAstro, makeId, type ElementInfo } from './astro-source.ts';
@@ -77,7 +78,8 @@ interface InputFile { name: string; kind: 'ui' | 'lib' | 'hook' | 'component'; c
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(tsx|ts|jsx|js|css)$/;
 const PACKAGE_NAME = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]{0,60}$/;
-const NODE_BUILTINS = new Set(['assert', 'async_hooks', 'buffer', 'child_process', 'cluster', 'console', 'crypto', 'dgram', 'diagnostics_channel', 'dns', 'domain', 'fs', 'http', 'http2', 'https', 'inspector', 'module', 'net', 'os', 'path', 'perf_hooks', 'process', 'querystring', 'readline', 'repl', 'stream', 'string_decoder', 'sys', 'timers', 'tls', 'trace_events', 'tty', 'url', 'util', 'v8', 'vm', 'wasi', 'worker_threads', 'zlib']);
+/** Node's own modules (fs, net, the process modules...). Components run in the browser, so these are refused. */
+const NODE_BUILTINS = new Set(builtinModules.map((m) => m.replace(/^node:/, '')));
 /** Packages that come with React in an Astro project using @astrojs/react. */
 const REACT_PACKAGES = new Set(['react', 'react-dom']);
 

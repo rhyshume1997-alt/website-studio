@@ -320,3 +320,38 @@ Phase 1 is closed as an experimental release. Its editor and safety protections 
 - The owner approved automated testing on free standard runners as Phase 2 decision 10, with amendment 1.
 - This implementation awaits review in PR #3.
 - Making the Linux checks required is a repository setting for the owner.
+
+## D-030 Component drop-in: build C1 and C2 before the rest of Phase 2
+
+**Decision:** the owner answered decision 1 of `COMPONENT-DROPIN-PLAN.md` on 5 Dec 2026 with "yes build". Slices C1 (select and edit component usages) and C2 (Tailwind class edits) come before the remaining Phase 2 slices, P2-3 and P2-4. The open prompt-library PRs (P2-1, P2-2) are unaffected.
+
+**How it is built:** one slice at a time, each with a stop for the owner's review. C1 first.
+
+**Still open:** decisions 2 to 6 of the plan. C1 needs none of them: it never adds a `client:` directive (decision 6 is followed by default) and never inserts code. C2 needs decision 3 (whether Studio supports Tailwind class edits), which is to be confirmed before C2 starts.
+
+## D-031 Component drop-in: owner answers to decisions 2, 4 and 6, and a test-site licence exception
+
+The owner answered these in the app on 6 Dec 2026.
+
+- **Decision 2 (trust): yes.** After the owner approves an insertion, the inserted component runs in the project's dev server with the same trust as the site's own code. Before approval, Studio shows every new file in full, every package with its exact version and licence, and the static check from section 4 (C3).
+- **Decision 4 (sources): paste, or a link the owner gives.** Account-gated code (for example 21st.dev) is pasted by the owner. Studio fetches a public shadcn-format registry file only from a URL the owner gives. Paid tools stay off.
+- **Decision 6 (hydration): only when the component needs it.** Studio adds a `client:` directive only when the pasted component plainly needs to run in the browser (for example it uses React state, effects or event handlers). The directive is shown in the review before approval. Studio never adds one just to make a component editable.
+- **Licence exception, fixture only:** `graceful-fs` (BlueOak-1.0.0), an indirect dependency of the synthetic test site, is allowed. Studio's own direct dependencies stay MIT, Apache-2.0, BSD or ISC.
+
+**Decision 3:** the owner's message of 6 Dec 2026 ("keep going til fully complete, make this a seamless app…") was read as a yes to Tailwind class edits (C2). An explicit confirmation is asked for on the C2 pull request. The second half of decision 3 (theme and utilities only, no preflight, when Studio adds Tailwind in C3) is still open.
+
+**Still open:** decision 5 (reading props from a component's `.tsx` file). C3 does not need it.
+
+## D-032 Open an existing site from a link
+
+The owner asked on 6 Dec 2026: "allow me to drop in URLs of sites to edit, that currently exist too". Asked what a link should do, the owner chose all three options offered:
+
+- **A GitHub repository link.** Studio makes a new, isolated copy following `ISOLATION.md`: a shallow clone with git (the owner's normal git sign-in, so private repositories work), the push link removed, env files, keys, credential files and deploy links left out, and dependencies installed with `--ignore-scripts`. The copy then goes through the normal check and approval. The original repository is never changed.
+- **A live website address, linked to its repository.** Studio asks once which GitHub repository the site is built from, remembers that in its data folder, and then does the same as above.
+- **Any website, rebuilt.** For a site with no code the owner holds, Studio reads up to 30 public pages in Playwright's Chromium and rebuilds them as a new Astro project (pages, a shared layout, a shared header and footer when they match on every page, the stylesheets and the images and fonts they use). Scripts and inline event handlers are left out. The owner must tick that they own the site or have the owner's permission to copy it.
+
+**Consequences:**
+- Studio now runs git, in `src/service/importer.ts` only, for two commands: the clone and `git remote remove origin` in the new copy. It never pushes. T16 pins this.
+- git and npm run outside the network guard. The rebuild's browser is not a Node process, so it is not covered by the guard either; it is held to GET and HEAD requests to public addresses, with analytics refused.
+- Copies go in `StudioWork` in the owner's home folder, never inside Studio's own folders.
+- A copy is a new project. Studio does not push changes back to the repository or the live site; publishing stays a separate step for the owner.

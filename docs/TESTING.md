@@ -832,3 +832,26 @@ Full chain on `360fbf6`, same clone method, machine and versions as above:
 | `npm run test:platform` | 6 of 6 passed |
 
 NOT RUN: a live run of the Agents panel with real agents on the owner's Studio (covered by the e2e test only).
+
+### Third review
+
+ChatGPT and Grok re-checked `71d53d8` and `360fbf6` on 6 Dec 2026. Grok: the combined gate is correctly implemented, with no remaining path for an agent to approve or start a source the owner has not allowed; open items are the `.git` history, the import's network use, the shared key and in-memory reservation. ChatGPT: "much closer to approval", and would approve as an experimental local editor for trusted sources once two P1s were fixed: packages were installed before the owner allowed a copy, and rebuilt sites were trusted without adversarial tests. Its P2s: withdrawing did not stop running previews, and folder identity does not prove the files are unchanged.
+
+Fixed in `b1b8e15`, `bb79945` (and the e2e log check in between):
+
+- A waiting copy gets no packages; the owner's Allow installs them (scripts never run), then agents may run it. Tested in the unit tests and in the e2e test (no `node_modules` before, installed after).
+- `rebuiltCodeProblems` checks every generated file; a rebuilt site only runs without asking if it finds nothing. Tested with a hostile live page (quotes, braces, `</script>`, line separators, a fake frontmatter in the text) that the generator escapes, and with hand-made bad output (frontmatter code, an import outside the site, a script, a component, `set:html` and `client:load`, an extra dependency, a config with a plugin, `vite.config.mjs`, a `.ts` endpoint), each caught. An agent's rebuild with a raw expression is recorded as waiting.
+- Withdrawing a copy stops its preview; removing a source puts its copies back to waiting and stops them (tested with stand-in dev servers).
+
+Full chain on `bb79945`, same clone method, machine and versions as above:
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run licences`, `npm run build:ui` | passed |
+| `npm test` | 160 of 160 passed |
+| `npm run test:phase0` | 16 of 16 passed |
+| `npm run test:e2e` | 26 passed, 1 skipped (the designed Windows skip), 0 failed |
+| `npm run test:isolation` | 4 of 4 passed |
+| `npm run test:platform` | 6 of 6 passed |
+
+NOT RUN: a live run of the Agents panel with real agents on the owner's Studio (covered by the e2e test only).

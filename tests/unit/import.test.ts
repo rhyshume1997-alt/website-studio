@@ -1,0 +1,263 @@
+// Opening a site from a link (D-032): link parsing, safe-copy rules, the rebuild generator and the
+// import jobs with fake tools. No network, no git, no npm.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, cpSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { parseLink, isPrivateHost, filesToLeaveOut, findAstroApps, installFolder, SiteLinks, freeFolder, LinkRefused } from '../../src/core/site-link.ts';
+import { routeFor, assetPath, rewriteCssUrls, processCss, resolveMarkers, buildAstroSite, astroString, type CapturedPage } from '../../src/core/rebuild.ts';
+import { indexAstro } from '../../src/core/astro-source.ts';
+import { Importer, cloneArgs, REMOVE_REMOTE_ARGS, type ImportTools, type ImportJob } from '../../src/service/importer.ts';
+
+const tmp = () => mkdtempSync(join(tmpdir(), 'ws-import-'));
+const put = (root: string, rel: string, text: string) => { mkdirSync(join(root, rel, '..'), { recursive: true }); writeFileSync(join(root, rel), text); };
+const astroApp = (root: string, rel = '') => {
+  put(root, join(rel, 'package.json'), JSON.stringify({ name: 'x', dependencies: { astro: '7.4.13' } }));
+  put(root, join(rel, 'astro.config.mjs'), 'export default {};\n');
+  put(root, join(rel, 'src/pages/index.astro'), '<h1>Hi</h1>\n');
+};
+
+test('parseLink: GitHub repository links in their usual forms', () => {
+  const a = parseLink('https://github.com/acme/site');
+  assert.deepEqual(a, { kind: 'repo', cloneUrl: 'https://github.com/acme/site.git', label: 'acme/site', repoName: 'site', branch: null, subdir: null });
+  assert.equal(parseLink('github.com/acme/site.git').kind, 'repo');
+  assert.deepEqual(parseLink('git@github.com:acme/site.git'), a);
+  const t = parseLink('https://github.com/acme/mono/tree/main/apps/web');
+  assert.equal(t.kind === 'repo' && t.branch, 'main');
+  assert.equal(t.kind === 'repo' && t.subdir, 'apps/web');
+});
+
+test('parseLink: refuses unsafe or unclear links', () => {
+  for (const bad of ['', 'ftp://example.com', 'https://user:pw@github.com/a/b', 'https://github.com/acme', 'https://github.com/acme/site/blob/main/x.astro', 'https://github.com/acme/site/tree/-x', 'https://github.com/acme/site/tree/main/a%5Cb','http://localhost:4321', 'http://192.168.1.10', 'http://[::1]/', 'file:///etc/passwd', 'intranet', 'a b']) {
+    assert.throws(() => parseLink(bad), LinkRefused, bad);
+  }
+  // Test seams only.
+  assert.equal(parseLink('http://127.0.0.1:8080/', { allowLoopbackSites: true }).kind, 'website');
+  assert.equal(parseLink('file:///tmp/repo.git', { allowFileRepos: true }).kind, 'repo');
+});
+
+test('parseLink: websites are normalised to their address and host', () => {
+  assert.deepEqual(parseLink('Example.co.uk/about#team'), { kind: 'website', url: 'https://example.co.uk/about', host: 'example.co.uk' });
+});
+
+test('isPrivateHost covers loopback, private, link-local and mapped addresses', () => {
+  for (const h of ['localhost', 'a.localhost', '127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.0.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', '[::1]', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1', 'printer.local']) assert.equal(isPrivateHost(h), true, h);
+  for (const h of ['example.com', '8.8.8.8', '172.32.0.1', '2606:4700::1']) assert.equal(isPrivateHost(h), false, h);
+});
+
+test('filesToLeaveOut finds env files, keys, credentials, deploy links and npm tokens, not templates', () => {
+  const root = tmp();
+  put(root, '.env', 'X=1');
+  put(root, '.env.production', 'X=1');
+  put(root, '.env.example', 'X=');
+  put(root, 'certs/site.pem', 'x');
+  put(root, 'credentials.json', '{}');
+  put(root, '.vercel/project.json', '{}');
+  put(root, '.npmrc', '//registry.npmjs.org/:_authToken=abc');
+  put(root, 'apps/web/.npmrc', 'save-exact=true');
+  put(root, 'src/pages/index.astro', 'x');
+  const out = filesToLeaveOut(root).map((f) => f.rel).sort();
+  assert.deepEqual(out, ['.env', '.env.production', '.npmrc', '.vercel', 'certs/site.pem', 'credentials.json']);
+});
+
+test('findAstroApps finds the top folder and monorepo apps; installFolder picks the lockfile folder', () => {
+  const root = tmp();
+  astroApp(root, 'apps/web');
+  astroApp(root, 'apps/docs');
+  put(root, 'package.json', JSON.stringify({ name: 'mono', workspaces: ['apps/*'] }));
+  put(root, 'package-lock.json', '{}');
+  mkdirSync(join(root, 'node_modules/astro'), { recursive: true });
+  astroApp(root, 'node_modules/fake');
+  assert.deepEqual(findAstroApps(root), ['apps/docs', 'apps/web']);
+  assert.deepEqual(installFolder(root, 'apps/web'), { rel: '', command: 'ci', note: null });
+  const single = tmp();
+  astroApp(single);
+  assert.deepEqual(findAstroApps(single), ['']);
+  assert.equal(installFolder(single, '').command, 'install');
+  put(single, 'pnpm-lock.yaml', '');
+  assert.match(installFolder(single, '').note ?? '', /pnpm-lock\.yaml/);
+});
+
+test('SiteLinks remembers and forgets a website\'s repository; freeFolder never reuses a folder', () => {
+  const dir = tmp();
+  const links = new SiteLinks(join(dir, 'data', 'site-links.json'));
+  assert.equal(links.get('example.co.uk'), null);
+  links.set('Example.co.uk', 'https://github.com/acme/site');
+  assert.equal(links.get('example.co.uk'), 'https://github.com/acme/site');
+  links.set('example.co.uk', null);
+  assert.equal(links.get('example.co.uk'), null);
+  mkdirSync(join(dir, 'site'));
+  assert.equal(freeFolder(dir, 'site'), join(dir, 'site-2'));
+  assert.equal(freeFolder(dir, '../evil name'), join(dir, 'evil-name'));
+});
+
+test('cloneArgs: shallow, no symlinks, no file or ext protocols, URL after --', () => {
+  const src = parseLink('https://github.com/acme/site/tree/dev');
+  assert.equal(src.kind, 'repo');
+  const args = cloneArgs(src as Extract<typeof src, { kind: 'repo' }>, '/x/site');
+  assert.deepEqual(args.slice(-3), ['--', 'https://github.com/acme/site.git', '/x/site']);
+  assert.ok(args.includes('core.symlinks=false') && args.includes('protocol.file.allow=never') && args.includes('protocol.ext.allow=never'));
+  assert.deepEqual(args.slice(args.indexOf('clone'), args.indexOf('--')), ['clone', '--depth', '1', '--single-branch', '--no-tags', '--branch', 'dev']);
+  assert.ok(!args.join(' ').includes('push'));
+  assert.deepEqual(REMOVE_REMOTE_ARGS, ['remote', 'remove', 'origin']);
+});
+
+test('routeFor and assetPath', () => {
+  assert.deepEqual(routeFor('https://x.com/'), { route: '/', file: 'src/pages/index.astro' });
+  assert.deepEqual(routeFor('https://x.com/About-Us/'), { route: '/about-us', file: 'src/pages/about-us.astro' });
+  assert.deepEqual(routeFor('https://x.com/blog/post.html'), { route: '/blog/post', file: 'src/pages/blog/post.astro' });
+  assert.deepEqual(routeFor('https://x.com/_private/index.php'), { route: '/private', file: 'src/pages/private.astro' });
+  assert.match(assetPath('https://cdn.x.com/img/Hero%20Photo.JPEG?w=800', 'image/jpeg'), /^\/site-assets\/[0-9a-f]{8}-hero-photo\.jpg$/);
+  assert.match(assetPath('https://fonts.gstatic.com/s/abc', 'font/woff2'), /^\/site-assets\/[0-9a-f]{8}-abc\.woff2$/);
+});
+
+test('CSS: url() rewritten to local files or absolute addresses; captured @import inlined', () => {
+  const map = (u: string) => (u === 'https://x.com/img/bg.png' ? '/site-assets/1-bg.png' : null);
+  assert.equal(rewriteCssUrls('a{background:url(../img/bg.png)}b{background:url("data:x")}c{background:url(\'/y.svg\')}', 'https://x.com/css/s.css', map),
+    'a{background:url("/site-assets/1-bg.png")}b{background:url("data:x")}c{background:url("https://x.com/y.svg")}');
+  const sheets = new Map([['https://x.com/css/base.css', 'body{color:red}']]);
+  const out = processCss('@import "base.css" print;\n@import url(https://other.com/a.css);\nh1{x:y}', 'https://x.com/css/s.css', sheets, map);
+  assert.match(out, /@media print \{\nbody\{color:red\}\n\}/);
+  assert.match(out, /@import url\("https:\/\/other\.com\/a\.css"\);/);
+});
+
+test('resolveMarkers: braces become entities, URLs map, srcset keeps only local candidates', () => {
+  const map = (u: string) => ({ 'https://x.com/a.png': '/site-assets/a.png', 'https://x.com/about': '/about' } as Record<string, string>)[u] ?? null;
+  const html = '<p title="\uE000x\uE001">a \uE000b\uE001</p><a href="\uE002https://x.com/about\uE003">A</a><a href="\uE002https://y.com/?a=1&amp;b=2\uE003">Y</a><img src="\uE002https://x.com/a.png\uE003" srcset="\uE004\uE002https://x.com/a.png\uE003 1x, \uE002https://x.com/b.png\uE003 2x\uE005">';
+  assert.equal(resolveMarkers(html, map), '<p title="&#123;x&#125;">a &#123;b&#125;</p><a href="/about">A</a><a href="https://y.com/?a=1&amp;b=2">Y</a><img src="/site-assets/a.png" srcset="/site-assets/a.png 1x">');
+  assert.equal(astroString('a "{x}" </script>'), '{"a \\"\\u007bx\\u007d\\" \\u003c/script\\u003e"}');
+});
+
+const page = (url: string, body: string, extra: Partial<CapturedPage> = {}): CapturedPage => ({
+  url, title: `Title of ${url}`, lang: 'en-GB', htmlClass: null, bodyClass: 'home', description: 'Desc {with braces}', canonical: url, viewport: null,
+  metas: [[['property', 'og:title'], ['content', 'OG "quoted"']]], icons: [{ rel: 'icon', href: 'https://x.com/favicon.png', sizes: null, type: 'image/png' }], jsonLd: ['{"@type":"Organization"}'],
+  styles: [{ kind: 'link', url: 'https://x.com/site.css', media: null }, { kind: 'inline', css: '.x{color:red}', media: null }],
+  body, header: '<header class="top"><a href="\uE002https://x.com/\uE003">Home</a><a href="\uE002https://x.com/about\uE003">About</a></header>', footer: '<footer>\uE000c\uE001 2026</footer>',
+  removed: { scripts: 2, handlers: 1, attributes: 0 }, ...extra,
+});
+
+test('buildAstroSite: pages, shared layout CSS, shared header and footer components, assets; every .astro parses', () => {
+  const r = buildAstroSite({
+    origin: 'https://x.com', date: '2026-12-06', siteName: 'x.com',
+    pages: [
+      page('https://x.com/', '\uE010<main><h1>Welcome \uE000friends\uE001</h1><img src="\uE002https://x.com/hero.png\uE003" alt=""></main>\uE011'),
+      page('https://x.com/about', '\uE010<main><h1>About</h1><p style="background:url(\uE002https://x.com/hero.png\uE003)">Text</p></main>\uE011', { styles: [{ kind: 'link', url: 'https://x.com/site.css', media: null }, { kind: 'inline', css: '.about{margin:0}', media: null }] }),
+    ],
+    sheets: [{ url: 'https://x.com/site.css', css: ':root{--brand:#123456}\nbody{background:url(hero.png)}' }],
+    assets: [{ url: 'https://x.com/hero.png', contentType: 'image/png', bytes: new Uint8Array([1, 2, 3]) }, { url: 'https://x.com/favicon.png', contentType: 'image/png', bytes: new Uint8Array([4]) }],
+  });
+  const byRel = new Map(r.files.map((f) => [f.rel, f]));
+  assert.deepEqual(r.pages.map((p) => [p.route, p.file]), [['/', 'src/pages/index.astro'], ['/about', 'src/pages/about.astro']]);
+  for (const f of r.files) if (f.rel.endsWith('.astro')) assert.doesNotThrow(() => indexAstro(f.content as string), f.rel);
+  const index = byRel.get('src/pages/index.astro')!.content as string;
+  assert.match(index, /<SiteHeader \/>/);
+  assert.match(index, /<SiteFooter \/>/);
+  assert.match(index, /Welcome &#123;friends&#125;/);
+  assert.match(index, /<img src="\/site-assets\/[0-9a-f]{8}-hero\.png"/);
+  assert.match(index, /title=\{"Title of https:\/\/x\.com\/"\}/);
+  assert.match(index, /description=\{"Desc \\u007bwith braces\\u007d"\}/);
+  assert.match(index, /<script type="application\/ld\+json" is:inline set:html=/);
+  const layout = byRel.get('src/layouts/Site.astro')!.content as string;
+  const siteCss = [...byRel.keys()].find((k) => /^src\/styles\/site\/site-[0-9a-f]{8}\.css$/.test(k))!;
+  assert.ok(siteCss, 'site.css written');
+  assert.match(layout, new RegExp(`import '\\.\\./styles/site/${siteCss.split('/').pop()!.replace('.', '\\.')}';`));
+  assert.match(byRel.get(siteCss)!.content as string, /background:url\("\/site-assets\/[0-9a-f]{8}-hero\.png"\)/);
+  assert.match(layout, /<link rel="icon" href="\/site-assets\/[0-9a-f]{8}-favicon\.png" type="image\/png" \/>/);
+  // Page-only CSS is imported by the page, not the layout.
+  const about = byRel.get('src/pages/about.astro')!.content as string;
+  assert.match(about, /import '\.\.\/styles\/site\/inline-1-[0-9a-f]{8}\.css';/);
+  assert.match(about, /style="background:url\(\/site-assets\/[0-9a-f]{8}-hero\.png\)"/);
+  assert.match(byRel.get('src/components/SiteHeader.astro')!.content as string, /<a href="\/">Home<\/a><a href="\/about">About<\/a>/);
+  assert.match(byRel.get('src/components/SiteFooter.astro')!.content as string, /&#123;c&#125; 2026/);
+  assert.equal(JSON.parse(byRel.get('package.json')!.content as string).dependencies.astro, '7.4.13');
+  assert.ok([...byRel.keys()].filter((k) => k.startsWith('public/site-assets/')).length === 2);
+  assert.ok(r.notes.some((n) => /script/.test(n)));
+});
+
+test('buildAstroSite: headers that differ per page stay in each page', () => {
+  const r = buildAstroSite({ origin: 'https://x.com', date: 'd', siteName: 'x', sheets: [], assets: [], pages: [
+    page('https://x.com/', '\uE010<main>A</main>', { header: '<header class="a">A</header>', footer: null }),
+    page('https://x.com/b', '\uE010<main>B</main>', { header: '<header class="b">B</header>', footer: null }),
+  ] });
+  assert.ok(!r.files.some((f) => f.rel === 'src/components/SiteHeader.astro'));
+  assert.match(r.files.find((f) => f.rel === 'src/pages/b.astro')!.content as string, /<header class="b">B<\/header>/);
+});
+
+// ---- Import jobs with fake tools ----
+
+async function waitFor(job: () => ImportJob, states: ImportJob['status'][]): Promise<ImportJob> {
+  for (let i = 0; i < 200; i++) { const j = job(); if (states.includes(j.status)) return j; await new Promise((r) => setTimeout(r, 20)); }
+  throw new Error(`timed out in ${job().status}`);
+}
+
+function fakeTools(setup: (dest: string) => void, calls: string[]): ImportTools {
+  return {
+    async git(args, cwd) {
+      calls.push(`git ${args.filter((a, i) => a !== '-c' && args[i - 1] !== '-c').join(' ')}`);
+      if (args.includes('clone')) { const dest = args[args.length - 1]; mkdirSync(dest, { recursive: true }); setup(dest); }
+      void cwd;
+      return { code: 0, stdout: '', stderr: '' };
+    },
+    async install(folder, command) { calls.push(`npm ${command} in ${folder}`); mkdirSync(join(folder, 'node_modules'), { recursive: true }); },
+    async capture() { throw new Error('not used'); },
+  };
+}
+
+test('Importer (repo): clone, remove the remote, leave out secrets, install, ready to approve', async () => {
+  const parent = tmp();
+  const calls: string[] = [];
+  const imp = new Importer({ parent, allowFileRepos: false, allowLoopbackSites: false, forbidden: [], tools: fakeTools((d) => { astroApp(d); put(d, '.env', 'SECRET=1'); put(d, 'package-lock.json', '{}'); }, calls) });
+  const job = imp.startRepo(parseLink('https://github.com/acme/site') as never);
+  const done = await waitFor(() => imp.get(job.id)!, ['done', 'failed']);
+  assert.equal(done.status, 'done', done.error ?? '');
+  assert.equal(done.root, join(parent, 'site'));
+  assert.equal(existsSync(join(parent, 'site/.env')), false);
+  assert.deepEqual(calls.map((c) => c.replace(parent, 'P')), [`git clone --depth 1 --single-branch --no-tags -- https://github.com/acme/site.git ${join('P', 'site')}`, 'git remote remove origin', `npm ci in ${join('P', 'site')}`]);
+  assert.ok(done.steps.every((s) => s.state === 'done'));
+  assert.match(done.notes.join(' '), /\.env/);
+});
+
+test('Importer (repo): several Astro sites wait for a choice; a repo without one is refused and its copy removed', async () => {
+  const parent = tmp();
+  const calls: string[] = [];
+  const imp = new Importer({ parent, allowFileRepos: false, allowLoopbackSites: false, forbidden: [], tools: fakeTools((d) => { astroApp(d, 'apps/a'); astroApp(d, 'apps/b'); }, calls) });
+  const job = imp.startRepo(parseLink('https://github.com/acme/mono') as never);
+  const waiting = await waitFor(() => imp.get(job.id)!, ['needs-choice', 'failed']);
+  assert.deepEqual(waiting.choices, ['apps/a', 'apps/b']);
+  assert.throws(() => imp.choose(job.id, '../x'));
+  imp.choose(job.id, 'apps/b');
+  const done = await waitFor(() => imp.get(job.id)!, ['done', 'failed']);
+  assert.equal(done.root, join(parent, 'mono', 'apps', 'b'));
+
+  const imp2 = new Importer({ parent, allowFileRepos: false, allowLoopbackSites: false, forbidden: [], tools: fakeTools((d) => put(d, 'index.html', '<h1>x</h1>'), []) });
+  const j2 = imp2.startRepo(parseLink('https://github.com/acme/plain') as never);
+  const failed = await waitFor(() => imp2.get(j2.id)!, ['done', 'failed']);
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error ?? '', /No Astro site/);
+  assert.equal(existsSync(join(parent, 'plain')), false);
+});
+
+test('Importer (website): capture -> rebuilt project written and installed; refuses Studio folders as the parent', async () => {
+  const parent = tmp();
+  const calls: string[] = [];
+  const tools: ImportTools = {
+    ...fakeTools(() => undefined, calls),
+    async capture(opts) {
+      opts.progress?.('reading');
+      return { origin: 'https://x.com', skipped: [], refused: ['analytics or tracking: www.googletagmanager.com'], sheets: [], assets: [], pages: [page('https://x.com/', '<main><h1>Hello</h1></main>', { header: null, footer: null, styles: [] })] };
+    },
+  };
+  const imp = new Importer({ parent, allowFileRepos: false, allowLoopbackSites: false, forbidden: [], tools, date: () => '2026-12-06' });
+  const job = imp.startWebsite(parseLink('https://www.x.com') as never, 5);
+  const done = await waitFor(() => imp.get(job.id)!, ['done', 'failed']);
+  assert.equal(done.status, 'done', done.error ?? '');
+  assert.equal(done.root, join(parent, 'x.com-rebuilt'));
+  assert.match(readFileSync(join(parent, 'x.com-rebuilt/src/pages/index.astro'), 'utf8'), /<h1>Hello<\/h1>/);
+  assert.deepEqual(readdirSync(join(parent, 'x.com-rebuilt')).sort(), ['.gitignore', 'README.md', 'astro.config.mjs', 'node_modules', 'package.json', 'src']);
+  assert.match(done.notes.join(' '), /googletagmanager/);
+
+  const bad = new Importer({ parent, allowFileRepos: false, allowLoopbackSites: false, forbidden: [parent], tools });
+  assert.throws(() => bad.startWebsite(parseLink('https://x.com') as never, 1), /Studio's own folders/);
+  void cpSync;
+});

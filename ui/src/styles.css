@@ -131,3 +131,14 @@ pre.code.new-file { max-height: 280px; overflow: auto; white-space: pre; margin:
 .ack { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0 8px; color: var(--warn); }
 .safety { border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; margin: 8px 0; }
 .safety ul { margin: 4px 0; padding-left: 18px; }
+
+/* Open from a link (D-032) */
+.source-tabs { padding: 0 0 6px; margin-bottom: 10px; }
+.open-link .choice { border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; margin: 8px 0; }
+.open-link .choice p { margin: 0 0 6px; }
+.import-job { border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; margin: 8px 0; }
+.import-job .steps { margin: 4px 0 8px; padding-left: 20px; }
+.import-job .steps small { display: block; color: var(--muted); word-break: break-word; }
+.import-job .step-running { color: var(--accent); }
+.import-job .step-failed { color: var(--err); }
+.import-job .step-skipped { color: var(--muted); }

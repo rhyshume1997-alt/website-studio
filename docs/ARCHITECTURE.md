@@ -162,6 +162,26 @@ paste → plan (service, in memory) → syntax check (dev server's own Vite) →
   - New files are deleted only if unchanged, and folders Studio created are removed if empty.
   - `package.json` and the lockfile are restored from the backup only if they are unchanged since the insertion, then `npm install --ignore-scripts` re-syncs `node_modules`.
 
+## Open a site from a link (D-032)
+
+```
+paste a link -> what it is (repository / website) -> new copy in StudioWork -> normal check and approve -> edit
+```
+
+- **What a link is** (`src/core/site-link.ts`): `github.com/owner/repo` (also `.git`, `/tree/branch/folder` and `git@github.com:`) is a repository. Any other public http(s) address is a website. Links with a user name or password, local and private network addresses, and other schemes are refused.
+- **Repository** (`src/service/importer.ts`), each step shown on screen:
+  1. `git clone --depth 1 --single-branch --no-tags` into a new folder under `StudioWork` (symlinks checked out as plain files, `file` and `ext` protocols off). The owner's normal git sign-in handles private repositories.
+  2. `git remote remove origin` in the copy.
+  3. Env files, keys, credential files, `.vercel`, `.netlify` and `.npmrc` files with tokens are left out.
+  4. Astro sites are found (the top folder and up to three levels down). With more than one, the owner picks.
+  5. `npm ci --ignore-scripts` where the lockfile is (or `npm install --ignore-scripts` without one).
+- **Website linked to a repository**: Studio asks once which repository the site comes from and keeps the answer in `site-links.json` in its data folder. After that the website address works like the repository link.
+- **Website rebuilt**:
+  1. Capture (`src/service/capture.ts`): Playwright's Chromium visits up to 30 same-site pages (links found on the pages, no queries, no admin or cart paths), scrolls each to load lazy images, and reads the rendered page. The page's own scripts run while reading, but every request is limited to GET and HEAD on public addresses, with analytics refused. In the page, Studio takes a copy of the body without scripts, `on*` handlers, comments or attributes Astro would misread, and marks braces and URLs so nothing needs re-parsing.
+  2. Rebuild (`src/core/rebuild.ts`, pure): one `.astro` page per address, `src/layouts/Site.astro` with the head and the stylesheets every page shares, `SiteHeader.astro` and `SiteFooter.astro` when they are identical on every page, the other stylesheets imported by their pages, and images, fonts and icons in `public/site-assets/`. Stylesheets keep their `url()`s pointing at the local copies, and captured `@import`s are inlined.
+  3. Every `.astro` file is parsed before anything is written. The files go into a new folder, then `npm install --ignore-scripts` installs Astro.
+- **Then** the folder goes through the same check (safety scan, exact command) and approval as a folder the owner typed in. Nothing about the copy is special after that.
+
 ## Data (files are the source of truth)
 
 `.studio-data/` (or `--data-dir`):

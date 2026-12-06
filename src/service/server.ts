@@ -18,11 +18,16 @@ import { planInsert, type InsertPlan, type Position } from '../core/insert.ts';
 import { InsertionStore, type InsertionProposal, type PackageTool } from '../core/insertions.ts';
 import { lookupPackages, npmTool, type PackageInfo } from './packages.ts';
 import { createTwoFilesPatch } from 'diff';
+import { homedir } from 'node:os';
+import { Importer, realImportTools, type ImportTools } from './importer.ts';
+import { parseLink, SiteLinks } from '../core/site-link.ts';
 
 export interface StudioOptions {
   port: number; dataDir: string; uiDir: string; testAdapters?: boolean;
   /** Test seam: replaces npm for component insertions (lookups and installs). Production passes nothing. */
   packages?: { tool: PackageTool; lookup: typeof lookupPackages };
+  /** Test seams for opening a site from a link: replacement tools, local sources, and where copies go. Production passes nothing. */
+  imports?: { tools?: Partial<ImportTools>; allowLocalSources?: boolean; parent?: string };
 }
 
 interface ProjectRecord {
@@ -77,6 +82,17 @@ export async function startStudio(opts: StudioOptions) {
   /** Reviewed plans by proposal ID, kept with the proposal until it is applied or discarded. */
   const insertPlans = new Map<string, { plan: InsertPlan; packages: PackageInfo[] }>();
   let origins: string[] = [];
+  const siteLinks = new SiteLinks(join(dataDir, 'site-links.json'));
+  const importer = new Importer({
+    parent: opts.imports?.parent ?? join(homedir(), 'StudioWork'),
+    allowFileRepos: !!opts.imports?.allowLocalSources,
+    allowLoopbackSites: !!opts.imports?.allowLocalSources,
+    tools: { ...realImportTools, ...opts.imports?.tools },
+    // Copies never go inside Studio's data or its own code (tests choose a folder under test-artifacts/).
+    forbidden: opts.imports?.parent ? [dataDir] : [dataDir, resolve(opts.uiDir, '..', '..')],
+  });
+  const linkOpts = { allowFileRepos: !!opts.imports?.allowLocalSources, allowLoopbackSites: !!opts.imports?.allowLocalSources };
+  const readLink = (v: unknown) => { try { return parseLink(str(v, 'link', 2000), linkOpts); } catch (e) { throw new HttpError(400, 'bad_link', (e as Error).message); } };
 
   const loadProjects = (): ProjectRecord[] => (existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, 'utf8')).projects : []);
   const saveProjects = (list: ProjectRecord[]) => writeFileSync(projectsFile, JSON.stringify({ projects: list }, null, 2));
@@ -194,6 +210,60 @@ export async function startStudio(opts: StudioOptions) {
     saveProjects(list);
     const { astroBin: _b, ...pub } = rec;
     return { project: pub };
+  });
+
+  // Opening a site from a link (D-032): a GitHub repository, or a live website (its repository, or rebuilt).
+  route('GET', '/api/imports/settings', () => ({ parent: importer.parent }));
+  route('POST', '/api/imports/resolve', ({ body }) => {
+    const src = readLink(body.link);
+    if (src.kind === 'repo') return { source: { kind: 'repo', label: src.label, branch: src.branch, subdir: src.subdir } };
+    return { source: { kind: 'website', url: src.url, host: src.host }, linkedRepo: siteLinks.get(src.host) };
+  });
+  route('POST', '/api/imports/link', ({ body }) => {
+    const site = readLink(body.site);
+    if (site.kind !== 'website') throw new HttpError(400, 'bad_link', 'The first link must be a website address');
+    if (body.repo === null) { siteLinks.set(site.host, null); return { host: site.host, linkedRepo: null }; }
+    const repo = readLink(body.repo);
+    if (repo.kind !== 'repo') throw new HttpError(400, 'bad_link', 'Use a GitHub repository link, like https://github.com/you/your-site');
+    siteLinks.set(site.host, str(body.repo, 'repo', 2000).trim());
+    security('service', 'site-linked', { host: site.host, repo: repo.label });
+    return { host: site.host, linkedRepo: str(body.repo, 'repo', 2000).trim() };
+  });
+  route('POST', '/api/imports/start', ({ body }) => {
+    const src = readLink(body.link);
+    const mode = body.mode === 'rebuild' ? 'rebuild' : 'repo';
+    try {
+      if (mode === 'rebuild') {
+        if (src.kind !== 'website') throw new HttpError(400, 'bad_link', 'Only a website address can be rebuilt');
+        if (body.confirmOwnership !== true) throw new HttpError(400, 'not_confirmed', "Confirm you own this site, or have the owner's permission to copy it");
+        const maxPages = Number(body.maxPages ?? 10);
+        if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 30) throw new HttpError(400, 'bad_input', 'Pages must be a whole number from 1 to 30');
+        const job = importer.startWebsite(src, maxPages);
+        security('service', 'import-started', { kind: 'website', host: src.host, maxPages, folder: job.folder });
+        return { job };
+      }
+      let repo = src;
+      if (src.kind === 'website') {
+        const linked = siteLinks.get(src.host);
+        if (!linked) throw new HttpError(400, 'no_repo', `Studio doesn't know which repository ${src.host} is built from yet`);
+        repo = readLink(linked);
+      }
+      if (repo.kind !== 'repo') throw new HttpError(400, 'bad_link', 'Not a repository link');
+      const job = importer.startRepo(repo);
+      security('service', 'import-started', { kind: 'repo', repo: repo.label, branch: repo.branch, folder: job.folder });
+      return { job };
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(400, 'import_refused', (e as Error).message);
+    }
+  });
+  route('GET', '/api/imports/:id', ({ params }) => {
+    const job = importer.get(params[0]);
+    if (!job) throw new HttpError(404, 'unknown_import', 'Unknown import');
+    return { job };
+  });
+  route('POST', '/api/imports/:id/choose', ({ params, body }) => {
+    try { return { job: importer.choose(params[0], str(body.app, 'app', 500)) }; } catch (e) { throw new HttpError(400, 'bad_choice', (e as Error).message); }
   });
 
   route('GET', '/api/projects/:id/pages', ({ params }) => ({ pages: new ProjectFiles(project(params[0]).root).listPages() }));

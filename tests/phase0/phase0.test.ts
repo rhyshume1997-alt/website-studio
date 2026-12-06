@@ -593,7 +593,8 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
     return !['127.0.0.1', 'localhost'].includes(host);
   });
   const isRepo = existsSync(join(WORK, '.git'));
-  // Static check: Studio's source never runs git and only spawns node (dev server, and npm's CLI for C3 package installs) or taskkill.
+  // Static check: Studio's source only spawns node (dev server, and npm's CLI for C3 package installs), taskkill,
+  // and git in importer.ts (D-032) for exactly two commands: a shallow clone into a new folder, and removing that copy's remote.
   const srcFiles = walkFiles(join(REPO, 'src')).filter((f) => /\.(ts|mjs|js)$/.test(f));
   const spawners = srcFiles.filter((f) => /child_process/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1).replace(/\\/g, '/')); // same answer on Windows
   const gitUse = srcFiles.filter((f) => /spawn\(\s*['"]git|exec\w*\(\s*['"]git|['"]push['"]/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1).replace(/\\/g, '/'));
@@ -604,10 +605,16 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
     assert.equal(buildNet, '');
     assert.equal(isRepo, false);
     // packages.ts (C3, D-031) runs npm only: the Node that runs Studio with npm's own CLI file, no shell.
-    assert.deepEqual(spawners, ['src/service/devserver.ts', 'src/service/packages.ts']);
+    assert.deepEqual(spawners, ['src/service/devserver.ts', 'src/service/importer.ts', 'src/service/packages.ts']);
     const pkgSrc = readFileSync(join(REPO, 'src/service/packages.ts'), 'utf8');
     assert.deepEqual(pkgSrc.match(/\bspawn\(.*$/gm), ["spawn(process.execPath, [cli, ...args], { cwd: root, env: npmEnv(), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });"]);
     assert.match(pkgSrc, /join\(dir, 'node_modules', 'npm', 'bin', 'npm-cli\.js'\)/);
-    assert.deepEqual(gitUse, []);
+    // importer.ts (D-032) runs git with no shell for a clone and "remote remove origin" only; nothing in src/ pushes.
+    assert.deepEqual(gitUse, ['src/service/importer.ts']);
+    const impSrc = readFileSync(join(REPO, 'src/service/importer.ts'), 'utf8');
+    assert.deepEqual(impSrc.match(/\bspawn\(.*$/gm), ["spawn('git', args, { cwd, env: gitEnv(), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });"]);
+    assert.deepEqual(impSrc.match(/runGit\(|tools\.git\(/g), ['runGit(', 'runGit(', 'tools.git(', 'tools.git(']);
+    assert.match(impSrc, /export const REMOVE_REMOTE_ARGS = \['remote', 'remove', 'origin'\];/);
+    assert.doesNotMatch(impSrc, /['"](push|fetch|pull|config|submodule|reset|checkout)['"]/);
   });
 });

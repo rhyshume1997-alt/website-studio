@@ -6,6 +6,7 @@ import { api, session, hasToken, ApiError } from './api.ts';
 import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules, type Resized } from './preview-client.ts';
 import { EditSession, type TempEdit } from './edit-session.ts';
 import { AddComponent, type InsertionEntry, type InsertionReview } from './AddComponent.tsx';
+import { OpenLink } from './OpenLink.tsx';
 import type { Inspection, ResolvedProp, EditLevel } from '../../src/core/styles.ts';
 import type { Impact } from '../../src/core/impact.ts';
 
@@ -818,9 +819,10 @@ function AddProject({ onClose, onAdded, canClose }: { onClose: () => void; onAdd
   const [ack, setAck] = useState(false);
   const [error, setError] = useState('');
   const [name, setName] = useState('');
-  const inspectFolder = async () => {
+  const [mode, setMode] = useState<'folder' | 'link'>('folder');
+  const inspectFolder = async (folder = path) => {
     setError(''); setCheck(null); setAck(false);
-    try { const r = await api.post<typeof check & object>('/api/projects/inspect', { path }); setCheck(r); setName(r.name ?? ''); } catch (e) { setError((e as Error).message); }
+    try { const r = await api.post<typeof check & object>('/api/projects/inspect', { path: folder }); setCheck(r); setName(r.name ?? ''); } catch (e) { setError((e as Error).message); }
   };
   const approve = async () => {
     if (!check?.proposedCommand) return;
@@ -830,12 +832,19 @@ function AddProject({ onClose, onAdded, canClose }: { onClose: () => void; onAdd
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="add-title">
       <div className="modal-body">
         <h2 id="add-title">Add an Astro project</h2>
+        <div className="tabs source-tabs" role="tablist" aria-label="Where the site comes from">
+          <button type="button" role="tab" aria-selected={mode === 'folder'} className={mode === 'folder' ? 'active' : ''} onClick={() => setMode('folder')}>A folder on this computer</button>
+          <button type="button" role="tab" aria-selected={mode === 'link'} className={mode === 'link' ? 'active' : ''} onClick={() => setMode('link')}>A link (GitHub or website)</button>
+        </div>
+        {mode === 'link' && <OpenLink onReady={(root) => { setPath(root); void inspectFolder(root); }} />}
+        {mode === 'folder' && <>
         <p className="hint">Only folders you approve here are readable or writable by Studio. Studio checks the folder, then shows the exact command it would run. Nothing runs until you press Start.</p>
         <label className="stack">Project folder (full path)
           <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="C:\\Users\\you\\Sites\\my-astro-site" />
         </label>
+        </>}
         <div className="row-actions">
-          <button type="button" className="primary" onClick={() => void inspectFolder()} disabled={!path.trim()}>Check folder</button>
+          {mode === 'folder' && <button type="button" className="primary" onClick={() => void inspectFolder()} disabled={!path.trim()}>Check folder</button>}
           {canClose && <button type="button" onClick={onClose}>Cancel</button>}
         </div>
         {error && <p className="error-text" role="alert">{error}</p>}

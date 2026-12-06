@@ -130,11 +130,11 @@ export function safeFolderName(name: string): string {
 }
 
 /** First free `parent/name`, `parent/name-2`, ... */
-export function freeFolder(parent: string, name: string): string {
+export function freeFolder(parent: string, name: string, taken: ReadonlySet<string> = new Set()): string {
   const base = safeFolderName(name);
   for (let i = 1; i < 1000; i++) {
     const p = join(parent, i === 1 ? base : `${base}-${i}`);
-    if (!existsSync(p)) return p;
+    if (!existsSync(p) && !taken.has(p)) return p;
   }
   throw new LinkRefused('Could not find a free folder name');
 }

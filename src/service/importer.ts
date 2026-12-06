@@ -134,10 +134,15 @@ export class Importer {
     if (removeCopy && existsSync(removeCopy)) { try { rmSync(removeCopy, { recursive: true, force: true, maxRetries: 3 }); job.notes.push('The unfinished copy was removed.'); } catch { job.notes.push(`The unfinished copy is still at ${removeCopy}; you can delete it.`); } }
   }
 
+  /** Folders chosen by jobs in this run. Several agents can start imports at once (D-033), and a
+   * folder is only created when git or the writer gets to it, so names are reserved here first. */
+  private readonly reserved = new Set<string>();
+  private reserve(folder: string): string { this.reserved.add(folder); return folder; }
+
   startRepo(link: RepoSource): ImportJob {
     let src = link;
     const parent = this.parentFolder();
-    const dest = freeFolder(parent, src.repoName);
+    const dest = this.reserve(freeFolder(parent, src.repoName, this.reserved));
     const job = this.newJob('repo', src.label + (src.branch ? ` (${src.branch})` : ''), dest, ['Copy the repository (latest version only)', 'Remove the push link', 'Leave out secret files', 'Find the Astro site', 'Install packages (scripts never run)']);
     void (async () => {
       try {
@@ -224,7 +229,7 @@ export class Importer {
 
   startWebsite(src: WebsiteSource, maxPages: number): ImportJob {
     const parent = this.parentFolder();
-    const dest = freeFolder(parent, `${src.host.replace(/^www\./, '')}-rebuilt`);
+    const dest = this.reserve(freeFolder(parent, `${src.host.replace(/^www\./, '')}-rebuilt`, this.reserved));
     const job = this.newJob('website', src.url, dest, ['Read the live pages', 'Rebuild them as an Astro project', 'Check every page parses', 'Write the new project', 'Install Astro (scripts never run)']);
     let cancelled = false;
     void (async () => {

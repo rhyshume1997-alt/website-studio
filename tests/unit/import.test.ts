@@ -233,6 +233,22 @@ test('branchSplits and isMissingBranch: a branch name with a slash in a /tree/ l
   assert.equal(isMissingBranch('fatal: repository not found'), false);
 });
 
+test('Importer: two imports of the same repository started at once get different folders', async () => {
+  const parent = tmp();
+  const tools = fakeTools((d) => { astroApp(d); put(d, 'package-lock.json', '{}'); }, []);
+  const slowGit = tools.git;
+  // The folder only appears when git gets to it, as with a real clone over the network.
+  tools.git = async (args, cwd) => { await new Promise((r) => setTimeout(r, 50)); return slowGit(args, cwd); };
+  const imp = new Importer({ parent, allowFileRepos: false, allowLoopbackSites: false, forbidden: [], tools });
+  const a = imp.startRepo(parseLink('https://github.com/acme/site') as never);
+  const b = imp.startRepo(parseLink('https://github.com/acme/site') as never);
+  assert.notEqual(a.folder, b.folder);
+  const [da, db] = await Promise.all([waitFor(() => imp.get(a.id)!, ['done', 'failed']), waitFor(() => imp.get(b.id)!, ['done', 'failed'])]);
+  assert.equal(da.status, 'done', da.error ?? '');
+  assert.equal(db.status, 'done', db.error ?? '');
+  assert.deepEqual([da.root, db.root].sort(), [join(parent, 'site'), join(parent, 'site-2')]);
+});
+
 test('Importer (repo): a slashed branch is found by trying each reading of the link', async () => {
   const parent = tmp();
   const calls: string[] = [];

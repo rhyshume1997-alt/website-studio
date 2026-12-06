@@ -341,3 +341,17 @@ The owner answered these in the app on 6 Dec 2026.
 **Decision 3:** the owner's message of 6 Dec 2026 ("keep going til fully complete, make this a seamless app…") was read as a yes to Tailwind class edits (C2). An explicit confirmation is asked for on the C2 pull request. The second half of decision 3 (theme and utilities only, no preflight, when Studio adds Tailwind in C3) is still open.
 
 **Still open:** decision 5 (reading props from a component's `.tsx` file). C3 does not need it.
+
+## D-032 Open an existing site from a link
+
+The owner asked on 6 Dec 2026: "allow me to drop in URLs of sites to edit, that currently exist too". Asked what a link should do, the owner chose all three options offered:
+
+- **A GitHub repository link.** Studio makes a new, isolated copy following `ISOLATION.md`: a shallow clone with git (the owner's normal git sign-in, so private repositories work), the push link removed, env files, keys, credential files and deploy links left out, and dependencies installed with `--ignore-scripts`. The copy then goes through the normal check and approval. The original repository is never changed.
+- **A live website address, linked to its repository.** Studio asks once which GitHub repository the site is built from, remembers that in its data folder, and then does the same as above.
+- **Any website, rebuilt.** For a site with no code the owner holds, Studio reads up to 30 public pages in Playwright's Chromium and rebuilds them as a new Astro project (pages, a shared layout, a shared header and footer when they match on every page, the stylesheets and the images and fonts they use). Scripts and inline event handlers are left out. The owner must tick that they own the site or have the owner's permission to copy it.
+
+**Consequences:**
+- Studio now runs git, in `src/service/importer.ts` only, for two commands: the clone and `git remote remove origin` in the new copy. It never pushes. T16 pins this.
+- git and npm run outside the network guard. The rebuild's browser is not a Node process, so it is not covered by the guard either; it is held to GET and HEAD requests to public addresses, with analytics refused.
+- Copies go in `StudioWork` in the owner's home folder, never inside Studio's own folders.
+- A copy is a new project. Studio does not push changes back to the repository or the live site; publishing stays a separate step for the owner.

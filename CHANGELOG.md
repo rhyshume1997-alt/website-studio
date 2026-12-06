@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased: slice C2, Tailwind class edits
+
+- **Edit Tailwind classes.** In a project that uses Tailwind (it's listed in `package.json` and a CSS file imported by a page imports it), the inspector shows a "Tailwind classes" field for elements and component usages whose plain `class` or `className` string already uses Tailwind utilities. For example, swap `rounded-md` for `rounded-none`, or `px-4` for `px-8`.
+- **Whole words only, no CSS written.** The class string is replaced in the source. Any class can be removed. Added classes must be on Studio's list of Tailwind utilities: spacing, sizing, radius, colour, font size and weight, border, shadow, opacity and simple layout, with breakpoint and hover prefixes, and arbitrary values limited to colours and plain lengths (`bg-[#1d3557]`, `p-[12px]`). Anything else is refused with the class named.
+- **Shown after approval.** Tailwind only builds CSS for classes in saved files, so class edits are not previewed. After approval and reload, Studio checks that the element (or the component's first rendered element) has the new classes and not the removed ones.
+- **Not offered:** expressions (`class={...}`), `class:list`, loops and conditions, islands (use their `className` prop), and elements with no Tailwind utility yet (Studio can't tell whether that page loads Tailwind).
+- **Fixture:** gains Tailwind 4.3.5 (`tailwindcss` and `@tailwindcss/vite`, MIT, exact pins, installed with `--ignore-scripts`) and a `/tailwind` page. Tailwind's theme and utility layers only, no preflight, so the other pages are unchanged. New indirect licence: `graceful-fs@4.2.12` (BlueOak-1.0.0, fixture only) added to the exception list for owner approval.
+- **Tests:** `tests/unit/tailwind.test.ts` (6) and an e2e test that swaps classes on a link and a component usage, approves, and checks the new computed radius and padding after reload.
+
+## Unreleased: drag handles for width and padding
+
+- **Drag to resize.** In Edit mode the selected element gets two handles: the right edge changes its width, the bottom edge its top and bottom padding. The size shows while you drag, and the files are not touched.
+- **Same safety as typing a value.** Releasing a handle makes an ordinary temporary style edit, with the same destination as the inspector (token, rule, variant or breakpoint), the same browser confirmation, diff, approval and check after reload. Handles only appear for properties Studio can edit on that element, and never on components or islands.
+- **Messages:** the preview sends `resized` (property and a plain px value only) and Studio sends `grips` (which handles to show). Both are checked on arrival; `tests/unit/messages.test.ts` covers the `resized` checks.
+- **Tests:** 2 new unit tests and an e2e test that drags both handles on the fixture's button, approves, and checks both after reload.
+
+## Unreleased: slice C1, select and edit component usages
+
+- **Select a dropped-in component.** A component used in an `.astro` page without a `client:` directive (for example a React UI component from a registry) is now selectable in the preview. Clicking what it renders selects the usage, `<Badge>` say, instead of the section around it.
+- **Edit the usage, not the component.** Existing plain string props (including `className` and colour props) and plain text between the tags can be changed, with the usual diff, approval and check after reload. Adding props, CSS edits on the usage and edits inside the component's own file are refused and left to an agent.
+- **How it works:** the dev-only integration wraps each such usage in `<!--ws-use:ID-->` and `<!--/ws-use:ID-->` comments. Nothing is passed into the component and nothing reaches a production build (checked by Phase 0 T2). Usages it can't safely mark are left alone (ARCHITECTURE.md lists the rules).
+- **Tests:** `tests/unit/components.test.ts` (6 tests) and one new end-to-end test. The fixture gains `Badge.tsx`, a server-rendered component, so five assertions in existing tests now expect line numbers in `index.astro` to be one higher (the new import adds a line). `ws-use:` is added to Phase 0's checks that builds contain no Studio markers.
+
 ## 0.4.0 (30 Nov 2026), final merge conditions, not released
 
 - **Tidy CSS:**

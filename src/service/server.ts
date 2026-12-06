@@ -14,8 +14,21 @@ import { buildHandoff } from '../core/handoff.ts';
 import { AdapterRegistry, PromptStore, GateRefused, SANDBOX_STATUS } from '../core/gates.ts';
 import { DevServer, commandFor } from './devserver.ts';
 import { scanProject } from '../core/safety-scan.ts';
+import { planInsert, type InsertPlan, type Position } from '../core/insert.ts';
+import { InsertionStore, type InsertionProposal, type PackageTool } from '../core/insertions.ts';
+import { lookupPackages, npmTool, type PackageInfo } from './packages.ts';
+import { createTwoFilesPatch } from 'diff';
+import { homedir } from 'node:os';
+import { Importer, realImportTools, type ImportTools } from './importer.ts';
+import { parseLink, SiteLinks } from '../core/site-link.ts';
 
-export interface StudioOptions { port: number; dataDir: string; uiDir: string; testAdapters?: boolean }
+export interface StudioOptions {
+  port: number; dataDir: string; uiDir: string; testAdapters?: boolean;
+  /** Test seam: replaces npm for component insertions (lookups and installs). Production passes nothing. */
+  packages?: { tool: PackageTool; lookup: typeof lookupPackages };
+  /** Test seams for opening a site from a link: replacement tools, local sources, and where copies go. Production passes nothing. */
+  imports?: { tools?: Partial<ImportTools>; allowLocalSources?: boolean; parent?: string };
+}
 
 interface ProjectRecord {
   id: string;
@@ -63,7 +76,23 @@ export async function startStudio(opts: StudioOptions) {
   const adapters = new AdapterRegistry(!!opts.testAdapters);
   const devServers = new Map<string, DevServer>();
   const changeStores = new Map<string, ChangeStore>();
+  const insertionStores = new Map<string, InsertionStore>();
+  const packageTool = opts.packages?.tool ?? npmTool;
+  const packageLookup = opts.packages?.lookup ?? lookupPackages;
+  /** Reviewed plans by proposal ID, kept with the proposal until it is applied or discarded. */
+  const insertPlans = new Map<string, { plan: InsertPlan; packages: PackageInfo[] }>();
   let origins: string[] = [];
+  const siteLinks = new SiteLinks(join(dataDir, 'site-links.json'));
+  const importer = new Importer({
+    parent: opts.imports?.parent ?? join(homedir(), 'StudioWork'),
+    allowFileRepos: !!opts.imports?.allowLocalSources,
+    allowLoopbackSites: !!opts.imports?.allowLocalSources,
+    tools: { ...realImportTools, ...opts.imports?.tools },
+    // Copies never go inside Studio's data or its own code (tests choose a folder under test-artifacts/).
+    forbidden: opts.imports?.parent ? [dataDir] : [dataDir, resolve(opts.uiDir, '..', '..')],
+  });
+  const linkOpts = { allowFileRepos: !!opts.imports?.allowLocalSources, allowLoopbackSites: !!opts.imports?.allowLocalSources };
+  const readLink = (v: unknown) => { try { return parseLink(str(v, 'link', 2000), linkOpts); } catch (e) { throw new HttpError(400, 'bad_link', (e as Error).message); } };
 
   const loadProjects = (): ProjectRecord[] => (existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, 'utf8')).projects : []);
   const saveProjects = (list: ProjectRecord[]) => writeFileSync(projectsFile, JSON.stringify({ projects: list }, null, 2));
@@ -79,6 +108,11 @@ export async function startStudio(opts: StudioOptions) {
   const changesFor = (id: string) => {
     let s = changeStores.get(id);
     if (!s) { s = new ChangeStore(join(dataDir, 'projects', id, 'changes.jsonl')); changeStores.set(id, s); }
+    return s;
+  };
+  const insertionsFor = (id: string) => {
+    let s = insertionStores.get(id);
+    if (!s) { s = new InsertionStore(join(dataDir, 'projects', id, 'insertions')); insertionStores.set(id, s); }
     return s;
   };
   const devFor = (id: string) => {
@@ -178,6 +212,60 @@ export async function startStudio(opts: StudioOptions) {
     return { project: pub };
   });
 
+  // Opening a site from a link (D-032): a GitHub repository, or a live website (its repository, or rebuilt).
+  route('GET', '/api/imports/settings', () => ({ parent: importer.parent }));
+  route('POST', '/api/imports/resolve', ({ body }) => {
+    const src = readLink(body.link);
+    if (src.kind === 'repo') return { source: { kind: 'repo', label: src.label, branch: src.branch, subdir: src.subdir } };
+    return { source: { kind: 'website', url: src.url, host: src.host }, linkedRepo: siteLinks.get(src.host) };
+  });
+  route('POST', '/api/imports/link', ({ body }) => {
+    const site = readLink(body.site);
+    if (site.kind !== 'website') throw new HttpError(400, 'bad_link', 'The first link must be a website address');
+    if (body.repo === null) { siteLinks.set(site.host, null); return { host: site.host, linkedRepo: null }; }
+    const repo = readLink(body.repo);
+    if (repo.kind !== 'repo') throw new HttpError(400, 'bad_link', 'Use a GitHub repository link, like https://github.com/you/your-site');
+    siteLinks.set(site.host, str(body.repo, 'repo', 2000).trim());
+    security('service', 'site-linked', { host: site.host, repo: repo.label });
+    return { host: site.host, linkedRepo: str(body.repo, 'repo', 2000).trim() };
+  });
+  route('POST', '/api/imports/start', ({ body }) => {
+    const src = readLink(body.link);
+    const mode = body.mode === 'rebuild' ? 'rebuild' : 'repo';
+    try {
+      if (mode === 'rebuild') {
+        if (src.kind !== 'website') throw new HttpError(400, 'bad_link', 'Only a website address can be rebuilt');
+        if (body.confirmOwnership !== true) throw new HttpError(400, 'not_confirmed', "Confirm you own this site, or have the owner's permission to copy it");
+        const maxPages = Number(body.maxPages ?? 10);
+        if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 30) throw new HttpError(400, 'bad_input', 'Pages must be a whole number from 1 to 30');
+        const job = importer.startWebsite(src, maxPages);
+        security('service', 'import-started', { kind: 'website', host: src.host, maxPages, folder: job.folder });
+        return { job };
+      }
+      let repo = src;
+      if (src.kind === 'website') {
+        const linked = siteLinks.get(src.host);
+        if (!linked) throw new HttpError(400, 'no_repo', `Studio doesn't know which repository ${src.host} is built from yet`);
+        repo = readLink(linked);
+      }
+      if (repo.kind !== 'repo') throw new HttpError(400, 'bad_link', 'Not a repository link');
+      const job = importer.startRepo(repo);
+      security('service', 'import-started', { kind: 'repo', repo: repo.label, branch: repo.branch, folder: job.folder });
+      return { job };
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(400, 'import_refused', (e as Error).message);
+    }
+  });
+  route('GET', '/api/imports/:id', ({ params }) => {
+    const job = importer.get(params[0]);
+    if (!job) throw new HttpError(404, 'unknown_import', 'Unknown import');
+    return { job };
+  });
+  route('POST', '/api/imports/:id/choose', ({ params, body }) => {
+    try { return { job: importer.choose(params[0], str(body.app, 'app', 500)) }; } catch (e) { throw new HttpError(400, 'bad_choice', (e as Error).message); }
+  });
+
   route('GET', '/api/projects/:id/pages', ({ params }) => ({ pages: new ProjectFiles(project(params[0]).root).listPages() }));
 
   const devState = (id: string) => {
@@ -248,7 +336,10 @@ export async function startStudio(opts: StudioOptions) {
 
   route('POST', '/api/projects/:id/proposals/:pid/apply', async ({ params }) => {
     const p = project(params[0]);
+    const since = Date.now();
     const entry = await changesFor(p.id).apply(params[1], p.id, new ProjectFiles(p.root));
+    // Let the dev server finish with the saved file before the UI reloads the preview to check it.
+    await devServers.get(p.id)?.settle([entry.file], since);
     return { change: entry };
   });
   route('POST', '/api/projects/:id/proposals/:pid/discard', ({ params }) => ({ discarded: changesFor(project(params[0]).id).discard(params[1]) }));
@@ -259,6 +350,71 @@ export async function startStudio(opts: StudioOptions) {
   route('POST', '/api/projects/:id/changes/:cid/revert', ({ params }) => {
     const p = project(params[0]);
     return { proposal: publicProposal(changesFor(p.id).proposeRevert(p.id, new ProjectFiles(p.root), params[1])) };
+  });
+
+  // ------------------------------------------------------------------ component insertion (C3)
+  const publicInsertion = (p: InsertionProposal, files: ProjectFiles) => {
+    const page = p.steps.find((st) => st.rel === p.page)!;
+    const before = files.read(p.page).content;
+    const extra = insertPlans.get(p.id);
+    return {
+      id: p.id, kind: p.kind, revertOf: p.revertOf, summary: p.summary, componentName: p.componentName, usageId: p.usageId, page: p.page,
+      pageDiff: createTwoFilesPatch(`a/${p.page}`, `b/${p.page}`, before, page.after ?? '', '', '', { context: 3 }),
+      files: p.steps.filter((st) => st.rel !== p.page).map((st) => ({ rel: st.rel, role: st.role, action: st.after === null ? 'delete' : 'create', content: st.after })),
+      unchangedFiles: extra ? extra.plan.files.filter((f) => f.exists).map((f) => f.rel) : [],
+      packages: extra ? extra.packages : p.restorePackages ? p.packages.map((x) => ({ ...x, reason: 'restored to before the insertion', warning: null })) : [],
+      packageAction: p.kind === 'insert' ? (p.packages.length ? 'install' : 'none') : (p.restorePackages ? 'remove' : 'none'),
+      existingPackages: extra?.plan.existingPackages ?? [],
+      importLine: extra?.plan.importLine ?? null, usage: extra?.plan.usage ?? null,
+      hydration: extra?.plan.hydration ?? null, findings: extra?.plan.findings ?? [], notes: extra?.plan.notes ?? [],
+    };
+  };
+
+  route('POST', '/api/projects/:id/insert/plan', async ({ params, body }) => {
+    const p = project(params[0]);
+    const files = new ProjectFiles(p.root);
+    const d = devServers.get(p.id);
+    if (!d || d.status !== 'running') throw new HttpError(409, 'preview_needed', 'Start the preview first: Studio checks new code with the site\'s own dev server');
+    const plan = planInsert(files, {
+      code: str(body.code, 'code', 200_000), source: body.source === undefined ? undefined : str(body.source, 'source', 300), licence: body.licence === undefined ? undefined : str(body.licence, 'licence', 300),
+      targetId: str(body.targetId, 'targetId', 600), position: str(body.position, 'position', 10) as Position, text: body.text === undefined ? undefined : str(body.text, 'text', 300),
+    });
+    const toCheck = plan.files.filter((f) => !f.exists).map((f) => ({ name: f.rel.split('/').pop()!, code: f.content }));
+    let checks;
+    try { checks = await d.checkCode(toCheck); } catch (e) { throw new EditRefused(`Studio could not check the code, so it was not proposed: ${(e as Error).message.slice(0, 300)}`); }
+    const bad = checks.filter((c) => !c.ok);
+    if (bad.length) throw new EditRefused(`The pasted code has a syntax error, so nothing was proposed. ${bad.map((b) => `${b.name}: ${b.error}`).join(' ')}`.slice(0, 1200));
+    let packages: PackageInfo[] = [];
+    if (plan.packages.length) {
+      try { packages = await packageLookup(p.root, plan.packages); } catch (e) { throw new EditRefused(`Studio could not look up the packages, so nothing was proposed: ${(e as Error).message.slice(0, 400)}`); }
+    }
+    const proposal = insertionsFor(p.id).proposeInsert(p.id, files, plan, packages.map(({ name, version, licence }) => ({ name, version, licence })));
+    insertPlans.set(proposal.id, { plan, packages });
+    security('service', 'insert-planned', { project: p.id, component: plan.componentName, files: proposal.steps.map((st) => st.rel), packages: packages.map((x) => `${x.name}@${x.version}`) });
+    return { insertion: publicInsertion(proposal, files) };
+  });
+
+  route('POST', '/api/projects/:id/insertions/:pid/apply', async ({ params, body }) => {
+    const p = project(params[0]);
+    const store = insertionsFor(p.id);
+    const prop = store.get(params[1]);
+    if (!prop || prop.projectId !== p.id) throw new EditRefused('Unknown or expired proposal');
+    if (body.approveFiles !== true) throw new HttpError(400, 'approval_needed', 'Approve the files first');
+    const touchesPackages = prop.kind === 'insert' ? prop.packages.length > 0 : prop.restorePackages;
+    if (touchesPackages && body.approvePackages !== true) throw new HttpError(400, 'approval_needed', 'Approve the package changes separately first');
+    const since = Date.now();
+    const entry = await store.apply(prop.id, p.id, new ProjectFiles(p.root), touchesPackages ? packageTool : null);
+    insertPlans.delete(prop.id);
+    security('service', prop.kind === 'insert' ? 'insert-applied' : 'insert-reverted', { project: p.id, entry: entry.id, files: entry.files.map((f) => f.rel) });
+    await devServers.get(p.id)?.settle([entry.page], since);
+    return { insertion: entry };
+  });
+  route('POST', '/api/projects/:id/insertions/:pid/discard', ({ params }) => { insertPlans.delete(params[1]); return { discarded: insertionsFor(project(params[0]).id).discard(params[1]) }; });
+  route('GET', '/api/projects/:id/insertions', ({ params }) => { const p = project(params[0]); return { insertions: insertionsFor(p.id).history(p.id, new ProjectFiles(p.root)).map(({ pageHunks: _h, ...e }) => e) }; });
+  route('POST', '/api/projects/:id/insertions/:iid/revert', ({ params }) => {
+    const p = project(params[0]);
+    const files = new ProjectFiles(p.root);
+    return { insertion: publicInsertion(insertionsFor(p.id).proposeRevert(p.id, files, params[1]), files) };
   });
 
   route('POST', '/api/projects/:id/handoff', async ({ params, body }) => {

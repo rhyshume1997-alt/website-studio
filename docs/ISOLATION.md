@@ -9,6 +9,8 @@ Studio edits files. It refuses a save if the file changed since Studio read it, 
 - Work on a **copy that only Studio edits** while a Studio session is open. Close editors, sync tools and coding agents that might write to the same folder.
 - Never point Studio at the live repository, a folder synced by OneDrive or Dropbox, or a folder another agent is working in.
 
+**Shortcut (D-032):** Add project, then "A link (GitHub or website)", does steps 1, 2, 3 and 5 for a GitHub repository: a new copy in `StudioWork` in your home folder, without a remote, without env files, keys, credential files or deploy links, with dependencies installed using `--ignore-scripts`. Step 4 is still yours, and the safety check in step 6 still runs.
+
 ## Procedure
 
 1. **Make the copy somewhere local and unsynced**, e.g. `C:\StudioWork\client-trial-copy`. Avoid OneDrive and Desktop, which are often synced.
@@ -22,7 +24,7 @@ Studio edits files. It refuses a save if the file changed since Studio read it, 
    cd C:\StudioWork\client-trial-copy; git remote remove origin
    ```
 
-   Studio never runs git, but without a remote no other tool can push this copy by mistake. Studio warns if the folder, or a folder above it, has a git remote.
+   Studio never pushes, and without a remote no other tool can push this copy by mistake either. Studio warns if the folder, or a folder above it, has a git remote.
 3. **Remove secrets and live settings from the copy:**
    - `.env`, `.env.*` (Astro loads these into the dev server)
    - key and certificate files

@@ -3,8 +3,10 @@
 // and see it verified in the browser after reload. Only panels that work are shown.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, session, hasToken, ApiError } from './api.ts';
-import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules } from './preview-client.ts';
+import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules, type Resized } from './preview-client.ts';
 import { EditSession, type TempEdit } from './edit-session.ts';
+import { AddComponent, type InsertionEntry, type InsertionReview } from './AddComponent.tsx';
+import { OpenLink } from './OpenLink.tsx';
 import type { Inspection, ResolvedProp, EditLevel } from '../../src/core/styles.ts';
 import type { Impact } from '../../src/core/impact.ts';
 
@@ -17,7 +19,7 @@ const STATUS_TEXT: Record<string, string> = { saved: 'saved', 'saved-recovered':
 const SCOPE_TEXT: Record<string, string> = { element: 'One element', rule: 'Shared CSS rule', token: 'Global design token' };
 interface TreeItem { id: string; kind: string; tag: string; depth: number; text: string; cls: string }
 interface LogLine { time: string; stream: string; text: string }
-type Tab = 'changes' | 'log' | 'errors' | 'dev';
+type Tab = 'changes' | 'log' | 'added' | 'errors' | 'dev';
 
 const PRESETS = [320, 360, 390, 430, 768, 1024, 1440, 1920];
 const SECTIONS: { title: string; props: string[] }[] = [
@@ -26,7 +28,7 @@ const SECTIONS: { title: string; props: string[] }[] = [
   { title: 'Spacing', props: ['padding', 'margin', 'gap'] },
   { title: 'Layout', props: ['display', 'width', 'max-width', 'border-radius'] },
 ];
-const LABEL_CLASS: Record<string, string> = { 'editable text': 'ok', 'style only': 'ok', island: 'ok', shared: 'warn', 'read only': 'muted', 'needs agent': 'muted' };
+const LABEL_CLASS: Record<string, string> = { 'editable text': 'ok', 'style only': 'ok', island: 'ok', component: 'ok', shared: 'warn', 'read only': 'muted', 'needs agent': 'muted' };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
 
@@ -66,6 +68,8 @@ export function App() {
   const observedRef = useRef<ObservedRules | null>(null);
   // True when the preview could not report which rules apply; style edits are then not offered.
   const [unconfirmed, setUnconfirmed] = useState(false);
+  /** Goes up each time the preview page (re)loads, so per-page state like drag handles is sent again. */
+  const [readyTick, setReadyTick] = useState(0);
   const [tokenInfo, setTokenInfo] = useState<{ token: string; users: { tag: string; text: string; selector: string }[]; locations: { file: string; line: number; selector: string; prop: string }[] } | null>(null);
   const [editsVersion, setEditsVersion] = useState(0);
   const [proposals, setProposals] = useState<ProposalView[]>([]);
@@ -77,6 +81,9 @@ export function App() {
   const [errors, setErrors] = useState<{ time: string; text: string; kind: 'browser' | 'security' | 'blocked' }[]>([]);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [tab, setTab] = useState<Tab>('changes');
+  const [addComp, setAddComp] = useState<{ target: { id: string; label: string } | null; initial: InsertionReview | null } | null>(null);
+  const [insertions, setInsertions] = useState<InsertionEntry[]>([]);
+  const [insertCheck, setInsertCheck] = useState<{ ok: boolean; text: string } | null>(null);
   const [handoff, setHandoff] = useState<{ open: boolean; request: string; markdown: string; busy: boolean }>({ open: false, request: '', markdown: '', busy: false });
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -124,6 +131,8 @@ export function App() {
     if (!projectId) return;
     const r = await api.get<{ changes: ChangeView[] }>(`/api/projects/${projectId}/changes`);
     setChanges(r.changes.slice().reverse());
+    const ins = await api.get<{ insertions: InsertionEntry[] }>(`/api/projects/${projectId}/insertions`).catch(() => ({ insertions: [] as InsertionEntry[] }));
+    setInsertions(ins.insertions.slice().reverse());
   }, [projectId]);
 
   // Dev server output, polled.
@@ -162,12 +171,13 @@ export function App() {
       // its source-side answer (and tell which copy of a loop was selected).
       // The preview may be mid-reload (e.g. just after a save), so ask a few times.
       let observed: ObservedRules | null = null;
-      for (let attempt = 0; attempt < 4 && !observed; attempt++) {
+      // Islands and component usages have no tagged element of their own, so there is nothing to match.
+      for (let attempt = 0; s.kind === 'element' && attempt < 4 && !observed; attempt++) {
         if (attempt) await sleep(500);
         observed = await clientRef.current?.matchRules(s.id, s.domPath, 3000).catch(() => null) ?? null;
       }
       observedRef.current = observed;
-      setUnconfirmed(!observed);
+      setUnconfirmed(s.kind === 'element' && !observed);
       const r = await api.post<{ inspection: Inspection; excerpt: { file: string; startLine: number; lines: string[] } }>(`/api/projects/${projectId}/inspect`, { id: s.id, ...(observed ? { observed } : {}) });
       setInspection(r.inspection); setExcerpt(r.excerpt);
     } catch (e) { setInspection(null); setExcerpt(null); setInspectError((e as Error).message); }
@@ -182,6 +192,7 @@ export function App() {
     clientRef.current = c;
     c.onReady = async () => {
       readyCount.current++;
+      setReadyTick((t) => t + 1);
       c.setMode(modeRef.current);
       await pushOverrides();
       c.tree().then(setTree).catch(() => setTree([]));
@@ -191,6 +202,7 @@ export function App() {
         if (item) { setSelected(item); void inspectSelection(item); } else { setSelected(null); setInspection(null); }
       }
     };
+    c.onResized = (r) => resizedRef.current(r);
     c.onSelected = (s) => { selectedPathRef.current = s.domPath; setSelected(s); setMedia(null); setLevelChoice({}); void inspectSelection(s); };
     c.onBrowserError = (e) => setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `${e.message}${e.source ? ` (${e.source}${e.line ? `:${e.line}` : ''})` : ''}`, kind: 'browser' }]);
     c.onBlockedRequest = (b) => { const text = `Blocked outside request (${b.directive}): ${b.url || '(inline)'}`; setErrors((x) => (x.some((y) => y.text === text) ? x : [...x.slice(-199), { time: new Date().toLocaleTimeString(), text, kind: 'blocked' }])); };
@@ -265,7 +277,7 @@ export function App() {
     edits.add(e); setEditsVersion((v) => v + 1); setProposals([]); setVerify(null); setTab('changes');
     if (beforeRef.current) { beforeRef.current = false; setShowBefore(false); }
     await pushOverrides();
-    setNotice({ kind: 'info', text: e.kind === 'prop' ? 'Prop change noted. Props show in the preview after you approve the diff.' : 'Temporary change shown in the preview. Files are unchanged until you approve a diff.' });
+    setNotice({ kind: 'info', text: e.kind === 'classes' ? 'Class change noted. Tailwind builds the new classes when the file is saved, so they show after you approve the diff.' : e.kind === 'prop' ? 'Prop change noted. Props show in the preview after you approve the diff.' : e.kind === 'text' && e.component ? 'Text change noted. Text passed to a component shows in the preview after you approve the diff.' : 'Temporary change shown in the preview. Files are unchanged until you approve a diff.' });
   };
   const undo = useCallback(async () => { if (edits.undo()) { setEditsVersion((v) => v + 1); setProposals([]); await pushOverrides(); } }, [edits, pushOverrides]);
   const redo = useCallback(async () => { if (edits.redo()) { setEditsVersion((v) => v + 1); setProposals([]); await pushOverrides(); } }, [edits, pushOverrides]);
@@ -302,8 +314,12 @@ export function App() {
       const id = item?.id ?? e.id;
       // The exact copy that was edited, when the element is repeated by a loop.
       const domPath = item ? e.domPath : undefined;
-      if (e.kind === 'text') out.push({ kind: 'text', id, text: e.text, domPath });
-      else if (e.kind === 'prop') out.push({ kind: 'island-prop', id, prop: e.prop, value: e.value, domPath });
+      if (e.kind === 'text') out.push(e.component ? { kind: 'component-text', id, text: e.text, domPath } : { kind: 'text', id, text: e.text, domPath });
+      else if (e.kind === 'classes') {
+        const before = e.before.split(/\s+/).filter(Boolean);
+        const after = e.value.split(/\s+/).filter(Boolean);
+        out.push({ kind: 'classes', id, add: after.filter((x) => !before.includes(x)), remove: before.filter((x) => !after.includes(x)), domPath });
+      } else if (e.kind === 'prop') out.push(e.component ? { kind: 'component-prop', id, prop: e.prop, value: e.value, domPath } : { kind: 'island-prop', id, prop: e.prop, value: e.value, domPath });
       else {
         out.push({ kind: 'style', id, prop: e.property, value: e.value, domPath });
         const fam = e.property === 'font-family' ? /^\s*["']([^"']+)["']/.exec(e.value)?.[1] : null;
@@ -366,6 +382,38 @@ export function App() {
     } catch (e) { setNotice({ kind: 'error', text: (e as Error).message }); }
   };
 
+  // ---------------------------------------------------------------- component insertion (C3)
+  const onInserted = async (entry: InsertionEntry, rv: InsertionReview) => {
+    if (!project) return;
+    let found = false;
+    if (rv.kind === 'insert' && entry.usageId) {
+      // The new usage must show up in the preview after reload (the bridge lists it by its ID).
+      for (let attempt = 1; attempt <= 3 && !found; attempt++) {
+        await sleep(700);
+        await reloadPreview();
+        const items = await clientRef.current?.tree().catch(() => []) ?? [];
+        found = items.some((i) => i.id === entry.usageId);
+      }
+    } else await reloadPreview();
+    setAddComp(null);
+    await refreshChanges();
+    if (rv.kind === 'insert') {
+      const text = found ? `${rv.componentName} was added and Studio found it in the preview after reload.` : `${rv.componentName} was saved, but Studio did not find it in the preview after reload. Check Browser errors and Dev server output.`;
+      setInsertCheck({ ok: found, text }); setNotice({ kind: found ? 'ok' : 'error', text }); setTab('added');
+      if (found && entry.usageId) clientRef.current?.select(entry.usageId);
+    } else {
+      setInsertCheck({ ok: true, text: `${rv.componentName} was removed and the files were put back.` });
+      setNotice({ kind: 'ok', text: `Revert saved: ${rv.componentName} was removed.` });
+    }
+  };
+  const revertInsertion = async (e: InsertionEntry) => {
+    if (!project) return;
+    try {
+      const r = await api.post<{ insertion: InsertionReview }>(`/api/projects/${project.id}/insertions/${e.id}/revert`);
+      setAddComp({ target: null, initial: r.insertion });
+    } catch (err) { setNotice({ kind: 'error', text: (err as Error).message }); }
+  };
+
   // ---------------------------------------------------------------- tokens and handoff
   const showTokenUsers = async (token: string) => {
     if (!project || !clientRef.current) return;
@@ -374,6 +422,38 @@ export function App() {
       api.post<{ locations: { file: string; line: number; selector: string; prop: string }[] }>(`/api/projects/${project.id}/token-usage`, { token }),
     ]);
     setTokenInfo({ token, users: inPage.users, locations: inSource.locations });
+  };
+
+  // ---------------------------------------------------------------- style edits (inspector and drag handles)
+  const levelFor = (prop: string) => {
+    const r = inspection?.styles[prop];
+    return media || !r ? undefined : r.levels.find((l) => l.key === (levelChoice[prop] ?? r.defaultLevel));
+  };
+  const canEditStyle = (prop: string) => {
+    const r = inspection?.styles[prop];
+    return !!(r && r.editable && !unconfirmed && (media || levelFor(prop)));
+  };
+  const commitStyle = (prop: string, v: string) => {
+    if (!selected?.id || !inspection?.styles[prop]) return;
+    const r = inspection.styles[prop];
+    const level = levelFor(prop);
+    return addEdit({ kind: 'style', id: selected.id, property: prop, value: v, media, token: level?.key === 'token' ? level.prop : null, level: level?.key, previewProp: level?.key === 'variant' ? level.prop : undefined, observed: observedRef.current ?? undefined, label: `${prop}${media ? ` @${media}` : ''}${level && level.key !== r.defaultLevel ? ` (${level.key})` : ''} on <${selected.tag}>`, domPath: selected.domPath });
+  };
+
+  // Drag handles: shown on the selected copy only for width and padding where an edit is possible
+  // here, with the same destination the inspector would use. A release becomes an ordinary edit.
+  const GRIP_PROPS = ['width', 'padding'] as const;
+  const gripProps = selected?.kind === 'element' && mode === 'edit' && inspection ? GRIP_PROPS.filter(canEditStyle) : [];
+  const gripKey = selected?.id ? `${selected.id}|${selected.domPath.join('.')}|${gripProps.join(',')}` : '';
+  useEffect(() => {
+    if (selected?.id) clientRef.current?.setGrips(selected.id, selected.domPath, [...gripProps]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gripKey, readyTick]);
+  const resizedRef = useRef<(r: Resized) => void>(() => {});
+  resizedRef.current = (r) => {
+    if (!selected?.id || r.id !== selected.id || r.domPath.join('.') !== selected.domPath.join('.')) return;
+    if (!canEditStyle(r.property)) { setNotice({ kind: 'error', text: `Not changed: ${r.property} can't be changed here. See the inspector for why.` }); return; }
+    void commitStyle(r.property, r.value);
   };
 
   const makeHandoff = async () => {
@@ -464,7 +544,7 @@ export function App() {
         {selected && (
           <div className="inspector">
             <div className="insp-head">
-              <code className="tag">&lt;{selected.tag}&gt;</code>
+              <code className="tag">&lt;{selected.kind === 'component' && inspection ? inspection.tag : selected.tag}&gt;</code>
               {inspection && <span className={`badge badge-${LABEL_CLASS[inspection.label] ?? 'muted'}`}>{inspection.label}</span>}
               {!selected.id && <span className="badge badge-muted">no source mapping</span>}
             </div>
@@ -475,24 +555,37 @@ export function App() {
             {(!inspection || inspection.label === 'shared' || inspection.label === 'read only' || inspection.label === 'needs agent') && (
               <button type="button" onClick={() => setHandoff({ open: true, request: '', markdown: '', busy: false })}>Copy handoff for an agent</button>
             )}
+            {selected.id && inspection && dev.status === 'running' && (
+              <button type="button" onClick={() => setAddComp({ target: { id: selected.id!, label: `<${selected.kind === 'component' ? inspection.tag : selected.tag}>` }, initial: null })}>Add a component here</button>
+            )}
 
             {inspection && (
               <section className="group">
                 <h3>Text</h3>
                 {inspection.text.editable
-                  ? <TextEditor key={`${selected.id}-${editsVersion}-${inspection.text.value}`} initial={(pending.find((e) => e.kind === 'text' && e.id === selected.id) as { text?: string } | undefined)?.text ?? inspection.text.value ?? ''} onCommit={(t) => addEdit({ kind: 'text', id: selected.id!, text: t, label: `Text of <${selected.tag}>`, domPath: selected.domPath })} />
+                  ? <TextEditor key={`${selected.id}-${editsVersion}-${inspection.text.value}`} initial={(pending.find((e) => e.kind === 'text' && e.id === selected.id) as { text?: string } | undefined)?.text ?? inspection.text.value ?? ''} onCommit={(t) => addEdit({ kind: 'text', id: selected.id!, text: t, label: inspection.label === 'component' ? `Text passed to ${inspection.island?.component ?? 'component'}` : `Text of <${selected.tag}>`, domPath: selected.domPath, component: inspection.label === 'component' })} />
                   : <p className="hint">{inspection.text.reason}{inspection.label === 'read only' ? '' : '.'}</p>}
+              </section>
+            )}
+
+            {inspection?.tailwind && (
+              <section className="group">
+                <h3>Tailwind classes <small>({inspection.tailwind.attr}{inspection.tailwind.version ? `, Tailwind ${inspection.tailwind.version}` : ''})</small></h3>
+                {inspection.tailwind.editable
+                  ? <ValueInput key={`${selected.id}-classes-${editsVersion}-${inspection.tailwind.value}`} initial={(pending.find((e) => e.kind === 'classes' && e.id === selected.id) as { value?: string } | undefined)?.value ?? inspection.tailwind.value ?? ''} label="Tailwind classes" onCommit={(v) => addEdit({ kind: 'classes', id: selected.id!, value: v, before: inspection.tailwind!.value ?? '', label: `Classes of ${inspection.label === 'component' ? inspection.island?.component ?? 'component' : `<${selected.tag}>`}`, domPath: selected.domPath })} />
+                  : <p className="hint">{inspection.tailwind.value ?? ''}</p>}
+                <p className="hint">{inspection.tailwind.reason}</p>
               </section>
             )}
 
             {inspection?.island && (
               <section className="group">
-                <h3>Component props <small>({inspection.island.component}, React island)</small></h3>
-                {inspection.island.props.map((p) => (
+                <h3>Component props <small>({inspection.island.component}, {inspection.island.hydrated ? 'React island' : 'rendered on the server'})</small></h3>
+                {inspection.island.props.filter((p) => !(inspection.tailwind?.editable && p.name === inspection.tailwind.attr)).map((p) => (
                   <div className="row" key={p.name}>
                     <span className="prop">{p.name}</span>
                     {p.editable
-                      ? <ValueInput key={`${selected.id}-${p.name}-${editsVersion}-${p.value}`} initial={p.value ?? ''} label={`Prop ${p.name}`} onCommit={(v) => addEdit({ kind: 'prop', id: selected.id!, prop: p.name, value: v, label: `Prop ${p.name} of ${inspection.island!.component}`, domPath: selected.domPath })} />
+                      ? <ValueInput key={`${selected.id}-${p.name}-${editsVersion}-${p.value}`} initial={p.value ?? ''} label={`Prop ${p.name}`} onCommit={(v) => addEdit({ kind: 'prop', id: selected.id!, prop: p.name, value: v, label: `Prop ${p.name} of ${inspection.island!.component}`, domPath: selected.domPath, component: !inspection.island!.hydrated })} />
                       : <span className="hint">{p.kind === 'expression' ? `{${p.value}} (expression: needs agent)` : String(p.value)}</span>}
                   </div>
                 ))}
@@ -516,8 +609,8 @@ export function App() {
                       if (!r) return null;
                       const pendingEdit = pending.find((e) => e.kind === 'style' && e.id === selected.id && e.property === prop && e.media === media) as { value?: string } | undefined;
                       const usesToken = !!r.token && !media;
-                      const level = media ? undefined : r.levels.find((l) => l.key === (levelChoice[prop] ?? r.defaultLevel));
-                      const commit = (v: string) => addEdit({ kind: 'style', id: selected.id!, property: prop, value: v, media, token: level?.key === 'token' ? level.prop : null, level: level?.key, previewProp: level?.key === 'variant' ? level.prop : undefined, observed: observedRef.current ?? undefined, label: `${prop}${media ? ` @${media}` : ''}${level && level.key !== r.defaultLevel ? ` (${level.key})` : ''} on <${selected.tag}>`, domPath: selected.domPath });
+                      const level = levelFor(prop);
+                      const commit = (v: string) => commitStyle(prop, v);
                       return (
                         <div className="prop-block" key={prop}>
                           <div className="row">
@@ -570,7 +663,7 @@ export function App() {
 
       <section className="bottom" aria-label="Changes and output">
         <div className="tabs" role="tablist">
-          {([['changes', `Diff${pending.length ? ` (${pending.length} pending)` : ''}`], ['log', 'Change log'], ['errors', `Browser errors${errors.length ? ` (${errors.length})` : ''}`], ['dev', 'Dev server output']] as [Tab, string][]).map(([k, label]) => (
+          {([['changes', `Diff${pending.length ? ` (${pending.length} pending)` : ''}`], ['log', 'Change log'], ['added', `Added components${insertions.length ? ` (${insertions.filter((i) => i.kind === 'insert' && i.status === 'saved').length})` : ''}`], ['errors', `Browser errors${errors.length ? ` (${errors.length})` : ''}`], ['dev', 'Dev server output']] as [Tab, string][]).map(([k, label]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>
           ))}
           <span className="spacer" />
@@ -641,6 +734,28 @@ export function App() {
               </table>
             )
           )}
+          {tab === 'added' && (
+            <div className="added">
+              {insertCheck && <p className={insertCheck.ok ? 'ok-text' : 'error-text'} role="status">{insertCheck.text}</p>}
+              {insertions.length === 0 ? <p className="hint">No components added yet. Select an element in the preview and choose Add a component here.</p> : (
+                <table className="log">
+                  <thead><tr><th>When</th><th>What</th><th>Page</th><th>Saved?</th><th /></tr></thead>
+                  <tbody>{insertions.map((e) => {
+                    const reverted = insertions.some((x) => x.revertOf === e.id && x.status === 'saved');
+                    return (
+                      <tr key={e.id}>
+                        <td>{new Date(e.time).toLocaleString()}</td>
+                        <td>{e.summary}</td>
+                        <td><code>{e.page}</code></td>
+                        <td><span className={e.status === 'saved' ? 'ok-text' : 'error-text'} title={e.statusDetail}>{e.status === 'saved' ? 'saved' : e.status === 'rolled-back' ? 'not saved' : e.status}</span></td>
+                        <td>{e.kind === 'insert' && e.status === 'saved' && !reverted ? <button type="button" onClick={() => void revertInsertion(e)}>Revert</button> : reverted ? <span className="hint">reverted</span> : null}</td>
+                      </tr>
+                    );
+                  })}</tbody>
+                </table>
+              )}
+            </div>
+          )}
           {tab === 'errors' && (errors.length === 0 ? <p className="hint">No browser errors reported by the preview.</p> : <>{errors.some((e) => e.kind === 'blocked') && <p className="hint">The preview may only load from this computer. Outside requests are blocked on purpose while you edit an isolated copy.</p>}<ul className="mono">{errors.map((e, i) => <li key={i} className={e.kind === 'browser' ? 'error-text' : 'warn-text'}>{e.time} {e.text}</li>)}</ul></>)}
           {tab === 'dev' && (
             <pre className="mono logs">{(dev.command ? `Command: ${dev.command}\n\n` : '') + logs.map((l) => `${l.time.slice(11, 19)} ${l.stream === 'err' ? '!' : ' '} ${l.text}`).join('\n')}</pre>
@@ -649,6 +764,8 @@ export function App() {
       </section>
 
       {adding && <AddProject onClose={() => setAdding(false)} onAdded={async (p) => { await loadProjects(); setProjectId(p.id); setAdding(false); }} canClose={projects.length > 0} />}
+
+      {addComp && project && <AddComponent projectId={project.id} target={addComp.target} initial={addComp.initial} onClose={() => setAddComp(null)} onApplied={onInserted} />}
 
       {handoff.open && (
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="handoff-title">
@@ -702,9 +819,10 @@ function AddProject({ onClose, onAdded, canClose }: { onClose: () => void; onAdd
   const [ack, setAck] = useState(false);
   const [error, setError] = useState('');
   const [name, setName] = useState('');
-  const inspectFolder = async () => {
+  const [mode, setMode] = useState<'folder' | 'link'>('folder');
+  const inspectFolder = async (folder = path) => {
     setError(''); setCheck(null); setAck(false);
-    try { const r = await api.post<typeof check & object>('/api/projects/inspect', { path }); setCheck(r); setName(r.name ?? ''); } catch (e) { setError((e as Error).message); }
+    try { const r = await api.post<typeof check & object>('/api/projects/inspect', { path: folder }); setCheck(r); setName(r.name ?? ''); } catch (e) { setError((e as Error).message); }
   };
   const approve = async () => {
     if (!check?.proposedCommand) return;
@@ -714,12 +832,19 @@ function AddProject({ onClose, onAdded, canClose }: { onClose: () => void; onAdd
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="add-title">
       <div className="modal-body">
         <h2 id="add-title">Add an Astro project</h2>
+        <div className="tabs source-tabs" role="tablist" aria-label="Where the site comes from">
+          <button type="button" role="tab" aria-selected={mode === 'folder'} className={mode === 'folder' ? 'active' : ''} onClick={() => setMode('folder')}>A folder on this computer</button>
+          <button type="button" role="tab" aria-selected={mode === 'link'} className={mode === 'link' ? 'active' : ''} onClick={() => setMode('link')}>A link (GitHub or website)</button>
+        </div>
+        {mode === 'link' && <OpenLink onReady={(root) => { setPath(root); void inspectFolder(root); }} />}
+        {mode === 'folder' && <>
         <p className="hint">Only folders you approve here are readable or writable by Studio. Studio checks the folder, then shows the exact command it would run. Nothing runs until you press Start.</p>
         <label className="stack">Project folder (full path)
           <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="C:\\Users\\you\\Sites\\my-astro-site" />
         </label>
+        </>}
         <div className="row-actions">
-          <button type="button" className="primary" onClick={() => void inspectFolder()} disabled={!path.trim()}>Check folder</button>
+          {mode === 'folder' && <button type="button" className="primary" onClick={() => void inspectFolder()} disabled={!path.trim()}>Check folder</button>}
           {canClose && <button type="button" onClick={onClose}>Cancel</button>}
         </div>
         {error && <p className="error-text" role="alert">{error}</p>}

@@ -9,6 +9,7 @@
     "common-ancestor-path": "BlueOak-1.0.0 (permissive). Astro dependency.",
     "lru-cache": "BlueOak-1.0.0 (permissive). Astro dependency.",
     "sax": "BlueOak-1.0.0 (permissive). Astro (svgo) dependency.",
+    "graceful-fs": "BlueOak-1.0.0 (permissive) from 4.2.12. Fixture only: arrives with @tailwindcss/node 4.3.5 (via enhanced-resolve), added for slice C2's Tailwind page.",
     "mdn-data": "CC0-1.0 (public domain dedication). CSS data used by svgo/css-tree.",
     "tslib": "0BSD (zero-clause BSD, permissive). Astro dependency; also listed in Studio's lockfile as an optional peer."
   }

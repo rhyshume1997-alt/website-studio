@@ -28,6 +28,12 @@ const BLOCK_FILES: [RegExp, string][] = [
 ];
 const ENV_TEMPLATES = /^\.env\.(example|sample|template|dist)$/i;
 
+/** Why a file with this name blocks approval (env file, key, credentials), or null. Used by imports to leave such files out of a new copy. */
+export function secretFileReason(name: string): string | null {
+  if (ENV_TEMPLATES.test(name)) return null;
+  return BLOCK_FILES.find(([re]) => re.test(name))?.[1] ?? null;
+}
+
 const SECRET_PATTERNS: [RegExp, string][] = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'Private key'],
   [/\bAKIA[0-9A-Z]{16}\b/, 'AWS access key'],
@@ -129,7 +135,7 @@ export function scanProject(root: string): SafetyReport {
     const cfg = join(d, '.git', 'config');
     if (existsSync(cfg) && statSync(cfg).isFile()) {
       const m = /\[remote "([^"]+)"\][^[]*url\s*=\s*(\S+)/.exec(readFileSync(cfg, 'utf8'));
-      if (m) add('warn', 'git-remote', join(d, '.git'), null, `${d === root ? 'This folder is' : `This folder is inside ${basename(d)}, which is`} a git repository with remote "${m[1]}". Studio never runs git, but use an isolated copy without remotes so nothing can be pushed by mistake.`);
+      if (m) add('warn', 'git-remote', join(d, '.git'), null, `${d === root ? 'This folder is' : `This folder is inside ${basename(d)}, which is`} a git repository with remote "${m[1]}". Studio never pushes, but use an isolated copy without remotes so nothing can be pushed by mistake.`);
       break;
     }
     const up = dirname(d);

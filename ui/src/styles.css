@@ -112,6 +112,16 @@ pre.logs { margin: 0; white-space: pre-wrap; }
 .stack { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
 .modal-body textarea.mono { width: 100%; }
 .approve pre { white-space: pre-wrap; word-break: break-all; }
+/* Add a component (C3) */
+.modal-body.wide { width: min(1000px, 96vw); }
+.row-fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; border: 0; padding: 0; margin: 0 0 8px; }
+.row-fields .stack { flex: 1 1 240px; margin: 0; }
+.row-fields legend { padding: 0; margin-bottom: 4px; }
+.insert-review h3 { font-size: 14px; margin: 12px 0 6px; text-transform: none; letter-spacing: 0; }
+.insert-review .diff-file { margin-bottom: 10px; }
+pre.code.new-file { max-height: 280px; overflow: auto; white-space: pre; margin: 0; }
+.warn-box { border: 1px solid var(--warn); border-radius: 4px; padding: 6px 10px; margin: 0 0 10px; background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.warn-box ul { margin: 4px 0 0; padding-left: 18px; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
@@ -121,3 +131,14 @@ pre.logs { margin: 0; white-space: pre-wrap; }
 .ack { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0 8px; color: var(--warn); }
 .safety { border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; margin: 8px 0; }
 .safety ul { margin: 4px 0; padding-left: 18px; }
+
+/* Open from a link (D-032) */
+.source-tabs { padding: 0 0 6px; margin-bottom: 10px; }
+.open-link .choice { border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; margin: 8px 0; }
+.open-link .choice p { margin: 0 0 6px; }
+.import-job { border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; margin: 8px 0; }
+.import-job .steps { margin: 4px 0 8px; padding-left: 20px; }
+.import-job .steps small { display: block; color: var(--muted); word-break: break-word; }
+.import-job .step-running { color: var(--accent); }
+.import-job .step-failed { color: var(--err); }
+.import-job .step-skipped { color: var(--muted); }

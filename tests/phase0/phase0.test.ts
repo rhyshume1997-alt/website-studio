@@ -119,7 +119,7 @@ function scanDist(): { files: number; hits: string[] } {
   for (const f of files) {
     if (!/\.(html|js|css|mjs)$/.test(f)) continue;
     const t = readFileSync(f, 'utf8');
-    for (const needle of ['data-ws-id', 'ws-island:', '__WS_CONFIG__', '__wsBridge', 'website-studio', 'ws-studio-overlay']) if (t.includes(needle)) hits.push(`${f.slice(WORK.length + 1)}: ${needle}`);
+    for (const needle of ['data-ws-id', 'ws-island:', 'ws-use:', '__WS_CONFIG__', '__wsBridge', 'website-studio', 'ws-studio-overlay']) if (t.includes(needle)) hits.push(`${f.slice(WORK.length + 1)}: ${needle}`);
   }
   return { files: files.length, hits };
 }
@@ -199,7 +199,7 @@ test('T2 production stays clean: build has zero Studio attributes and no bridge'
   const normalScan = scanDist();
   const wrapperRel = readdirSync(join(DATA, 'run', projectId)).find((f) => f.endsWith('.mjs'))!;
   const viaWrapper = astroBuild(['--config', join('..', 'studio-data', 'run', projectId, wrapperRel), '--outDir', 'dist-wrapper-check']);
-  const wrapperHits = walkFiles(join(WORK, 'dist-wrapper-check')).filter((f) => /\.(html|js)$/.test(f) && /data-ws-id|__WS_CONFIG__|ws-island:/.test(readFileSync(f, 'utf8')));
+  const wrapperHits = walkFiles(join(WORK, 'dist-wrapper-check')).filter((f) => /\.(html|js)$/.test(f) && /data-ws-id|__WS_CONFIG__|ws-island:|ws-use:/.test(readFileSync(f, 'utf8')));
   record('T2', 'Production stays clean', { command: normal.command, exit: normal.code, distFiles: normalScan.files, hits: normalScan.hits, wrapperBuildExit: viaWrapper.code, wrapperBuildHits: wrapperHits }, () => {
     assert.equal(normal.code, 0, normal.out.slice(-2000));
     assert.equal(normalScan.hits.length, 0);
@@ -216,7 +216,7 @@ test('T3 select the heading: file, line, tag h1, label "editable text"', async (
   const { inspection } = await ok<{ inspection: any }>('POST', `/api/projects/${projectId}/inspect`, { id: sel.id });
   record('T3', 'Select the heading', { selectedId: sel.id, file: inspection.file, line: inspection.line, tag: inspection.tag, label: inspection.label }, () => {
     assert.equal(inspection.file, 'src/pages/index.astro');
-    assert.equal(inspection.line, 16);
+    assert.equal(inspection.line, 17);
     assert.equal(inspection.tag, 'h1');
     assert.equal(inspection.label, 'editable text');
   });
@@ -593,7 +593,8 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
     return !['127.0.0.1', 'localhost'].includes(host);
   });
   const isRepo = existsSync(join(WORK, '.git'));
-  // Static check: Studio's source never runs git and only spawns node (dev server) or taskkill.
+  // Static check: Studio's source only spawns node (dev server, and npm's CLI for C3 package installs), taskkill,
+  // and git in importer.ts (D-032) for exactly two commands: a shallow clone into a new folder, and removing that copy's remote.
   const srcFiles = walkFiles(join(REPO, 'src')).filter((f) => /\.(ts|mjs|js)$/.test(f));
   const spawners = srcFiles.filter((f) => /child_process/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1).replace(/\\/g, '/')); // same answer on Windows
   const gitUse = srcFiles.filter((f) => /spawn\(\s*['"]git|exec\w*\(\s*['"]git|['"]push['"]/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1).replace(/\\/g, '/'));
@@ -603,7 +604,17 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
     assert.equal(svcNet, '');
     assert.equal(buildNet, '');
     assert.equal(isRepo, false);
-    assert.deepEqual(spawners, ['src/service/devserver.ts']);
-    assert.deepEqual(gitUse, []);
+    // packages.ts (C3, D-031) runs npm only: the Node that runs Studio with npm's own CLI file, no shell.
+    assert.deepEqual(spawners, ['src/service/devserver.ts', 'src/service/importer.ts', 'src/service/packages.ts']);
+    const pkgSrc = readFileSync(join(REPO, 'src/service/packages.ts'), 'utf8');
+    assert.deepEqual(pkgSrc.match(/\bspawn\(.*$/gm), ["spawn(process.execPath, [cli, ...args], { cwd: root, env: npmEnv(), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });"]);
+    assert.match(pkgSrc, /join\(dir, 'node_modules', 'npm', 'bin', 'npm-cli\.js'\)/);
+    // importer.ts (D-032) runs git with no shell for a clone and "remote remove origin" only; nothing in src/ pushes.
+    assert.deepEqual(gitUse, ['src/service/importer.ts']);
+    const impSrc = readFileSync(join(REPO, 'src/service/importer.ts'), 'utf8');
+    assert.deepEqual(impSrc.match(/\bspawn\(.*$/gm), ["spawn('git', args, { cwd, env: gitEnv(), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });"]);
+    assert.deepEqual(impSrc.match(/runGit\(|tools\.git\(/g), ['runGit(', 'runGit(', 'tools.git(', 'tools.git(']);
+    assert.match(impSrc, /export const REMOVE_REMOTE_ARGS = \['remote', 'remove', 'origin'\];/);
+    assert.doesNotMatch(impSrc, /['"](push|fetch|pull|config|submodule|reset|checkout)['"]/);
   });
 });

@@ -19,11 +19,15 @@ test('agent access: own key in agent-access.json, kept to the import folder, act
   const work = join(dir, 'StudioWork');
   const copy = join(work, 'site');
   const owners = join(dir, 'owner-site');
+  const placed = join(work, 'placed-by-hand');
   mkdirSync(copy, { recursive: true });
   mkdirSync(owners, { recursive: true });
+  mkdirSync(placed, { recursive: true });
   const dataDir = join(dir, 'data');
   mkdirSync(dataDir);
-  writeFileSync(join(dataDir, 'projects.json'), JSON.stringify({ projects: [record('ownersite01', owners), record('agentcopy01', copy)] }));
+  writeFileSync(join(dataDir, 'projects.json'), JSON.stringify({ projects: [record('ownersite01', owners), record('agentcopy01', copy), record('handplaced1', placed)] }));
+  // Only folders Studio made by importing count as copies, not anything else put in StudioWork.
+  writeFileSync(join(dataDir, 'import-copies.json'), JSON.stringify({ copies: [copy] }));
 
   const studio = await startStudio({ port: 0, dataDir, uiDir: join(dir, 'no-ui'), agents: true, imports: { parent: work } });
   try {
@@ -45,10 +49,11 @@ test('agent access: own key in agent-access.json, kept to the import folder, act
 
     // The project list and per-project routes: agents only see and use copies in the import folder.
     const ids = (r: { data: Record<string, unknown> }) => (r.data.projects as { id: string }[]).map((p) => p.id).sort();
-    assert.deepEqual(ids(await call(studio.token, 'GET', '/api/projects')), ['agentcopy01', 'ownersite01']);
+    assert.deepEqual(ids(await call(studio.token, 'GET', '/api/projects')), ['agentcopy01', 'handplaced1', 'ownersite01']);
     assert.deepEqual(ids(await call(agentKey, 'GET', '/api/projects')), ['agentcopy01']);
     assert.equal((await call(agentKey, 'GET', '/api/projects/ownersite01/dev')).status, 403);
     assert.equal((await call(agentKey, 'GET', '/api/projects/agentcopy01/dev')).status, 200);
+    assert.equal((await call(agentKey, 'GET', '/api/projects/handplaced1/dev')).status, 403, 'a folder placed in StudioWork by hand is not a copy');
     assert.equal((await call(studio.token, 'GET', '/api/projects/ownersite01/dev')).status, 200);
 
     // Checking or approving a folder outside the import folder is refused before anything is read.
@@ -60,11 +65,26 @@ test('agent access: own key in agent-access.json, kept to the import folder, act
     assert.equal((await call(agentKey, 'POST', '/api/projects/inspect', { path: work }, csrf)).data.code, 'agent_scope', 'not the import folder itself');
     assert.notEqual((await call(agentKey, 'POST', '/api/projects/inspect', { path: copy }, csrf)).data.code, 'agent_scope', 'a copy inside it is fine');
 
-    // Agent changes are logged; the keys never are.
+    // Deny by default: routes outside the agent list are refused, including reading the log and changing Studio's own data.
+    for (const [method, path, body] of [['GET', '/api/security-log'], ['GET', '/api/prompts'], ['GET', '/api/adapters'], ['POST', '/api/imports/link', { site: 'https://example.com', repo: null }], ['POST', '/api/prompts/import', { name: 'x', text: 'y' }], ['POST', '/api/projects/agentcopy01/handoff', {}]] as [string, string, unknown?][]) {
+      const r = await call(agentKey, method, path, body, method === 'POST' ? csrf : undefined);
+      assert.equal(r.status, 403, `${method} ${path}`);
+      assert.equal(r.data.code, 'agent_not_allowed', `${method} ${path}`);
+    }
+    assert.equal((await call(studio.token, 'GET', '/api/security-log')).status, 200, 'the owner still can');
+    // An agent's emergency stop works, and only for its own copies (nothing is running here).
+    assert.deepEqual((await call(agentKey, 'POST', '/api/stop', {}, csrf)).data.stopped, []);
+
+    // Agent changes are logged before and after; the keys never are.
+    const bad = await call(agentKey, 'POST', '/api/projects/agentcopy01/propose', {}, csrf);
+    assert.ok(bad.status >= 400, 'a malformed change is refused');
     assert.equal((await call(agentKey, 'POST', '/api/imports/resolve', { link: 'https://github.com/acme/site' }, csrf)).status, 200);
     const log = readFileSync(join(studio.dataDir, 'security.jsonl'), 'utf8');
     assert.match(log, /"event":"agent-access-on"/);
+    assert.match(log, /"event":"agent-request","detail":\{"path":"\/api\/imports\/resolve"\}/);
     assert.match(log, /"event":"agent-action","detail":\{"path":"\/api\/imports\/resolve"\}/);
+    assert.match(log, /"event":"agent-request-failed","detail":\{"path":"\/api\/projects\/agentcopy01\/propose"/);
+    assert.match(log, /"event":"agent-not-allowed"/);
     assert.match(log, /"event":"agent-scope-refused"/);
     assert.ok(!log.includes(agentKey) && !log.includes(studio.token), 'no keys in the log');
   } finally {

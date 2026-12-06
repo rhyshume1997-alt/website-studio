@@ -359,13 +359,16 @@ Phase 1 is closed as an experimental release. Its editor and safety protections 
 - Off unless Studio is started with `--agents` (`npm start -- --agents`, or a launcher made with `npm run desktop-shortcut -- --agents`).
 - With `--agents`, Studio makes a second session key at each start, separate from the owner's, and writes `{ url, workFolder, startedAt, pid }` to `agent-access.json` in its data folder. The file is removed when Studio stops, and a stale one is removed at start.
 - An agent opens that address in a browser and uses the normal interface: open a site from a link, approve the folder, start the preview, edit, review the diff and approve. The interface shows an "Agent session" banner.
-- With the agent key, the service refuses (403 `agent_scope`) any project route for a project outside the import folder, and checking or approving any folder outside it (or the import folder itself). The project list only shows copies inside it. Imports are allowed, because they only ever create new copies there.
-- Every POST an agent makes is logged to `security.jsonl` as `agent-action` with its path, and refusals as `agent-scope-refused`. Keys are redacted from logs as before.
+- **Copies only.** A copy is a folder Studio itself made by importing, recorded in `import-copies.json` in the data folder when the import finishes. A folder merely placed inside StudioWork does not count. With the agent key, the service refuses (403 `agent_scope`) any project route for a project that is not a copy, and checking or approving any folder that is not inside one. The project list only shows copies.
+- **Deny by default.** Agents may only use the routes on a fixed list: the session, the project list, checking and approving, imports, the preview and its logs, proposing, applying, discarding and reverting changes and insertions, and the emergency stop. Anything else (the security log, prompts, adapters, handoff, the sandbox, linking a site to a repository) is refused with 403 `agent_not_allowed`, and new routes stay owner-only until they are added to the list.
+- **Agent imports never use the owner's GitHub sign-in.** Agent clones run with the credential helper cleared, so agents can only copy public repositories.
+- **Emergency stop.** An agent's stop only stops dev servers of copies, never the owner's other projects.
+- **Logging.** Every agent POST is logged to `security.jsonl` before it runs (`agent-request`) and again after (`agent-action`, or `agent-request-failed` with the error code). Refusals are logged as `agent-scope-refused` or `agent-not-allowed`. Keys are redacted from logs as before.
 - Several agents can share one Studio: dev servers already run per project, each on its own port.
 
 **Security reasoning:**
 - A separate key means the owner's key never has to be handed to an agent, and the service knows which requests came from an agent.
-- The boundary is the place copies are made. Everything there was made by Studio from a link, without its push link or secret files, so an agent's mistakes stay in a throwaway copy.
+- The boundary is the copies Studio made, not the folder they sit in. Everything there was made by Studio from a link, without its push link or secret files, so an agent's mistakes stay in a throwaway copy.
 - The key is on disk while Studio runs. Anything running as the owner's user account can read it, but such a program can already read and change the owner's files directly, so this adds little. On Windows the data folder sits in the owner's profile, which other accounts cannot read by default; on macOS and Linux the file is created with mode 600.
 - Approvals still go through every existing check: re-parse before proposing, impact, base-hash checks, check after reload.
 
@@ -376,7 +379,8 @@ Phase 1 is closed as an experimental release. Its editor and safety protections 
 
 **Trade-offs:**
 - One agent key per Studio start, shared by every agent using that Studio. The log records agent actions, not which agent.
-- An agent can stop dev servers with the emergency stop, including the owner's.
 - An agent can install packages into a copy (C3) when it approves them, like the owner.
+- **Open: running imported code.** An agent can import any public repository and start its dev server. That runs the repository's own code (its Astro config and plugins) with the owner's account permissions, outside any sandbox. Studio's network guard covers the preview browser, not the dev server process. This was the top finding of the external review (6 Dec 2026) and needs an owner decision: approve each agent import before it runs, limit agents to a list of sources, or accept and document it.
+- **Open, from the same review:** a removed secret file can still be in the copy's `.git` history; the import's own git, npm and Playwright network use is not covered by the network guard; the preview's private-address check happens after the connection; folder reservation is in memory only and checks are not atomic against a program changing folders at the same time.
 
-**Approval:** decided by the owner in chat on 6 Dec 2026 ("Agents approve"). Awaiting independent review.
+**Approval:** decided by the owner in chat on 6 Dec 2026 ("Agents approve"). Reviewed by ChatGPT and Grok on 6 Dec 2026 (PR 17). The route list, copy record, anonymous agent clones, scoped stop and logging before and after came from that review. The open items above remain.

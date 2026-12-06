@@ -98,14 +98,30 @@ export async function startStudio(opts: StudioOptions) {
     tools: { ...realImportTools, ...opts.imports?.tools },
     // Copies never go inside Studio's data or its own code (tests choose a folder under test-artifacts/).
     forbidden: opts.imports?.parent ? [dataDir] : [dataDir, resolve(opts.uiDir, '..', '..')],
+    onCopyReady: (folder) => { const list = loadCopies(); if (!list.includes(folder)) writeFileSync(copiesFile, JSON.stringify({ copies: [...list, folder] }, null, 2)); },
   });
-  /** Agents (D-033) only work on copies inside the import folder, never on the owner's other projects. */
+  /** Agents (D-033) only work on copies Studio itself made from a link (recorded here when an import
+   * finishes) inside the import folder, never on the owner's other projects or anything else placed there. */
+  const copiesFile = join(dataDir, 'import-copies.json');
+  const loadCopies = (): string[] => { try { return JSON.parse(readFileSync(copiesFile, 'utf8')).copies ?? []; } catch { return []; } };
   const inAgentScope = (root: string): boolean => {
     let parent: string;
     try { parent = canonicalRoot(importer.parent); } catch { return false; }
-    return root !== parent && isInside(parent, root);
+    if (root === parent || !isInside(parent, root)) return false;
+    return loadCopies().some((c) => isInside(parent, c) && (root === c || isInside(c, root)));
   };
-  const agentScopeError = () => new HttpError(403, 'agent_scope', `Agents can only work on copies in ${importer.parent}. Open the site from a link first.`);
+  const agentScopeError = () => new HttpError(403, 'agent_scope', `Agents can only work on copies Studio made in ${importer.parent}. Open the site from a link first.`);
+  /** Deny by default: the only routes an agent key may use (D-033). Anything else is refused with 403 agent_not_allowed. */
+  const ID = '[A-Za-z0-9_-]{1,64}';
+  const AGENT_ROUTES: [string, RegExp][] = [
+    ['GET', /^\/api\/session$/], ['GET', /^\/api\/projects$/], ['POST', /^\/api\/projects\/(inspect|approve)$/],
+    ['GET', /^\/api\/imports\/settings$/], ['POST', /^\/api\/imports\/(resolve|start)$/],
+    ['GET', new RegExp(`^/api/imports/${ID}$`)], ['POST', new RegExp(`^/api/imports/${ID}/choose$`)],
+    ['GET', new RegExp(`^/api/projects/${ID}/(pages|safety|dev|dev/logs|blocked-requests|changes|insertions)$`)],
+    ['POST', new RegExp(`^/api/projects/${ID}/(dev/start|dev/stop|inspect|token-usage|propose|impact|insert/plan|proposals/${ID}/(apply|discard)|changes/${ID}/(verification|revert)|insertions/${ID}/(apply|discard|revert))$`)],
+    ['POST', /^\/api\/security-event$/], ['POST', /^\/api\/stop$/],
+  ];
+  const agentMay = (method: string, path: string) => AGENT_ROUTES.some(([m, re]) => m === method && re.test(path));
   const linkOpts = { allowFileRepos: !!opts.imports?.allowLocalSources, allowLoopbackSites: !!opts.imports?.allowLocalSources };
   const readLink = (v: unknown) => { try { return parseLink(str(v, 'link', 2000), linkOpts); } catch (e) { throw new HttpError(400, 'bad_link', (e as Error).message); } };
 
@@ -244,7 +260,7 @@ export async function startStudio(opts: StudioOptions) {
     security('service', 'site-linked', { host: site.host, repo: repo.label });
     return { host: site.host, linkedRepo: str(body.repo, 'repo', 2000).trim() };
   });
-  route('POST', '/api/imports/start', ({ body }) => {
+  route('POST', '/api/imports/start', ({ body, who }) => {
     const src = readLink(body.link);
     const mode = body.mode === 'rebuild' ? 'rebuild' : 'repo';
     try {
@@ -254,7 +270,7 @@ export async function startStudio(opts: StudioOptions) {
         const maxPages = Number(body.maxPages ?? 10);
         if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 30) throw new HttpError(400, 'bad_input', 'Pages must be a whole number from 1 to 30');
         const job = importer.startWebsite(src, maxPages);
-        security('service', 'import-started', { kind: 'website', host: src.host, maxPages, folder: job.folder });
+        security('service', 'import-started', { kind: 'website', host: src.host, maxPages, folder: job.folder, by: who });
         return { job };
       }
       let repo = src;
@@ -264,8 +280,8 @@ export async function startStudio(opts: StudioOptions) {
         repo = readLink(linked);
       }
       if (repo.kind !== 'repo') throw new HttpError(400, 'bad_link', 'Not a repository link');
-      const job = importer.startRepo(repo);
-      security('service', 'import-started', { kind: 'repo', repo: repo.label, branch: repo.branch, folder: job.folder });
+      const job = importer.startRepo(repo, { anonymous: who === 'agent' });
+      security('service', 'import-started', { kind: 'repo', repo: repo.label, branch: repo.branch, folder: job.folder, by: who });
       return { job };
     } catch (e) {
       if (e instanceof HttpError) throw e;
@@ -467,9 +483,11 @@ export async function startStudio(opts: StudioOptions) {
   route('GET', '/api/sandbox', () => SANDBOX_STATUS);
   route('POST', '/api/import/preview', () => { throw new HttpError(503, 'sandbox_unavailable', SANDBOX_STATUS.reason); });
 
-  route('POST', '/api/stop', async () => {
+  route('POST', '/api/stop', async ({ who }) => {
     const stopped: string[] = [];
-    for (const [id, d] of devServers) { if (d.status !== 'stopped') { await d.stop(); stopped.push(id); } }
+    // An agent's emergency stop only reaches the copies it may use, never the owner's other dev servers.
+    const mine = (id: string) => { if (who === 'owner') return true; const p = loadProjects().find((x) => x.id === id); return !!p && inAgentScope(p.root); };
+    for (const [id, d] of devServers) { if (d.status !== 'stopped' && mine(id)) { await d.stop(); stopped.push(id); } }
     security('service', 'emergency-stop', { stopped });
     return { stopped };
   });
@@ -539,6 +557,10 @@ export async function startStudio(opts: StudioOptions) {
         if (typeof c !== 'string' || !safeEqual(c, csrf)) { security('service', 'bad-csrf', { path: url.pathname }); throw new HttpError(403, 'csrf', 'Missing or wrong CSRF token'); }
         body = await readJson(req);
       } else if (req.method !== 'GET') throw new HttpError(405, 'method', 'Method not allowed');
+      if (who === 'agent' && !agentMay(req.method ?? '', url.pathname)) {
+        security('agent', 'agent-not-allowed', { method: req.method, path: url.pathname });
+        throw new HttpError(403, 'agent_not_allowed', 'Agents cannot use this part of Studio');
+      }
       for (const r of routes) {
         if (r.method !== req.method) continue;
         const m = r.re.exec(url.pathname);
@@ -553,9 +575,15 @@ export async function startStudio(opts: StudioOptions) {
             if (root && !inAgentScope(root)) { security('agent', 'agent-scope-refused', { path: url.pathname }); throw agentScopeError(); }
           }
         }
-        const result = await r.handler({ req, body, params: m.slice(1), url, who });
-        // Every change an agent makes or approves is in the security log (D-033).
-        if (who === 'agent' && req.method === 'POST') security('agent', 'agent-action', { path: url.pathname });
+        // Every agent POST is logged before it runs and again with its outcome (D-033).
+        const logAgent = who === 'agent' && req.method === 'POST';
+        if (logAgent) security('agent', 'agent-request', { path: url.pathname });
+        let result: unknown;
+        try { result = await r.handler({ req, body, params: m.slice(1), url, who }); } catch (e) {
+          if (logAgent) security('agent', 'agent-request-failed', { path: url.pathname, code: e instanceof HttpError ? e.code : 'error' });
+          throw e;
+        }
+        if (logAgent) security('agent', 'agent-action', { path: url.pathname });
         send(res, 200, result);
         return;
       }

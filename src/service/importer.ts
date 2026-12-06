@@ -53,8 +53,10 @@ function runGit(args: string[], cwd: string, timeoutMs = 300_000): Promise<{ cod
 }
 
 /** The only clone Studio runs. `allowFile` is the test seam for local repositories. */
-export function cloneArgs(src: RepoSource, dest: string, allowFile = false): string[] {
+export function cloneArgs(src: RepoSource, dest: string, allowFile = false, anonymous = false): string[] {
   return [
+    // Anonymous (agent imports, D-033): no credential helper, so only public repositories can be copied.
+    ...(anonymous ? ['-c', 'credential.helper='] : []),
     '-c', 'core.symlinks=false', '-c', 'core.longpaths=true', '-c', 'advice.detachedHead=false',
     '-c', 'protocol.ext.allow=never', '-c', `protocol.file.allow=${allowFile ? 'always' : 'never'}`,
     'clone', '--depth', '1', '--single-branch', '--no-tags', ...(src.branch ? ['--branch', src.branch] : []), '--', src.cloneUrl, dest,
@@ -89,7 +91,11 @@ export interface ImportJob {
   finished: string | null;
 }
 
-export interface ImportSettings { parent: string; allowFileRepos: boolean; allowLoopbackSites: boolean; tools: ImportTools; date?: () => string; forbidden: string[] }
+export interface ImportSettings {
+  parent: string; allowFileRepos: boolean; allowLoopbackSites: boolean; tools: ImportTools; date?: () => string; forbidden: string[];
+  /** Called with the copy's folder when an import finishes, so the service can record which folders Studio made (D-033). */
+  onCopyReady?: (folder: string) => void;
+}
 
 export class Importer {
   readonly jobs = new Map<string, ImportJob>();
@@ -139,7 +145,7 @@ export class Importer {
   private readonly reserved = new Set<string>();
   private reserve(folder: string): string { this.reserved.add(folder); return folder; }
 
-  startRepo(link: RepoSource): ImportJob {
+  startRepo(link: RepoSource, opts: { anonymous?: boolean } = {}): ImportJob {
     let src = link;
     const parent = this.parentFolder();
     const dest = this.reserve(freeFolder(parent, src.repoName, this.reserved));
@@ -153,7 +159,7 @@ export class Importer {
           let r = { code: 1, stdout: '', stderr: '' };
           for (const [i, split] of splits.entries()) {
             src = { ...link, ...split };
-            r = await this.s.tools.git(cloneArgs(src, dest, this.s.allowFileRepos), parent);
+            r = await this.s.tools.git(cloneArgs(src, dest, this.s.allowFileRepos, !!opts.anonymous), parent);
             if (r.code === 0 || i === splits.length - 1 || !isMissingBranch(r.stderr + r.stdout)) break;
             if (existsSync(dest)) rmSync(dest, { recursive: true, force: true, maxRetries: 3 });
           }
@@ -164,7 +170,7 @@ export class Importer {
           if (r.code !== 0) {
             const why = (r.stderr || r.stdout).split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' ');
             throw new Error(/not found|could not read Username|Authentication failed|terminal prompts disabled/i.test(why)
-              ? `GitHub refused the copy. If the repository is private, sign in to GitHub with git on this computer first (for example by cloning it once yourself), then try again. git said: ${why.slice(0, 200)}`
+              ? opts.anonymous ? `GitHub refused the copy. Agents can only copy public repositories, without your GitHub sign-in. git said: ${why.slice(0, 200)}` : `GitHub refused the copy. If the repository is private, sign in to GitHub with git on this computer first (for example by cloning it once yourself), then try again. git said: ${why.slice(0, 200)}`
               : `git could not copy the repository: ${why.slice(0, 300)}`);
           }
         });
@@ -224,6 +230,7 @@ export class Importer {
     });
     job.root = resolveDir(dest, app);
     job.status = 'done';
+    this.s.onCopyReady?.(canonicalRoot(dest));
     job.finished = new Date().toISOString();
   }
 
@@ -272,6 +279,7 @@ export class Importer {
         });
         job.root = canonicalRoot(dest);
         job.status = 'done';
+        this.s.onCopyReady?.(job.root);
         job.finished = new Date().toISOString();
       } catch (e) { cancelled = true; this.fail(job, e, created ? dest : null); }
     })();

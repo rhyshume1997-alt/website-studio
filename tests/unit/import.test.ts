@@ -219,6 +219,13 @@ test('Importer (repo): clone, remove the remote, leave out secrets, install, rea
   assert.match(done.notes.join(' '), /\.env/);
 });
 
+test('cloneArgs: agent imports clear the credential helper, so only public repositories can be copied', () => {
+  const src = parseLink('https://github.com/acme/site') as never;
+  const anon = cloneArgs(src, 'D', false, true);
+  assert.deepEqual(anon.slice(0, 2), ['-c', 'credential.helper=']);
+  assert.ok(!cloneArgs(src, 'D').includes('credential.helper='));
+});
+
 test('branchSplits and isMissingBranch: a branch name with a slash in a /tree/ link', () => {
   const link = parseLink('https://github.com/acme/site/tree/feature/new-look/apps/web') as { branch: string; subdir: string };
   assert.deepEqual(branchSplits(link), [

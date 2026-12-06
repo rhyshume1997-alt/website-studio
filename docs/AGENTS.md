@@ -6,7 +6,7 @@ Studio can let AI agents open sites, edit them and approve their own changes, bu
 
 1. Start Studio with agent access: `npm start -- --agents`, or make a launcher that does it with `npm run desktop-shortcut -- --agents`.
 2. Studio prints where the agent key is: `agent-access.json` in its data folder (`.studio-data` in the Studio folder by default).
-3. Every change an agent makes is in `security.jsonl` in the same folder (`agent-action` lines).
+3. Every change an agent makes is in `security.jsonl` in the same folder (`agent-request` before, `agent-action` after).
 
 Agents can't touch your other projects. Close Studio to end agent access: the key file is removed and the key stops working.
 
@@ -26,6 +26,9 @@ Several agents can work at once, each on its own copy: each copy's preview runs 
 
 ## Limits
 
-- Agents can only work inside the `workFolder` named in `agent-access.json`.
+- Agents can only work on copies Studio made by importing into the `workFolder` named in `agent-access.json`. A folder put there by hand doesn't count.
+- Agents can only copy public GitHub repositories: agent imports never use the owner's GitHub sign-in.
+- Some parts of Studio are owner-only: the security log, prompts, adapters, handoff and the sandbox.
+- Starting a copy's dev server runs that site's own code on the owner's computer. Only open repositories you would run yourself.
 - Nothing is pushed or deployed. Copies have no push link.
 - The owner decides what happens to a copy afterwards.

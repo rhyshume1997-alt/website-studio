@@ -4,7 +4,8 @@
 //   2. a live website (served on 127.0.0.1 by this test): rebuilt as an Astro project, approved,
 //      started, shown with its stylesheet, image and literal braces, then a text edit is approved
 //      and verified;
-//   3. an AI agent with its own key (D-033) edits the rebuilt copy and approves the change itself.
+//   3. an AI agent with its own key (D-033) copies a repository not on the owner's list; it waits
+//      until the owner allows it, then the agent edits it and approves the change itself.
 // Test seams: local sources are allowed, copies go under test-artifacts/, and "npm install" copies
 // the fixture's node_modules (no registry access). git and Chromium run for real.
 //
@@ -235,29 +236,58 @@ test('a website can be linked to its repository once, and Studio remembers it', 
   assert.deepEqual(consoleProblems.filter((p) => !/Content Security Policy|ERR_BLOCKED|favicon/i.test(p)), []);
 });
 
-test('an agent with its own key edits a copy in StudioWork and approves the change itself', async () => {
+test('an agent copies a repository not on the owner\'s list; it waits until the owner allows it, then the agent edits and approves', async () => {
   const access = JSON.parse(readFileSync(join(studio.dataDir, 'agent-access.json'), 'utf8')) as { url: string; workFolder: string };
   assert.equal(access.workFolder, WORK);
-  const copy = join(WORK, '127.0.0.1-rebuilt');
-  const list = await (await fetch(`${studio.origin}/api/projects`, { headers: { Authorization: `Bearer ${studio.token}` } })).json() as { projects: { id: string; root: string }[] };
-  const id = list.projects.find((p) => p.root === copy)!.id;
-
   const agent = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  agent.on('console', (m) => { if (m.type() === 'error') consoleProblems.push(`agent: ${m.text()}`); });
   try {
     await agent.goto(access.url);
     await agent.waitForFunction(() => !location.hash.includes('token='));
     const banner = await agent.locator('.agent-banner').textContent();
     evidence.agentBanner = banner;
     assert.match(banner ?? '', /Agent session: works only on copies in/);
-    await agent.getByLabel('Project').selectOption(id);
+    // The owner's copies are not the agent's: it starts with none and the Add project dialog open.
+    assert.equal(await agent.getByRole('button', { name: 'Agents' }).count(), 0, 'agents do not get the Agents settings');
+
+    // The website is linked to the test repository (previous test), which is not on the owner's list.
+    await agent.getByRole('tab', { name: 'A link (GitHub or website)' }).click();
+    await agent.getByLabel('Link', { exact: true }).fill(siteUrl);
+    await agent.getByRole('button', { name: 'Check link' }).click();
+    await agent.getByRole('button', { name: 'Copy this repository and set up' }).click();
+    await agent.waitForSelector('.import-job .ok-text, .import-job .error-text', { timeout: 120_000 });
+    const notes = (await agent.locator('.import-job .hint').allTextContents()).join(' ');
+    evidence.agentImportNotes = notes;
+    assert.match(notes, /is not on the owner's list of sources/);
+    const copy = (await agent.locator('.import-job code').first().textContent())!.trim();
+    assert.ok(copy.startsWith(WORK) && copy !== join(WORK, 'source-repo'), `a new copy, not the owner's: ${copy}`);
+    assert.equal(git(['remote'], copy).trim(), '', 'no remote');
+    await agent.waitForSelector('.approve pre');
+    await agent.getByRole('button', { name: 'Approve this folder and command' }).click();
+    const refused = await agent.locator('.modal .error-text[role="alert"]').textContent();
+    evidence.agentRefused = refused;
+    assert.match(refused ?? '', /cannot run until the owner allows it/);
+
+    // The owner allows it in the Agents panel.
+    await page.getByRole('button', { name: 'Agents' }).click();
+    await page.getByRole('dialog', { name: 'Agents' }).waitFor();
+    const row = page.locator('.agent-copy', { hasText: copy });
+    assert.match((await row.textContent()) ?? '', /Waiting for you/);
+    await page.screenshot({ path: join(RUN, '04-owner-agents-panel.png') });
+    await row.getByRole('button', { name: 'Allow its code to run' }).click();
+    await row.getByText('Agents can use and run it').waitFor();
+    await page.getByRole('button', { name: 'Close' }).click();
+
+    // Now the agent approves, starts the preview, edits and approves its own change.
+    await agent.getByRole('button', { name: 'Approve this folder and command' }).click();
     await agent.getByRole('button', { name: 'Start dev server' }).first().click();
     await agent.waitForSelector('.status-running', { timeout: 90_000 });
     const frame = agent.frameLocator('iframe[title="Live site preview"]');
-    await frame.locator('p.lede').waitFor();
+    await frame.locator('h1').waitFor();
     const before = readFileSync(join(copy, 'src/pages/index.astro'), 'utf8');
-    await frame.locator('p.lede').click();
-    await agent.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<p>');
-    await agent.getByLabel('Text', { exact: true }).fill('Fresh bread every morning.');
+    await frame.locator('h1').click();
+    await agent.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<h1>');
+    await agent.getByLabel('Text', { exact: true }).fill('Welcome, from an agent');
     await agent.getByLabel('Text', { exact: true }).press('Enter');
     await agent.getByRole('button', { name: 'Review diff' }).click();
     await agent.waitForSelector('.diff-file');
@@ -268,14 +298,27 @@ test('an agent with its own key edits a copy in StudioWork and approves the chan
     const checks = await agent.locator('.verify li').allTextContents();
     evidence.agentEditChecks = checks;
     assert.ok(checks.length > 0 && checks.every((c) => c.startsWith('Verified')), checks.join(' | '));
-    assert.equal(readFileSync(join(copy, 'src/pages/index.astro'), 'utf8'), before.replace('Bread and buns baked each morning.', 'Fresh bread every morning.'));
-    const log = readFileSync(join(studio.dataDir, 'security.jsonl'), 'utf8');
-    const applied = log.split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l) as { event: string; detail: { path?: string } | null })
-      .filter((e) => e.event === 'agent-action' && e.detail?.path?.startsWith(`/api/projects/${id}/proposals/`) && e.detail.path.endsWith('/apply'));
+    assert.equal(readFileSync(join(copy, 'src/pages/index.astro'), 'utf8'), before.replace('Welcome to the fixture café', 'Welcome, from an agent'));
+    const id = ((await (await fetch(`${studio.origin}/api/projects`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()) as { projects: { id: string; root: string }[] }).projects.find((p) => p.root === copy)!.id;
+    const log = readFileSync(join(studio.dataDir, 'security.jsonl'), 'utf8').split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l) as { event: string; detail: { path?: string; rid?: string } | null });
+    const applied = log.filter((e) => e.event === 'agent-action' && e.detail?.path?.startsWith(`/api/projects/${id}/proposals/`) && e.detail.path.endsWith('/apply'));
     assert.equal(applied.length, 1, 'the agent\'s approval is in the security log');
-    await agent.screenshot({ path: join(RUN, '04-agent-edited.png') });
+    assert.ok(log.some((e) => e.event === 'agent-request' && e.detail?.rid === applied[0].detail?.rid), 'logged before it ran, under the same number');
+    assert.ok(log.some((e) => e.event === 'agent-needs-owner'), 'the refusal is logged');
+    assert.ok(log.some((e) => e.event === 'agent-copy-allowed'), 'and the owner allowing it');
+    await agent.screenshot({ path: join(RUN, '05-agent-edited.png') });
     await agent.getByRole('button', { name: 'Stop dev server' }).click();
     await agent.waitForSelector('.status-stopped', { timeout: 15_000 });
+
+    // A site an agent rebuilds from its live pages is Studio's own code, so it may run straight away.
+    const call = async (key: string, method: string, path: string, body?: unknown) => (await fetch(`${studio.origin}${path}`, { method, headers: { Authorization: `Bearer ${key}`, 'X-WS-CSRF': studio.csrf, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })).json() as Promise<Record<string, unknown>>;
+    const agentKey = access.url.split('#token=')[1];
+    const job = (await call(agentKey, 'POST', '/api/imports/start', { link: siteUrl, mode: 'rebuild', maxPages: 1, confirmOwnership: true })).job as { id: string; folder: string };
+    for (let i = 0; i < 600; i++) { const j = (await call(agentKey, 'GET', `/api/imports/${job.id}`)).job as { status: string; error: string | null }; if (j.status !== 'running') { assert.equal(j.status, 'done', j.error ?? ''); break; } await new Promise((r) => setTimeout(r, 200)); }
+    const copies = (await call(studio.token, 'GET', '/api/agent-access')).copies as { path: string; by: string; kind: string; agents: string }[];
+    evidence.agentCopies = copies;
+    assert.deepEqual(copies.filter((c) => c.by === 'agent').map((c) => [c.path, c.kind, c.agents]), [[copy, 'repo', 'yes'], [job.folder, 'website', 'yes']]);
+    assert.ok(copies.filter((c) => c.by === 'owner').every((c) => c.agents === 'no'), 'the owner\'s imports stay the owner\'s');
   } finally {
     await agent.close();
   }

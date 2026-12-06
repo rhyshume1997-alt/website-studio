@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os';
 import { parseLink, isPrivateHost, filesToLeaveOut, findAstroApps, installFolder, SiteLinks, freeFolder, LinkRefused, branchSplits, isMissingBranch } from '../../src/core/site-link.ts';
 import { routeFor, assetPath, rewriteCssUrls, processCss, resolveMarkers, buildAstroSite, astroString, type CapturedPage } from '../../src/core/rebuild.ts';
 import { indexAstro } from '../../src/core/astro-source.ts';
-import { Importer, cloneArgs, REMOVE_REMOTE_ARGS, type ImportTools, type ImportJob } from '../../src/service/importer.ts';
+import { Importer, cloneArgs, realImportTools, REMOVE_REMOTE_ARGS, type ImportTools, type ImportJob } from '../../src/service/importer.ts';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 // Real, long path: Windows runners give a short 8.3 temp path (RUNNER~1), which Studio expands.
 const tmp = () => realpathSync.native(mkdtempSync(join(tmpdir(), 'ws-import-')));
@@ -224,6 +226,41 @@ test('cloneArgs: agent imports clear the credential helper, so only public repos
   const anon = cloneArgs(src, 'D', false, true);
   assert.deepEqual(anon.slice(0, 2), ['-c', 'credential.helper=']);
   assert.ok(!cloneArgs(src, 'D').includes('credential.helper='));
+});
+
+test('agent clones run git without the owner\'s settings: a URL rewrite in the owner\'s home applies to the owner\'s clone only (real git)', async () => {
+  const dir = tmp();
+  const who = ['-c', 'user.name=Studio test', '-c', 'user.email=test@example.invalid'];
+  const repo = (name: string) => {
+    const r = join(dir, name);
+    mkdirSync(r);
+    for (const args of [['init', '-q', '-b', 'main'], ...[['add', '-A'], ['commit', '-q', '-m', name]].map((a) => [...who, ...a])]) {
+      if (args[0] === 'add' || args.includes('add')) writeFileSync(join(r, 'which.txt'), name);
+      const out = spawnSync('git', args, { cwd: r, encoding: 'utf8' });
+      assert.equal(out.status, 0, out.stderr);
+    }
+    return pathToFileURL(r).href;
+  };
+  const a = repo('repo-a');
+  const b = repo('repo-b');
+  // The owner's git settings send repo-a to repo-b, as a credential helper or rewrite would apply to the owner's sign-in.
+  const home = join(dir, 'home');
+  mkdirSync(home);
+  writeFileSync(join(home, '.gitconfig'), `[url "${b}"]\n\tinsteadOf = ${a}\n`);
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  try {
+    const src = { kind: 'repo', cloneUrl: a, label: 'test/a', repoName: 'a', branch: null, subdir: null } as const;
+    const owner = await realImportTools.git(cloneArgs(src, join(dir, 'owner-copy'), true, false), dir);
+    const agent = await realImportTools.git(cloneArgs(src, join(dir, 'agent-copy'), true, true), dir, { isolated: true });
+    assert.equal(owner.code, 0, owner.stderr);
+    assert.equal(agent.code, 0, agent.stderr);
+    assert.equal(readFileSync(join(dir, 'owner-copy', 'which.txt'), 'utf8'), 'repo-b', 'the owner\'s settings apply to the owner\'s clone');
+    assert.equal(readFileSync(join(dir, 'agent-copy', 'which.txt'), 'utf8'), 'repo-a', 'but not to an agent\'s');
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
 });
 
 test('branchSplits and isMissingBranch: a branch name with a slash in a /tree/ link', () => {

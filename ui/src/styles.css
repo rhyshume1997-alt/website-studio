@@ -142,3 +142,9 @@ pre.code.new-file { max-height: 280px; overflow: auto; white-space: pre; margin:
 .import-job .step-running { color: var(--accent); }
 .import-job .step-failed { color: var(--err); }
 .import-job .step-skipped { color: var(--muted); }
+
+/* Agents panel (D-033) */
+.agents-panel section { margin: 12px 0; }
+.agents-panel textarea { width: 100%; }
+.agent-copy { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.agent-copy-waiting { border-left: 3px solid var(--warn); padding-left: 8px; }

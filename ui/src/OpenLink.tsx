@@ -16,7 +16,7 @@ interface Job {
 
 const MARK: Record<Job['steps'][number]['state'], string> = { waiting: '·', running: '…', done: '✓', failed: '✗', skipped: '–' };
 
-export function OpenLink({ onReady }: { onReady: (root: string) => void }) {
+export function OpenLink({ onReady, agent = false }: { onReady: (root: string) => void; agent?: boolean }) {
   const [link, setLink] = useState('');
   const [resolved, setResolved] = useState<Resolved | null>(null);
   const [parent, setParent] = useState('');
@@ -85,7 +85,7 @@ export function OpenLink({ onReady }: { onReady: (root: string) => void }) {
         <div className="approve">
           <p>GitHub repository <code>{src.label}</code>{src.branch ? <> on branch <code>{src.branch}</code></> : ''}{src.subdir ? <>, site in <code>{src.subdir}</code></> : ''}.</p>
           <ul>
-            <li>Copies the latest version only, with git and your normal GitHub sign-in.</li>
+            <li>{agent ? "Copies the latest version only, without the owner's GitHub sign-in, so only public repositories work." : 'Copies the latest version only, with git and your normal GitHub sign-in.'}</li>
             <li>Removes the push link, so nothing can be pushed from the copy by mistake.</li>
             <li>Leaves out <code>.env</code> files, keys, credential files and deployment links.</li>
             <li>Installs packages with <code>--ignore-scripts</code>: package scripts never run.</li>
@@ -105,7 +105,7 @@ export function OpenLink({ onReady }: { onReady: (root: string) => void }) {
                 <button type="button" onClick={() => void linkRepo(null)}>Forget this link</button>
               </div>
             </div>
-          ) : (
+          ) : agent ? null : (
             <div className="choice">
               <p><strong>Is it built from a GitHub repository?</strong> Studio edits the real code, so this is the best option. Studio remembers it for next time.</p>
               <label className="stack">Repository link

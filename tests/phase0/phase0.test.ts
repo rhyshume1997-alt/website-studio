@@ -613,7 +613,7 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
     // importer.ts (D-032) runs git with no shell for a clone and "remote remove origin" only; nothing in src/ pushes.
     assert.deepEqual(gitUse, ['src/service/importer.ts']);
     const impSrc = readFileSync(join(REPO, 'src/service/importer.ts'), 'utf8');
-    assert.deepEqual(impSrc.match(/\bspawn\(.*$/gm), ["spawn('git', args, { cwd, env: gitEnv(), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });"]);
+    assert.deepEqual(impSrc.match(/\bspawn\(.*$/gm), ["spawn('git', args, { cwd, env: gitEnv(isolated), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });"]);
     assert.deepEqual(impSrc.match(/runGit\(|tools\.git\(/g), ['runGit(', 'runGit(', 'tools.git(', 'tools.git(']);
     assert.match(impSrc, /export const REMOVE_REMOTE_ARGS = \['remote', 'remove', 'origin'\];/);
     assert.doesNotMatch(impSrc, /['"](push|fetch|pull|config|submodule|reset|checkout)['"]/);

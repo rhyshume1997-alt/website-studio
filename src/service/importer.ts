@@ -9,10 +9,13 @@
 // these two commands:
 //   git -c ... clone --depth 1 --single-branch --no-tags [--branch <b>] -- <https://github.com/o/r.git> <new folder>
 //   git remote remove origin                       (in the new folder)
-// It is not started under the network guard, so it can reach GitHub, and it uses the owner's normal
-// git sign-in for private repositories. It never pushes, fetches again, or touches another folder.
+// It is not started under the network guard, so it can reach GitHub. For the owner's imports it uses
+// the owner's normal git sign-in for private repositories. Agent imports (D-033) run git with an
+// empty home folder and no system or global git settings, so no sign-in, credential helper or URL
+// rewrite of the owner's applies. It never pushes, fetches again, or touches another folder.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { cleanEnv } from './devserver.ts';
@@ -24,24 +27,42 @@ import { buildAstroSite } from '../core/rebuild.ts';
 import { indexAstro } from '../core/astro-source.ts';
 
 export interface ImportTools {
-  git(args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }>;
+  /** `isolated`: run without the owner's git settings or sign-in (agent imports, D-033). */
+  git(args: string[], cwd: string, opts?: { isolated?: boolean }): Promise<{ code: number; stdout: string; stderr: string }>;
   install(folder: string, command: 'ci' | 'install'): Promise<void>;
   capture(opts: CaptureOptions): Promise<CaptureResult>;
 }
 
 const GIT_ENV_KEEP = ['ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'CommonProgramFiles', 'USERNAME', 'USER', 'LOGNAME', 'HOMEDRIVE', 'HOMEPATH', 'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'SSH_AUTH_SOCK'];
 
-export function gitEnv(): Record<string, string> {
+let emptyHome: string | null = null;
+/** An empty folder with an empty .gitconfig, used as home by isolated git runs. */
+function isolatedHome(): string {
+  if (!emptyHome || !existsSync(join(emptyHome, '.gitconfig'))) {
+    emptyHome = mkdtempSync(join(tmpdir(), 'ws-git-'));
+    writeFileSync(join(emptyHome, '.gitconfig'), '');
+  }
+  return emptyHome;
+}
+
+export function gitEnv(isolated = false): Record<string, string> {
   const env = cleanEnv('');
   delete env.WS_NETGUARD_LOG;
   delete env.WS_NETGUARD_MODE;
   for (const k of GIT_ENV_KEEP) if (process.env[k] !== undefined) env[k] = process.env[k]!;
+  if (isolated) {
+    // No system or global git settings and an empty home folder: no credential helper, stored
+    // sign-in, URL rewrite or extra header of the owner's can apply. Only public repositories work.
+    const home = isolatedHome();
+    for (const k of ['HOMEDRIVE', 'HOMEPATH', 'SSH_AUTH_SOCK', 'APPDATA', 'LOCALAPPDATA']) delete env[k];
+    Object.assign(env, { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(home, '.gitconfig'), GIT_ASKPASS: '', SSH_ASKPASS: '' });
+  }
   return { ...env, GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '0' };
 }
 
-function runGit(args: string[], cwd: string, timeoutMs = 300_000): Promise<{ code: number; stdout: string; stderr: string }> {
+function runGit(args: string[], cwd: string, isolated: boolean, timeoutMs = 300_000): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn('git', args, { cwd, env: gitEnv(), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('git', args, { cwd, env: gitEnv(isolated), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d) => { if (stdout.length < 200_000) stdout += d; });
@@ -65,7 +86,7 @@ export function cloneArgs(src: RepoSource, dest: string, allowFile = false, anon
 export const REMOVE_REMOTE_ARGS = ['remote', 'remove', 'origin'];
 
 export const realImportTools: ImportTools = {
-  git: (args, cwd) => runGit(args, cwd),
+  git: (args, cwd, opts) => runGit(args, cwd, !!opts?.isolated),
   async install(folder, command) {
     const r = await runNpm(folder, [command, '--ignore-scripts', '--no-audit', '--no-fund'], 900_000);
     if (r.code !== 0) throw new Error(`npm ${command} failed: ${(r.stderr || r.stdout).split('\n').filter((l) => l.trim()).slice(-3).join(' ').slice(0, 400)}`);
@@ -80,6 +101,8 @@ export interface ImportJob {
   label: string;
   folder: string;
   status: 'running' | 'needs-choice' | 'done' | 'failed';
+  /** Who started it. Agents only see their own imports (D-033). */
+  by: 'owner' | 'agent';
   steps: { name: string; state: StepState; detail: string }[];
   /** Astro apps found, when there is more than one and the owner must choose. */
   choices: string[];
@@ -93,20 +116,24 @@ export interface ImportJob {
 
 export interface ImportSettings {
   parent: string; allowFileRepos: boolean; allowLoopbackSites: boolean; tools: ImportTools; date?: () => string; forbidden: string[];
-  /** Called with the copy's folder when an import finishes, so the service can record which folders Studio made (D-033). */
-  onCopyReady?: (folder: string) => void;
+  /** Called with the copy's folder when an import finishes, so the service can record which folders Studio made
+   * and who may use them (D-033). A returned note is shown with the import. */
+  onCopyReady?: (folder: string, info: CopyInfo) => string | void;
 }
+
+/** What an import made: who started it and where it came from (owner/repo, or the rebuilt site's host). */
+export interface CopyInfo { by: 'owner' | 'agent'; kind: 'repo' | 'website'; source: string }
 
 export class Importer {
   readonly jobs = new Map<string, ImportJob>();
   private readonly s: ImportSettings;
-  private readonly pendingInstall = new Map<string, { copy: string }>();
+  private readonly pendingInstall = new Map<string, { copy: string; source: string }>();
   constructor(settings: ImportSettings) { this.s = settings; }
   /** Where new copies go. */
   get parent(): string { return this.s.parent; }
 
-  private newJob(kind: ImportJob['kind'], label: string, folder: string, steps: string[]): ImportJob {
-    const job: ImportJob = { id: randomBytes(9).toString('base64url'), kind, label, folder, status: 'running', steps: steps.map((name) => ({ name, state: 'waiting', detail: '' })), choices: [], root: null, notes: [], error: null, started: new Date().toISOString(), finished: null };
+  private newJob(kind: ImportJob['kind'], label: string, folder: string, steps: string[], by: ImportJob['by']): ImportJob {
+    const job: ImportJob = { id: randomBytes(9).toString('base64url'), kind, label, folder, status: 'running', by, steps: steps.map((name) => ({ name, state: 'waiting', detail: '' })), choices: [], root: null, notes: [], error: null, started: new Date().toISOString(), finished: null };
     this.jobs.set(job.id, job);
     return job;
   }
@@ -145,11 +172,13 @@ export class Importer {
   private readonly reserved = new Set<string>();
   private reserve(folder: string): string { this.reserved.add(folder); return folder; }
 
-  startRepo(link: RepoSource, opts: { anonymous?: boolean } = {}): ImportJob {
+  startRepo(link: RepoSource, opts: { by?: 'owner' | 'agent' } = {}): ImportJob {
     let src = link;
+    const by = opts.by ?? 'owner';
+    const isolated = by === 'agent';
     const parent = this.parentFolder();
     const dest = this.reserve(freeFolder(parent, src.repoName, this.reserved));
-    const job = this.newJob('repo', src.label + (src.branch ? ` (${src.branch})` : ''), dest, ['Copy the repository (latest version only)', 'Remove the push link', 'Leave out secret files', 'Find the Astro site', 'Install packages (scripts never run)']);
+    const job = this.newJob('repo', src.label + (src.branch ? ` (${src.branch})` : ''), dest, ['Copy the repository (latest version only)', 'Remove the push link', 'Leave out secret files', 'Find the Astro site', 'Install packages (scripts never run)'], by);
     void (async () => {
       try {
         await this.step(job, 0, async (say) => {
@@ -159,7 +188,7 @@ export class Importer {
           let r = { code: 1, stdout: '', stderr: '' };
           for (const [i, split] of splits.entries()) {
             src = { ...link, ...split };
-            r = await this.s.tools.git(cloneArgs(src, dest, this.s.allowFileRepos, !!opts.anonymous), parent);
+            r = await this.s.tools.git(cloneArgs(src, dest, this.s.allowFileRepos, isolated), parent, { isolated });
             if (r.code === 0 || i === splits.length - 1 || !isMissingBranch(r.stderr + r.stdout)) break;
             if (existsSync(dest)) rmSync(dest, { recursive: true, force: true, maxRetries: 3 });
           }
@@ -170,12 +199,12 @@ export class Importer {
           if (r.code !== 0) {
             const why = (r.stderr || r.stdout).split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' ');
             throw new Error(/not found|could not read Username|Authentication failed|terminal prompts disabled/i.test(why)
-              ? opts.anonymous ? `GitHub refused the copy. Agents can only copy public repositories, without your GitHub sign-in. git said: ${why.slice(0, 200)}` : `GitHub refused the copy. If the repository is private, sign in to GitHub with git on this computer first (for example by cloning it once yourself), then try again. git said: ${why.slice(0, 200)}`
+              ? isolated ? `GitHub refused the copy. Agents can only copy public repositories, without your GitHub sign-in. git said: ${why.slice(0, 200)}` : `GitHub refused the copy. If the repository is private, sign in to GitHub with git on this computer first (for example by cloning it once yourself), then try again. git said: ${why.slice(0, 200)}`
               : `git could not copy the repository: ${why.slice(0, 300)}`);
           }
         });
         await this.step(job, 1, async (say) => {
-          const r = await this.s.tools.git(REMOVE_REMOTE_ARGS, dest);
+          const r = await this.s.tools.git(REMOVE_REMOTE_ARGS, dest, { isolated });
           if (r.code !== 0) throw new Error(`git could not remove the push link: ${(r.stderr || r.stdout).trim().slice(0, 200)}`);
           say('This copy has no remote, so nothing can be pushed from it by mistake.');
         });
@@ -199,10 +228,10 @@ export class Importer {
         if (apps.length > 1) {
           job.status = 'needs-choice';
           job.choices = apps;
-          this.pendingInstall.set(job.id, { copy: dest });
+          this.pendingInstall.set(job.id, { copy: dest, source: src.label });
           return;
         }
-        await this.finishRepo(job, dest, apps[0]);
+        await this.finishRepo(job, dest, apps[0], src.label);
       } catch (e) { this.fail(job, e, dest); }
     })();
     return job;
@@ -217,11 +246,11 @@ export class Importer {
     this.pendingInstall.delete(jobId);
     job.status = 'running';
     job.steps[3].detail = app || 'the top folder';
-    void this.finishRepo(job, pending.copy, app).catch((e) => this.fail(job, e, pending.copy));
+    void this.finishRepo(job, pending.copy, app, pending.source).catch((e) => this.fail(job, e, pending.copy));
     return job;
   }
 
-  private async finishRepo(job: ImportJob, dest: string, app: string) {
+  private async finishRepo(job: ImportJob, dest: string, app: string, source: string) {
     await this.step(job, 4, async (say) => {
       const where = installFolder(dest, app);
       say(`npm ${where.command} --ignore-scripts in ${where.rel || 'the top folder'}`);
@@ -229,15 +258,16 @@ export class Importer {
       await this.s.tools.install(resolveDir(dest, where.rel), where.command);
     });
     job.root = resolveDir(dest, app);
+    const note = this.s.onCopyReady?.(canonicalRoot(dest), { by: job.by, kind: 'repo', source });
+    if (note) job.notes.push(note);
     job.status = 'done';
-    this.s.onCopyReady?.(canonicalRoot(dest));
     job.finished = new Date().toISOString();
   }
 
-  startWebsite(src: WebsiteSource, maxPages: number): ImportJob {
+  startWebsite(src: WebsiteSource, maxPages: number, by: ImportJob['by'] = 'owner'): ImportJob {
     const parent = this.parentFolder();
     const dest = this.reserve(freeFolder(parent, `${src.host.replace(/^www\./, '')}-rebuilt`, this.reserved));
-    const job = this.newJob('website', src.url, dest, ['Read the live pages', 'Rebuild them as an Astro project', 'Check every page parses', 'Write the new project', 'Install Astro (scripts never run)']);
+    const job = this.newJob('website', src.url, dest, ['Read the live pages', 'Rebuild them as an Astro project', 'Check every page parses', 'Write the new project', 'Install Astro (scripts never run)'], by);
     let cancelled = false;
     void (async () => {
       let created = false;
@@ -278,8 +308,9 @@ export class Importer {
           await this.s.tools.install(dest, 'install');
         });
         job.root = canonicalRoot(dest);
+        const note = this.s.onCopyReady?.(job.root, { by, kind: 'website', source: src.host });
+        if (note) job.notes.push(note);
         job.status = 'done';
-        this.s.onCopyReady?.(job.root);
         job.finished = new Date().toISOString();
       } catch (e) { cancelled = true; this.fail(job, e, created ? dest : null); }
     })();

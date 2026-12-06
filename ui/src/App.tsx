@@ -8,6 +8,7 @@ import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type
 import { EditSession, type TempEdit } from './edit-session.ts';
 import { AddComponent, type InsertionEntry, type InsertionReview } from './AddComponent.tsx';
 import { OpenLink } from './OpenLink.tsx';
+import { AgentsPanel } from './AgentsPanel.tsx';
 import type { Inspection, ResolvedProp, EditLevel } from '../../src/core/styles.ts';
 import type { Impact } from '../../src/core/impact.ts';
 
@@ -79,6 +80,9 @@ export function App() {
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   /** Set when an AI agent signed in with the agent key (D-033): it can only work on copies in this folder. */
   const [agentFolder, setAgentFolder] = useState<string | null>(null);
+  /** The owner's view when agent access is on: the Agents button and panel. */
+  const [agentsOn, setAgentsOn] = useState(false);
+  const [agentsPanel, setAgentsPanel] = useState(false);
   const [verify, setVerify] = useState<VerifyResult[] | null>(null);
   const [changes, setChanges] = useState<ChangeView[]>([]);
   const [errors, setErrors] = useState<{ time: string; text: string; kind: 'browser' | 'security' | 'blocked' }[]>([]);
@@ -117,6 +121,7 @@ export function App() {
       if (problem) { setReady(problem); return; }
       const s = await session();
       if (s.role === 'agent') setAgentFolder(s.workFolder ?? '');
+      else setAgentsOn(s.agents);
       const list = await loadProjects();
       if (list.length) setProjectId(list[0].id); else setAdding(true);
       setReady('ok');
@@ -493,6 +498,7 @@ export function App() {
           ? <button type="button" onClick={stopDev} disabled={devBusy}>Stop dev server</button>
           : <button type="button" className="primary" onClick={startDev} disabled={devBusy} title={project.approvedCommand}>Start dev server</button>)}
         <span className="spacer" />
+        {agentsOn && <button type="button" onClick={() => setAgentsPanel(true)}>Agents</button>}
         <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Switch light or dark theme">{theme === 'dark' ? 'Light' : 'Dark'}</button>
         <button type="button" className="danger" onClick={emergencyStop} title="Stops every dev server Studio started">Emergency stop</button>
       </header>
@@ -769,7 +775,8 @@ export function App() {
         </div>
       </section>
 
-      {adding && <AddProject onClose={() => setAdding(false)} onAdded={async (p) => { await loadProjects(); setProjectId(p.id); setAdding(false); }} canClose={projects.length > 0} />}
+      {adding && <AddProject agent={agentFolder !== null} onClose={() => setAdding(false)} onAdded={async (p) => { await loadProjects(); setProjectId(p.id); setAdding(false); }} canClose={projects.length > 0} />}
+      {agentsPanel && <AgentsPanel onClose={() => setAgentsPanel(false)} />}
 
       {addComp && project && <AddComponent projectId={project.id} target={addComp.target} initial={addComp.initial} onClose={() => setAddComp(null)} onApplied={onInserted} />}
 
@@ -819,7 +826,7 @@ function TextEditor({ initial, onCommit }: { initial: string; onCommit: (v: stri
   return <textarea className="value" rows={2} value={v} aria-label="Text" onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); } if (e.key === 'Escape') setV(initial); }} />;
 }
 
-function AddProject({ onClose, onAdded, canClose }: { onClose: () => void; onAdded: (p: Project) => void; canClose: boolean }) {
+function AddProject({ onClose, onAdded, canClose, agent }: { onClose: () => void; onAdded: (p: Project) => void; canClose: boolean; agent: boolean }) {
   const [path, setPath] = useState('');
   const [check, setCheck] = useState<null | { ok: boolean; root: string; reason?: string; name?: string; astroVersion?: string; proposedCommand?: string; notes?: string[]; safety?: { findings: { severity: string; kind: string; file: string; line: number | null; detail: string }[]; blocking: number; warnings: number; scannedFiles: number; warningsHash: string; limits: string } }>(null);
   const [ack, setAck] = useState(false);
@@ -842,7 +849,7 @@ function AddProject({ onClose, onAdded, canClose }: { onClose: () => void; onAdd
           <button type="button" role="tab" aria-selected={mode === 'folder'} className={mode === 'folder' ? 'active' : ''} onClick={() => setMode('folder')}>A folder on this computer</button>
           <button type="button" role="tab" aria-selected={mode === 'link'} className={mode === 'link' ? 'active' : ''} onClick={() => setMode('link')}>A link (GitHub or website)</button>
         </div>
-        {mode === 'link' && <OpenLink onReady={(root) => { setPath(root); void inspectFolder(root); }} />}
+        {mode === 'link' && <OpenLink agent={agent} onReady={(root) => { setPath(root); void inspectFolder(root); }} />}
         {mode === 'folder' && <>
         <p className="hint">Only folders you approve here are readable or writable by Studio. Studio checks the folder, then shows the exact command it would run. Nothing runs until you press Start.</p>
         <label className="stack">Project folder (full path)

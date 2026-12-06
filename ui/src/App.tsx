@@ -3,6 +3,7 @@
 // and see it verified in the browser after reload. Only panels that work are shown.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, session, signIn, ApiError } from './api.ts';
+import { projectLabel } from './project-label.ts';
 import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules, type Resized } from './preview-client.ts';
 import { EditSession, type TempEdit } from './edit-session.ts';
 import { AddComponent, type InsertionEntry, type InsertionReview } from './AddComponent.tsx';
@@ -483,7 +484,7 @@ export function App() {
         <strong className="brand">Website Studio</strong>
         <label className="field-inline">Project
           <select value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="Project">
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {projects.map((p) => <option key={p.id} value={p.id}>{projectLabel(p, projects)}</option>)}
           </select>
         </label>
         <button type="button" onClick={() => setAdding(true)}>Add project</button>

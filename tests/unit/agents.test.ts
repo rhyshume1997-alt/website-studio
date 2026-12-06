@@ -97,3 +97,14 @@ test('launcher with --agents', () => {
   assert.doesNotMatch(plain.content, /--agents/);
   assert.match(launcherFor({ platform: 'linux', node: '/usr/bin/node', repoRoot: '/opt/studio', agents: true }).content, /--app --agents/);
 });
+
+test('project names: copies with the same name show their folder in the list', async () => {
+  const { projectLabel } = await import('../../ui/src/project-label.ts');
+  const a = { id: 'a', name: 'astro-basic', root: 'C:/Users/x/StudioWork/website-studio-2/fixtures/astro-basic' };
+  const b = { id: 'b', name: 'astro-basic', root: '/home/x/StudioWork/website-studio-3/fixtures/astro-basic' };
+  const c = { id: 'c', name: 'Bakery', root: '/home/x/StudioWork/bakery' };
+  assert.equal(projectLabel(a, [a, b, c]), 'astro-basic (website-studio-2/fixtures/astro-basic)');
+  assert.equal(projectLabel(b, [a, b, c]), 'astro-basic (website-studio-3/fixtures/astro-basic)');
+  assert.equal(projectLabel(c, [a, b, c]), 'Bakery');
+  assert.equal(projectLabel(a, [a]), 'astro-basic');
+});

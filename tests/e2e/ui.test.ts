@@ -27,6 +27,27 @@ let page: Page;
 const consoleProblems: string[] = [];
 const evidence: Record<string, unknown> = {};
 
+/**
+ * When a style check fails, says where the CSS went stale: the sheets in the preview, the
+ * server-rendered page, and each sheet's module as the dev server serves it now.
+ */
+async function cssDiagnosis(needle: string): Promise<string> {
+  try {
+    const frame = await (await page.locator('iframe[title="Live site preview"]').elementHandle())?.contentFrame();
+    if (!frame) return 'no preview frame';
+    const url = new URL(frame.url());
+    const sheets = await frame.evaluate((n) => [...document.querySelectorAll('style')].map((s) => ({ id: (s.getAttribute('data-vite-dev-id') ?? '').replace(/^.*\/src\//, 'src/'), has: (s.textContent ?? '').includes(n) })), needle);
+    const html = await (await fetch(url.origin + url.pathname)).text();
+    const modules: Record<string, boolean> = {};
+    for (const m of html.matchAll(/(?:src|href)="([^"]*(?:\.css|type=style)[^"]*)"/g)) {
+      const u = m[1].replace(/&amp;/g, '&');
+      modules[u.replace(/^.*\/src\//, 'src/')] = (await (await fetch(url.origin + u)).text()).includes(needle);
+    }
+    const devLog = [...studio.devServers.values()].flatMap((d) => d.logs).slice(-40).map((l) => `${l.time.slice(11, 23)} ${l.text.replace(/^.*[\\/]astro-basic/, '').slice(0, 160)}`);
+    return JSON.stringify({ needle, page: url.pathname, sheetsInPreview: sheets, serverHtmlHas: html.includes(needle), modulesNow: modules, devLog }, null, 1);
+  } catch (e) { return `diagnosis failed: ${(e as Error).message}`; }
+}
+
 before(async () => {
   mkdirSync(RUN, { recursive: true });
   cpSync(FIX, WORK, { recursive: true, filter: (s) => !/^[\\/](dist|\.astro)([\\/]|$)/.test(s.slice(FIX.length)) });
@@ -283,7 +304,7 @@ test('loop copies: a variant edit is previewed and verified on the copy that was
   await page.waitForSelector('.verify li', { timeout: 60_000 });
   const checks = await page.locator('.verify li').allTextContents();
   evidence.loopChecks = checks;
-  assert.ok(checks.length > 0 && checks.every((c) => c.startsWith('Verified')), checks.join('\n'));
+  if (!(checks.length > 0 && checks.every((c) => c.startsWith('Verified')))) assert.fail(`${checks.join('\n')}\n${await cssDiagnosis('#a7f3d0')}`);
   assert.equal(await bg(0), firstBefore, 'the other copy keeps its colour');
   assert.equal(await bg(1), 'rgb(167, 243, 208)');
   assert.ok(readFileSync(pageFile, 'utf8').includes('--chip-bg: #a7f3d0;'));
@@ -390,7 +411,7 @@ test('drag handles: drag the bottom edge for padding and the right edge for widt
   await page.waitForSelector('.verify li', { timeout: 60_000 });
   const checks = await page.locator('.verify li').allTextContents();
   evidence.dragChecks = checks;
-  assert.ok(checks.length >= 2 && checks.every((c) => c.startsWith('Verified')), checks.join('\n'));
+  if (!(checks.length >= 2 && checks.every((c) => c.startsWith('Verified')))) assert.fail(`${checks.join('\n')}\n${await cssDiagnosis('24px 32px')}`);
   const final = await frame.locator('a.btn').evaluate((el) => ({ padding: getComputedStyle(el).padding, width: el.getBoundingClientRect().width }));
   assert.equal(final.padding, '24px 32px');
   assert.ok(Math.abs(final.width - afterWidth) <= 1);
@@ -454,6 +475,7 @@ test('Tailwind classes (C2): swap utilities on an element and on a component usa
     after = await readStyles();
   }
   evidence.tailwindAfterReload = after;
+  if (after.link.padLeft !== '32px') assert.fail(`px-8 not styled: ${JSON.stringify(after)}\n${await cssDiagnosis('.px-8')}`);
   assert.deepEqual(after.link, { radius: '0px', padLeft: '32px' });
   assert.equal(after.badgePadLeft, '12px');
   await page.screenshot({ path: join(RUN, '10-tailwind.png') });

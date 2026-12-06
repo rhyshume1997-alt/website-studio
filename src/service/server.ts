@@ -114,7 +114,15 @@ export async function startStudio(opts: StudioOptions) {
   const copiesFile = join(dataDir, 'import-copies.json');
   const loadCopies = (): CopyRecord[] => { try { return (JSON.parse(readFileSync(copiesFile, 'utf8')).copies ?? []).filter((c: unknown) => !!c && typeof (c as CopyRecord).path === 'string' && typeof (c as CopyRecord).id === 'string'); } catch { return []; } };
   const saveCopies = (list: CopyRecord[]) => writeFileSync(copiesFile, JSON.stringify({ copies: list }, null, 2));
-  const folderId = (p: string): string => { try { const s = statSync(p, { bigint: true }); return s.isDirectory() ? `${s.dev}:${s.ino}` : ''; } catch { return ''; } };
+  // A folder's identity: device, file number and creation time. The file number alone is not enough, because
+  // Linux gives a new folder the number of one just deleted. Records made before the creation time was added
+  // (two parts) are compared on device and file number.
+  const folderId = (p: string): string => { try { const s = statSync(p, { bigint: true }); return s.isDirectory() ? `${s.dev}:${s.ino}:${s.birthtimeNs}` : ''; } catch { return ''; } };
+  const sameFolder = (id: string | undefined, p: string): boolean => {
+    const now = folderId(p);
+    if (!id || !now) return false;
+    return id.split(':').length === 2 ? now.split(':').slice(0, 2).join(':') === id : now === id;
+  };
   // The owner's list of sources whose code agents may run without asking: "owner" or "owner/repo" on GitHub.
   const sourcesFile = join(dataDir, 'agent-sources.json');
   const loadSources = (): string[] => { try { return (JSON.parse(readFileSync(sourcesFile, 'utf8')).sources ?? []).filter((s: unknown) => typeof s === 'string'); } catch { return []; } };
@@ -136,7 +144,7 @@ export async function startStudio(opts: StudioOptions) {
   /** The real install folder for a copy, if the copy is still the folder Studio made (same identity, inside the
    * import folder) and the install folder, with links resolved, is inside it. Null otherwise. */
   function installDirOf(c: CopyRecord, dir: string): string | null {
-    if (!c.id || folderId(c.path) !== c.id) return null;
+    if (!sameFolder(c.id, c.path)) return null;
     let parent: string; let real: string; let copy: string;
     try { parent = canonicalRoot(importer.parent); copy = canonicalRoot(c.path); real = canonicalRoot(dir); } catch { return null; }
     if (copy !== c.path || !isInside(parent, copy)) return null;
@@ -156,7 +164,7 @@ export async function startStudio(opts: StudioOptions) {
     let parent: string;
     try { parent = canonicalRoot(importer.parent); } catch { return null; }
     if (root === parent || !isInside(parent, root)) return null;
-    return loadCopies().find((c) => c.agents !== 'no' && isInside(parent, c.path) && (root === c.path || isInside(c.path, root)) && !!c.id && folderId(c.path) === c.id) ?? null;
+    return loadCopies().find((c) => c.agents !== 'no' && isInside(parent, c.path) && (root === c.path || isInside(c.path, root)) && sameFolder(c.id, c.path)) ?? null;
   };
   const inAgentScope = (root: string): boolean => !!agentCopy(root);
   const agentScopeError = () => new HttpError(403, 'agent_scope', `Agents can only work on copies they made from a link in ${importer.parent}, or copies the owner shared. Open the site from a link first.`);
@@ -555,7 +563,7 @@ export async function startStudio(opts: StudioOptions) {
   // Agent access settings (D-033), owner only: these routes are not on the agent list.
   route('GET', '/api/agent-access', () => ({
     on: !!agentToken, workFolder: importer.parent, sources: loadSources(),
-    copies: loadCopies().map((c) => ({ path: c.path, by: c.by, kind: c.kind, source: c.source, made: c.made, agents: c.agents, allowedBy: c.allowedBy ?? null, packagesWaiting: !!c.install, installing: !!c.installing, installError: c.installError ?? null, present: folderId(c.path) === c.id })),
+    copies: loadCopies().map((c) => ({ path: c.path, by: c.by, kind: c.kind, source: c.source, made: c.made, agents: c.agents, allowedBy: c.allowedBy ?? null, packagesWaiting: !!c.install, installing: !!c.installing, installError: c.installError ?? null, present: sameFolder(c.id, c.path) })),
   }));
   route('POST', '/api/agent-access/sources', async ({ body }) => {
     if (!Array.isArray(body.sources) || body.sources.length > 100) throw new HttpError(400, 'bad_input', 'sources must be a list of up to 100 entries');
@@ -583,7 +591,7 @@ export async function startStudio(opts: StudioOptions) {
     const list = loadCopies();
     const c = list.find((x) => x.path === path);
     if (!c) throw new HttpError(404, 'unknown_copy', 'Not a copy Studio made');
-    if (folderId(c.path) !== c.id) throw new HttpError(409, 'copy_changed', 'That folder has been removed or replaced since Studio made it');
+    if (!sameFolder(c.id, c.path)) throw new HttpError(409, 'copy_changed', 'That folder has been removed or replaced since Studio made it');
     if (c.installing) throw new HttpError(409, 'installing', 'Packages are still being installed for this copy');
     if (agents === 'no') {
       c.agents = c.by === 'owner' ? 'no' : 'waiting';

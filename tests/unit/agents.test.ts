@@ -18,7 +18,7 @@ function record(id: string, root: string) {
 /** A record in import-copies.json, as the importer leaves it, with the folder's identity. */
 function copyRecord(path: string, by: 'owner' | 'agent', agents: 'no' | 'waiting' | 'yes', source = 'acme/site') {
   const s = statSync(path, { bigint: true });
-  return { path, id: `${s.dev}:${s.ino}`, by, kind: 'repo', source, made: '2026-12-06T00:00:00.000Z', agents };
+  return { path, id: `${s.dev}:${s.ino}:${s.birthtimeNs}`, by, kind: 'repo', source, made: '2026-12-06T00:00:00.000Z', agents };
 }
 
 test('agent access: own key, only the agent\'s copies, deny by default, owner OK before code runs, logged', async () => {
@@ -286,7 +286,9 @@ test('an install Studio stopped during keeps the copy waiting, and allowing it a
   const copy = join(work, 'site');
   mkdirSync(copy, { recursive: true });
   mkdirSync(dataDir);
-  writeFileSync(join(dataDir, 'import-copies.json'), JSON.stringify({ copies: [{ ...copyRecord(copy, 'agent', 'waiting', 'stranger/site'), allowedBy: null, install: { dir: copy, command: 'ci' }, installing: true }] }));
+  // A record from before the creation time was part of a folder's identity (device and file number only) still counts.
+  const s = statSync(copy, { bigint: true });
+  writeFileSync(join(dataDir, 'import-copies.json'), JSON.stringify({ copies: [{ ...copyRecord(copy, 'agent', 'waiting', 'stranger/site'), id: `${s.dev}:${s.ino}`, allowedBy: null, install: { dir: copy, command: 'ci' }, installing: true }] }));
   const installs: string[] = [];
   const tools: ImportTools = { async git() { return { code: 1, stdout: '', stderr: '' }; }, async install(folder) { installs.push(folder); }, async capture() { throw new Error('not used'); } };
   const studio = await startStudio({ port: 0, dataDir, uiDir: join(dir, 'no-ui'), agents: true, imports: { parent: work, tools } });

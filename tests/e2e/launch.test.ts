@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { chromium, type Browser } from 'playwright';
 import { startStudio } from '../../src/service/server.ts';
-import { LAUNCH_FAILED_MESSAGE } from '../../ui/src/launch-message.ts';
+import { LAUNCH_FAILED_MESSAGE, SESSION_LOST_MESSAGE } from '../../ui/src/launch-message.ts';
+
 
 const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const RUN = join(REPO, 'test-artifacts', `launch-${new Date().toISOString().replace(/[:.]/g, '-')}`);
@@ -88,6 +89,21 @@ test('reusing the launch code shows the plain message', async () => {
   assert.equal(await page.evaluate(() => sessionStorage.getItem('ws-token')), null);
   assert.ok(securityEvents().some((e) => e.event === 'launch-code-used'), 'reuse is logged as a security event');
   await context.close();
+});
+
+test('a window left open while Studio restarts says so plainly', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await page.goto(studio.url);
+  await page.getByLabel('Project folder (full path)').waitFor({ timeout: 20_000 });
+  // Studio restarts on the same address: the window's key is no longer valid.
+  const port = Number(new URL(studio.origin).port);
+  await studio.close();
+  studio = await startStudio({ port, dataDir: join(RUN, 'studio-data'), uiDir: join(REPO, 'ui/dist') });
+  await page.getByLabel('Project folder (full path)').fill(join(RUN, 'anything'));
+  await page.getByRole('button', { name: 'Check folder' }).click();
+  await page.getByText(SESSION_LOST_MESSAGE).waitFor({ timeout: 20_000 });
+  assert.ok(securityEvents().some((e) => e.event === 'bad-token'), 'the old key is refused and logged');
+  await page.close();
 });
 
 const fakeBrowserSkip = process.platform === 'win32'

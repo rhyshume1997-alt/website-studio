@@ -3,7 +3,9 @@
 //   #launch=<code> the desktop app window: a one-time code, swapped once for the key (D-029)
 // Either way it is removed from the address bar straight away, and the key is kept in
 // sessionStorage for this tab only. The key never travels to any server except Studio's own API.
-import { LAUNCH_FAILED_MESSAGE } from './launch-message.ts';
+import { LAUNCH_FAILED_MESSAGE, SESSION_LOST_MESSAGE } from './launch-message.ts';
+
+export { SESSION_LOST_MESSAGE };
 
 export class ApiError extends Error {
   readonly status: number;
@@ -60,6 +62,11 @@ export async function signIn(): Promise<string | null> {
   return token ? null : 'No session key in this tab. Open the full address Studio printed when it started (it ends with #token=...), or start Studio from the desktop shortcut.';
 }
 
+/** Called when the service says this window's session key is wrong: Studio was restarted (or closed and
+ * opened again), so every later call would fail too. */
+const sessionLost = new Set<() => void>();
+export function onSessionLost(cb: () => void): () => void { sessionLost.add(cb); return () => { sessionLost.delete(cb); }; }
+
 async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
   if (!token) throw new ApiError(401, 'no_token', 'No session key. Open the address printed when Studio started.');
   if (method === 'POST' && !csrf) await session();
@@ -67,6 +74,7 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
   if (method === 'POST') { headers['Content-Type'] = 'application/json'; headers['X-WS-CSRF'] = csrf!; }
   const res = await fetch(path, { method, headers, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined, credentials: 'omit', cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401) for (const cb of sessionLost) cb();
   if (!res.ok) throw new ApiError(res.status, data.code ?? 'error', data.error ?? `Request failed (${res.status})`);
   return data as T;
 }

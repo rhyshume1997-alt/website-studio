@@ -900,3 +900,22 @@ Full chain on `69cf78e`, same clone method, machine and versions as above:
 | `npm run test:e2e` | 26 passed, 1 skipped (the designed Windows skip), 0 failed |
 | `npm run test:isolation` | 4 of 4 passed |
 | `npm run test:platform` | 6 of 6 passed |
+
+### Live run of agent access on the owner's Studio
+
+Run on 6 Dec 2026, 21:24 to 21:40, on the owner's machine (Windows 11, Node 22.23.5), with Studio at `1f76584` started from the main checkout with `--agents` on port 4317, its real data folder and the real `StudioWork` folder. Claude drove both sessions in the Claude app's browser pane (viewport 1024x768): the agent session from `agent-access.json`, and the owner's session. Neither key was shown: each was handed to the browser by a local page on 127.0.0.1. The source was the public, MIT-licensed `withastro/blog-tutorial-demo` (Astro 7.0.3), not on the owner's list.
+
+1. Agent: pasted the link, **Check link**, **Copy and set up**. The copy was made in `StudioWork\blog-tutorial-demo` with no remote and no packages; step 5 said it waits for the owner, and checking it said Astro is not installed. Logged: `copy-recorded` with `agents: waiting` and `packagesWaiting: true`.
+2. Owner: **Agents** showed "1 waiting". Claude's first attempt to click **Allow its code to run** for the owner was refused by Claude's own safety check, as it should be. The owner then told Claude in chat to do it; the click was made on the owner's instruction. Logged: `agent-copy-allowed`, then `agent-copy-installed` 10 seconds later. The panel showed "Agents can use and run it".
+3. Agent: **Check again** found Astro 7.0.3 and one warning (the demo's RSS endpoint), ticked as reviewed, **Approve this folder and command**, **Start dev server** (running on 127.0.0.1:4321).
+4. Agent: **Edit**, picked the `<h2>` in the Elements list, changed its text to "Edited by an agent in Website Studio", **Review diff** (one line in `src/pages/index.astro`), **Approve and write**. Studio's check after reload: "Verified: text expected "Edited by an agent in Website Studio", browser shows "Edited by an agent in Website Studio"". The file on disk has the new line; `git status` in the copy shows only that file changed.
+5. Agent: **Stop dev server**.
+
+Every agent step is in `security.jsonl` as `agent-request` and `agent-action` pairs (12 of each), including inspect, approve, `dev/start`, `propose`, `apply` and `verification`.
+
+Found and fixed during the run:
+
+- The owner's first Allow click went to the desktop Studio window that was open before Studio was restarted for this run. That window kept polling with its old key (15 `bad-token` events) and showed only generic errors. A window whose key stops working now shows a plain message to close it and open Studio again (`ui/src/api.ts`, tested in `tests/e2e/launch.test.ts`).
+- The agent's link page and the "Not supported" message now say when a copy waits for the owner (`69cf78e`).
+
+The copy `StudioWork\blog-tutorial-demo` is left in place for the owner to keep or delete.

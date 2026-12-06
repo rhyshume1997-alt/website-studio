@@ -2,7 +2,7 @@
 // element in the real dev site, make temporary edits, review the exact source diff, approve it,
 // and see it verified in the browser after reload. Only panels that work are shown.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, session, signIn, ApiError } from './api.ts';
+import { api, session, signIn, ApiError, onSessionLost, SESSION_LOST_MESSAGE } from './api.ts';
 import { projectLabel } from './project-label.ts';
 import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules, type Resized } from './preview-client.ts';
 import { EditSession, type TempEdit } from './edit-session.ts';
@@ -125,8 +125,10 @@ export function App() {
       const list = await loadProjects();
       if (list.length) setProjectId(list[0].id); else setAdding(true);
       setReady('ok');
-    }).catch((e) => setReady(e instanceof ApiError && e.status === 401 ? 'The session key is out of date. Studio was restarted: open the new address it printed.' : String(e.message)));
+    }).catch((e) => setReady(e instanceof ApiError && e.status === 401 ? SESSION_LOST_MESSAGE : String(e.message)));
   }, [loadProjects]);
+  // A window left open while Studio restarts: say so plainly instead of failing every click.
+  useEffect(() => onSessionLost(() => setReady(SESSION_LOST_MESSAGE)), []);
 
   useEffect(() => {
     if (!projectId) return;

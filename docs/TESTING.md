@@ -352,3 +352,263 @@ The workflows run on GitHub's standard hosted runners for every pull request int
 | `4b5907b` (deliberate test removed) | **success**: unit 77, Phase 0 16, e2e 15, isolation 4, platform 6, all passing | **success**: every suite passed (unit 77, platform 6, Phase 0 16, e2e 15, isolation 4). One green run doesn't make the intermittent e2e finding above go away |
 
 Windows: these runs are automated evidence on GitHub's Windows runner. Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.
+
+## Slice C1: select and edit component usages (5 Dec 2026)
+
+Local run on the owner's Windows 11 machine, branch `claude/c1-component-usages` before its first commit (base `main` at `20da086`, with the C1 changes in the working tree). Node 22.23.5, Playwright 1.63.0 (Chrome for Testing), viewport 1600×1000 with the preview 1440 wide. Command: `npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform`, exit 0.
+
+| Suite | Result |
+| --- | --- |
+| typecheck, licences, UI build | pass |
+| unit | 83/83 (6 new in `tests/unit/components.test.ts`) |
+| Phase 0 | 16/16 |
+| e2e | 16/16 (new: "component usage (C1)": click the server-rendered `Badge`, change its `tone` prop and its text, review the one-line diff, approve, both checks "Verified" after reload) |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+The first run of the chain failed Phase 0 T3 (15/16) because the test expected the heading on line 16; the fixture's new import moved it to line 17. The expectation was updated and the whole chain was run again with the results above.
+
+Windows: this is a local run on Windows 11, not the owner's `WINDOWS-TESTING.md` run, so Windows support is still not claimed.
+
+**GitHub results for `b35e0b4`** (rhyshume1997-alt/website-studio#12), read from the runs' summaries:
+
+| Workflow | Result |
+| --- | --- |
+| `CI (Linux)` (run 47579861407) | success: typecheck, licences, UI build pass; unit 83/83, Phase 0 16/16, e2e 16/16, isolation 4/4, platform 6/6 |
+| `CI (Windows, reporting)` (run 47579861397) | failure: typecheck, licences, UI build pass; unit 83/83, platform 6/6, Phase 0 16/16, isolation 4/4; e2e 15/16. The failing test is "loop copies", the intermittent Windows finding already recorded for `481758e` (the check read the old colour after a save). The C1 test passed. |
+
+**What C1 does not do:** add props, edit inside a component's own file, CSS edits on a usage, Tailwind class edits (C2), or select usages inside loops, conditions, named slots or `.astro` components (those keep today's behaviour).
+
+## Drag handles for width and padding (5 Dec 2026)
+
+Local run on the owner's Windows 11 machine, branch `claude/drag-resize` (stacked on C1, `b35e0b4`), working tree before its commit. Node 22.23.5, Playwright 1.63.0, viewport 1600×1000 with the preview 1440 wide. Same full command as above, exit 0.
+
+| Suite | Result |
+| --- | --- |
+| typecheck, licences, UI build | pass |
+| unit | 85/85 (2 new in `tests/unit/messages.test.ts`: the `resized` message checks) |
+| Phase 0 | 16/16 |
+| e2e | 17/17 (new: "drag handles": drag the button's bottom edge 16px, padding becomes `24px 32px`; drag its right edge 40px, width grows 40px; files unchanged until approval; diff, approve, both "Verified" after reload) |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+The first e2e attempt failed: the handles' CSS sat after the overlay's closing `</style>`, so the handles were not positioned and the drag hit the section underneath. Fixed in the bridge before the run above.
+
+**GitHub results for `a3d02bf`** (rhyshume1997-alt/website-studio#13), read from the runs' summaries:
+
+| Workflow | Result |
+| --- | --- |
+| `CI (Linux)` (run 47581112627) | success: typecheck, licences, UI build pass; unit 85/85, Phase 0 16/16, e2e 17/17, isolation 4/4, platform 6/6 |
+| `CI (Windows, reporting)` (run 47581112640) | success: typecheck, licences, UI build pass; unit 85/85, platform 6/6, Phase 0 16/16, e2e 17/17, isolation 4/4 |
+
+These results are recorded on the C2 branch, which is stacked on this one, so that the drag branch does not need rewriting.
+
+**Not covered:** touch screens (handles use pointer events but were only tested with a mouse), elements inside loops (the handle appears on the clicked copy and the edit follows the inspector's usual destination), and resizing from the left or top edges.
+
+## Slice C2: Tailwind class edits (5 Dec 2026)
+
+Local run on the owner's Windows 11 machine, branch `claude/c2-tailwind-classes` (stacked on the drag handles, `a3d02bf`), working tree before its commit. Node 22.23.5, Playwright 1.63.0, Tailwind 4.3.5 in the fixture, viewport 1600×1000 with the preview 1440 wide. Same full command as above, exit 0.
+
+| Suite | Result |
+| --- | --- |
+| typecheck, licences, UI build | pass (licences: one new indirect exception, `graceful-fs@4.2.12` BlueOak-1.0.0, fixture only, for owner approval) |
+| unit | 91/91 (6 new in `tests/unit/tailwind.test.ts`) |
+| Phase 0 | 16/16 |
+| e2e | 18/18 (new: "Tailwind classes (C2)": on `/tailwind`, swap `rounded-md px-4` for `rounded-none px-8` on a link and set a `Badge` usage's `className` to `rounded-md px-3`; diff, approve, both "Verified" after reload; computed radius 6px → 0px, padding-left 16px → 32px, the badge's padding-left 12px; `evil-class` refused and nothing written) |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+The first run of the chain failed 2 unit tests that list every page's `<h1>`: the new `/tailwind` page adds one. Their expected lists were updated and the chain was run again with the results above.
+
+**GitHub results for `14eb53d`** (rhyshume1997-alt/website-studio#14), read from the runs' summaries and the Linux job log:
+
+| Workflow | Result |
+| --- | --- |
+| `CI (Linux)` (run 47582192468) | failure: typecheck, licences, UI build pass; unit 91/91, Phase 0 16/16, isolation 4/4, platform 6/6; e2e 17/18. The new C2 test timed out (`ui.test.ts:412`) waiting for the inspector to show `<a>` after clicking the link on `/tailwind`. The page CSS check just before it passed. |
+| `CI (Windows, reporting)` (run 47582192479) | failure: typecheck, licences, UI build pass; unit 91/91, platform 6/6, Phase 0 16/16, isolation 4/4; e2e 17/18. The failing test is the known intermittent "loop copies". The C2 test passed. |
+
+Cause of the Linux failure: a race in the test. After switching to `/tailwind`, the test clicked the link as soon as it appeared, before the new page's bridge had reported ready and been put back into edit mode, so the click could follow the link instead of selecting it. The test now waits for the rebuilt element list (which Studio requests only after the bridge is ready and edit mode is re-sent) before clicking. Studio's code is unchanged. After the fix, the full local chain on the owner's Windows 11 machine (same command and versions as above, working tree on `14eb53d` plus this change) exited 0: unit 91/91, Phase 0 16/16, e2e 18/18, isolation 4/4, platform 6/6.
+
+**GitHub results for `54ce9b4`** (the race fix):
+
+| Workflow | Result |
+| --- | --- |
+| `CI (Linux)` (run 47583187859) | failure: e2e 17/18. The C2 test got past the click this time, and both checks showed "Verified". It then failed at `ui.test.ts:447`: the link's computed `padding-left` was `0px`, not `32px`. Its radius was already `0px`. |
+| `CI (Windows, reporting)` (run 47583187920) | success: all suites pass, e2e 18/18. |
+
+Cause: timing, not a wrong file. The "classes" check confirms the class string in the page. Tailwind's CSS for a utility that was not used anywhere before (`px-8`) is rebuilt from the saved file and can arrive a moment after the reload. When the test read the style, `px-4` was gone but `px-8` had not arrived yet. The test now polls the computed styles for up to 15 seconds.
+
+The same lag can briefly show in Studio: "Verified" means the source and the page's classes match, and a brand-new utility's look can follow a second later.
+
+A local re-run after that test change failed a different test: "drag handles", e2e 17/18. Studio reported "Mismatch" because the browser still showed the old padding and width after all three of its checks. That is the same symptom as the intermittent Windows "loop copies" failure. The saved file was correct (`padding: 24px 32px; width: 184px`). Waiting longer did not help: a trial with five checks over about 10 seconds failed the same way.
+
+Cause, found by reading the dev page's HTML: Astro's dev server first inlines each stylesheet as a `<style>` tag. Module scripts then load the same sheets again and replace the inline copies. Studio's bridge is one of the earlier module scripts. It reported "ready" before the stylesheet scripts had run, so a check could measure the inline copy, which can be stale after a save.
+
+Fix in `src/integration/bridge.js`: checks now wait for the page's `load` event (at most 5 seconds) before measuring. The longer-retry trial was reverted. With the fix, the full local chain exited 0 on the owner's Windows 11 machine (same command and versions as above): unit 91/91, Phase 0 16/16, e2e 18/18, isolation 4/4, platform 6/6. `npm run test:e2e` was then run twice more, 18/18 both times.
+
+**GitHub results for `ad9f96e`** (the bridge fix):
+
+| Workflow | Result |
+| --- | --- |
+| `CI (Linux)` (run 47585361555) | failure: e2e 17/18. "drag handles" now passes. The C2 test still failed at the computed-style check: after 15 seconds of polling, the new `px-8` utility had no CSS (`padding-left: 0px`). |
+| `CI (Windows, reporting)` (run 47585361801) | success: all suites pass, e2e 18/18 (including "loop copies"). |
+
+Linux failed the same way on all three runs that reached this check, and Windows passed it every time.
+
+A first guess was Tailwind skipping the git-ignored `test-artifacts/` copy. The fixture got an `@source "../";` line (`0c3d31c`), but that made things worse: Linux still failed the C2 test (run 47586220806, e2e 17/18), and Windows failed it as well, together with "loop copies" (run 47586220811, e2e 16/18). That change has been reverted. **Open (fixed later, see "Stale CSS after save"):** on GitHub's Linux runner, a utility used for the first time by a class edit does not get CSS after the save. Windows passes it. Studio's "classes" check confirms the class string only, so Studio can say "Verified" while the new utility is not yet styled.
+
+The stale-after-save flake is also still open (update: both problems are fixed in "Stale CSS after save" below, and GitHub CI passes on `be16e6c`): "drag handles" failed again in a local run, and "loop copies" failed on Windows. The saved file is correct, but the dev server sometimes keeps serving that file's old CSS. It predates C2 (first recorded for `481758e`) and is left for a separate investigation. The bridge's wait for `load` stays, because it removes one real race.
+
+**Manual check on a separate demo site** (5 Dec 2026, Studio at `14eb53d` on the owner's Windows 11 machine, Studio's in-app browser pane at 1361×1245). The site is a throwaway Astro 7.4.13 project outside this repository. It has Tailwind 4 and a server-rendered React button component dropped into `src/components/`, used as `<GradientSlideButton className="rounded-3xl" colorFrom="#F54900">`. Steps:
+
+1. Add the folder and start its dev server.
+2. Pick the button from the elements list. The inspector showed `<GradientSlideButton>` (component), a "Tailwind classes" field and a `colorFrom` prop.
+3. Set `colorFrom` to `#1d3557` and the classes to `rounded-md`.
+4. Review the diff: one line changed in `src/pages/index.astro`. Approve.
+
+Both checks showed "Verified" after reload. This was a manual run, not an automated test.
+
+**Not covered:** Tailwind 3 (`@tailwind` directives are detected but no Tailwind 3 project was run), arbitrary values other than colours and plain lengths, and live preview of class edits (not offered: Tailwind builds CSS from saved files).
+
+
+## Stale CSS after save (6 Dec 2026)
+
+Branch `claude/stale-css-after-save`, based on `d12e5ad`. This covers the two open problems from the C2 section: "drag handles" and "loop copies" sometimes kept the old CSS after a save, and on GitHub's Linux runner a new Tailwind utility (`px-8`) never got CSS. They have one cause: **a stylesheet request that is already running while the dev server handles a save can be cached with the old CSS**. Every later reload is then served that cached copy (with the same ETag, so the browser gets "304 Not Modified") until the file changes again. That explains why waiting longer and reloading again never helped.
+
+Versions: Node 22.23.5, Playwright 1.63.0, and in the fixture Astro 7.4.13, Vite 8.4.0, `@astrojs/vite-plugin-astro` 0.1.3, `@tailwindcss/vite` 4.3.5. The owner's Windows 11 machine. The e2e viewport was 1600×1000 at 2×, with the preview 1440 wide.
+
+### How the two cases happen
+
+Vite keeps a transform result only if the request started after the module's last *hard* invalidation (`timestamp > mod.lastInvalidationTimestamp` in `vite/dist/node/chunks/node.js`). When a file changes, Vite first hard-invalidates the file's modules and everything that imports them. Then each plugin's update hook runs, and finally Vite's update step. That step only sets a separate HMR timestamp, so it does not stop a request that is already running from being cached.
+
+- **Tailwind (problem 2).** On the first visit to `/tailwind`, building the browser's copy of `src/styles/tailwind.css` took about 2 seconds. Tailwind scans the whole test copy, including its `node_modules`, which is 10,366 files. Tailwind tells Vite which files the stylesheet depends on only when the build finishes. In the C2 test the save landed about 1.9 seconds after that first visit, inside the build. The stylesheet had no link to `tailwind.astro` yet, so Vite did not invalidate it ("(client) [no modules matched] src/pages/tailwind.astro"). If the scan had already read the old file, the old build was cached for good. Whether the scan reads the file before or after the save depends on machine speed. That fits Linux failing every time and Windows passing, but the Linux timing is an inference, because GitHub's job logs need sign-in.
+- **Component `<style>` (problem 1).** In a captured "drag handles" failure, the preview reloaded 5 ms before the save. Its request for `index.astro?astro&type=style…` arrived 6 ms after Vite invalidated the module. The rebuild read Astro's compile cache before Astro cleared it for the saved file, and finished after Vite's update step, so the old CSS (ETag `5d5-2LK5…`) was cached. The next three reloads all received that ETag, and the check failed with `padding expected "24px 32px", browser shows "16px 32px"`. The saved file was correct.
+
+Things ruled out on the way:
+- The test copy being git-ignored (Tailwind found and read the file).
+- The atomic rename being reported as a new file (every save was a `change` event).
+- A path mismatch between Tailwind's scanner and Vite's watcher.
+- The bridge's own override `<style>`.
+
+### Evidence
+
+Investigation scripts, kept in `test-artifacts/tools/` (git-ignored), start a real Astro dev server on a copy of the fixture with Studio's wrapper config, and save files with Studio's own `replaceIfUnchanged()`:
+
+| Run | Without the fix | With the fix |
+| --- | --- | --- |
+| `repro-race.ts`, `DELAY=1500` (open `/tailwind`, save `px-8` 1.5 s later, wait 700 ms, reload) | stale in all 6 runs that finished during the investigation (a seventh stopped with a script error); `padding-left: 0px` even after another reload, and the browser's module had no `.px-8` | 3 of 3 runs OK (`32px`); settle waited 80–92 ms |
+| `repro-race.ts` with `DELAY` 0, 800, 2200 or 3500 ms | OK: outside the window | not run |
+| `repro.ts`, 6 saves of `index.astro`'s `<style>` while another client keeps requesting the page and its style module | 1 stale out of 6 in one run (server-rendered CSS new, the browser module old); 0 out of 10 and 0 out of 6 in two other runs | 0 out of 6 (with a 300 ms delay added to Astro's update handling; settle waited about 313 ms, so it waits for Astro's handling to finish) |
+
+The component case is too rare to compare directly. Its mechanism comes from the captured e2e log and from Vite's code, as described above.
+
+### The fix
+
+After Studio saves a file, the service calls a new endpoint in the dev-only integration (`src/integration/settle.ts`, `POST /__website_studio/settle`, checked against the session nonce), and the UI then reloads the preview as before. The endpoint:
+
+1. Waits until the dev server has handled that save (at most 3 seconds). Its plugin hook runs after Astro's, so Astro's compile cache is already cleared.
+2. Lets requests that are already running finish (at most 5 seconds).
+3. Hard-invalidates every stylesheet module and the saved file's own modules in every Vite environment.
+
+A running request can no longer be cached after step 3, and the next load rebuilds the CSS from the files on disk. If something times out, Studio still invalidates the caches and notes it in the dev server log. Nothing is written into the client project. The fixture's `@source` line stays reverted.
+
+`tests/unit/settle.test.ts` (6 tests) covers:
+- which modules count as stylesheets;
+- refusing a wrong nonce, bad JSON, outside or absolute paths, and too many files;
+- waiting for the update;
+- not counting an update from before the save;
+- waiting for running requests;
+- giving up on a request that never ends.
+
+When a style check fails, the e2e tests "loop copies", "drag handles" and "Tailwind classes (C2)" now attach a CSS diagnosis to the failure: which sheets in the preview have the new value, whether the server-rendered page and each stylesheet module have it now, and the last 40 dev server log lines.
+
+### Results
+
+`npm run test:e2e` five times in a row, working tree on `d12e5ad` plus this change: 18/18 in all five runs (134, 140, 142, 142 and 142 s). No settle warnings in the dev server logs. Locally the component case was already rare before the fix, so five clean local runs alone do not prove it is fixed. The repro above and GitHub's runs are the better test.
+
+Full check chain (`npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform`) on commit `6530787`, exit 0:
+
+| Suite | Result |
+| --- | --- |
+| typecheck, licences, UI build | pass (no dependency changes; the licence check lists the same indirect exceptions as before) |
+| unit | 97/97 (6 new in `tests/unit/settle.test.ts`) |
+| Phase 0 | 16/16 |
+| e2e | 18/18 (a sixth clean run in a row) |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+The chain ran in a fresh clone of the commit checked out with LF line endings, as the Windows CI job does (`core.autocrlf false`). The first attempt ran in this worktree, which Git had checked out with CRLF line endings (`core.autocrlf true`). There, 12 unit tests failed (85/97) because they compare edited fixture files against `
+` line endings. That has nothing to do with this change: the same tests pass on the LF checkout.
+
+**GitHub CI.** Pushing `claude/stale-css-after-save` on its own started no runs, because both workflows run only on pull requests to `main` and pushes to `main`. On 6 Dec 2026, with the owner's go-ahead, the C2 branch `claude/c2-tailwind-classes` (draft pull request 14 into `main`) was fast-forwarded to `be16e6c`, which includes this fix, and pushed. Results read from GitHub's public Actions API (run, job and step conclusions):
+
+| Run | Runner | Result |
+| --- | --- | --- |
+| 47658263118, CI (Linux) | `ubuntu-24.04` | success. Job "Typecheck, licences, UI build, unit tests": every step success. Job "Phase 0, end-to-end, isolation and platform tests": Phase 0, end-to-end, isolation and platform steps all success (14:00:40 to 14:03:35 UTC) |
+| 47658262928, CI (Windows, reporting) | `windows-2025` | success. Typecheck, licences, UI build, unit, platform, Phase 0, end-to-end and isolation steps all success (14:00:38 to 14:04:24 UTC) |
+
+This is the first Linux pass of the C2 end-to-end test ("Tailwind classes (C2)"), which failed on every earlier Linux run. Per-test counts were not read, because GitHub's job logs need sign-in; a passing end-to-end step means every e2e test passed. One clean run on each platform is good evidence for the Tailwind case, which failed every time before. For the rarer component case it is one more clean run, not proof.
+
+**Follow-up worth considering:** the e2e and acceptance tests copy the fixture *with* its `node_modules`, so Tailwind scans more than 10,000 files on every rebuild. Excluding them would make builds faster and the race window much shorter. This change doesn't need it.
+
+## Slice C3: add a pasted component to a page (6 Dec 2026)
+
+Branch `claude/c3-insert-component`, on top of the C2 branch at `adb107b`. Decisions in D-031: decision 2 (trust after approval), 4 (paste, or a link the owner gives) and 6 (`client:` only when the code needs it). Versions: Node 22.23.5, npm 10.9.9, Playwright 1.63.0 (Chromium 153.0.8010.12), and in the fixture Astro 7.4.13 and Vite 8.4.0. The owner's Windows 11 machine. The e2e viewport was 1600×1000 at 2×, with the preview 1440 wide.
+
+### Full check chain
+
+On commit `825b8bb`, in a fresh clone checked out with LF line endings (`core.autocrlf false`, as the CI jobs do), after `npm ci --ignore-scripts` in the repository and the fixture. The chain was `npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform`, and it exited with 0:
+
+| Suite | Result |
+| --- | --- |
+| typecheck, licences, UI build | pass (no dependency changes) |
+| unit | 117/117 (20 new in `tests/unit/insert.test.ts`) |
+| Phase 0 | 16/16 |
+| e2e | 19/19 (1 new: "add a component (C3)") |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+The first chain run, on `d2ebf12`, failed T16 (15/16). T16's static check looks for the text `child_process` in Studio's source, and `insert.ts` listed it among the Node modules a pasted component may not import. `825b8bb` now takes that list from `node:module` (`builtinModules`). T16 was updated on purpose for C3: it now allows `src/service/packages.ts` as a second file that starts processes, and checks that its only `spawn` call starts npm's own CLI with the Node that runs Studio, without a shell.
+
+### What the new e2e test does (through the real interface)
+
+1. Selects "Book a visit" on the home page and chooses **Add a component here**.
+2. Pastes a small interactive component (`"use client"`, `useState`, `onClick`), gives the licence "MIT", chooses **Below** and presses **Check**.
+3. The review shows:
+   - the new file `src/components/LikeButton.tsx`;
+   - "Adds client:load because … starts with "use client"";
+   - the import line and `<LikeButton client:load />` in the page diff;
+   - "Uses packages the project already has: react".
+   Nothing has been written yet, and **Approve and add** stays disabled until the tick.
+4. Approves. Studio finds the new usage in the preview after reload ("LikeButton was added and Studio found it in the preview after reload"). In Browse mode, a click changes it to "Like: 1", so the island hydrated.
+5. Reverts from the **Added components** tab. The page is byte-for-byte as before, the new file is gone, and `package.json` is unchanged.
+6. Pastes broken TSX (`<p>oops</div>`). It is refused before anything is proposed, with the parser's own message ("Expected corresponding JSX closing tag for 'p'").
+
+The earlier run of the same test, before it switched to Browse mode for the click, failed only at step 4's click: Edit mode catches clicks to select elements. The insertion and the check after reload had already passed.
+
+### Real npm (manual check, not an automated test)
+
+`test-artifacts/c3/npmcheck.ts` (git-ignored) ran on a scratch copy of the fixture, under Studio's network guard, using Studio's own `planInsert`, `lookupPackages`, `InsertionStore` and `npmTool`. The pasted component imported `cn` from `@/lib/utils`.
+
+| Step | Result |
+| --- | --- |
+| Packages needed | `clsx`, `tailwind-merge` (for the standard `cn` helper Studio adds) |
+| `npm view` | `clsx@2.1.1` MIT, `tailwind-merge@3.7.3` MIT (773 ms) |
+| Install and write | saved (751 ms); `package.json` has `"clsx": "2.1.1"` and `"tailwind-merge": "3.7.3"`; both are in `node_modules` |
+| Revert | 678 ms. `package.json`, `package-lock.json` and the page are byte-for-byte as before; `src/lib/` and the component file are gone; `tailwind-merge` is removed from `node_modules`. `clsx` stays in `node_modules`, because the fixture's lockfile already had it as an indirect dependency. |
+
+**NOT RUN:**
+- **Real npm in CI.** The automated tests use a fake package tool, so they need no registry access.
+- **Pasting from a registry URL** (the second half of decision 4). It is not built yet: Studio's own process runs under the network guard. A pasted registry item (JSON) works.
+- **The Tailwind set-up step** (plan section 4, C3). It is not built yet. A component that uses Tailwind classes in a project without Tailwind gets a warning before approval.
+
+### GitHub CI
+
+Draft pull request 15 (`claude/c3-insert-component` into `main`, stacked on pull request 14), commit `cd83112`. Results read from GitHub's public Actions API (run, job and step conclusions), 6 Dec 2026:
+
+| Run | Runner | Result |
+| --- | --- | --- |
+| 47661823919, CI (Linux) | `ubuntu-24.04` | success. Job "Typecheck, licences, UI build, unit tests": every step success (14:36:12 to 14:36:30 UTC). Job "Phase 0, end-to-end, isolation and platform tests": every step success (14:36:11 to 14:38:57 UTC) |
+| 47661823998, CI (Windows, reporting) | `windows-2025` | success. Typecheck, licences, UI build, unit, platform, Phase 0, end-to-end and isolation steps all success (14:36:11 to 14:41:21 UTC) |
+
+Per-test counts were not read, because GitHub's job logs need sign-in; a passing step means every test in that suite passed. Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.

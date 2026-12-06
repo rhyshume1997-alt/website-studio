@@ -36,10 +36,12 @@ Other programs running as you on the same computer are inside the trust boundary
 | Preview browser requests | Content-Security-Policy allows only this machine; violations reported (including during page load); outside form posts and links cancelled; frame sandboxed against pop-ups and top navigation | isolation suite, e2e |
 | Commands | `spawn(program, [args])` with `shell: false`. One fixed command shape per project, shown in full and approved before first use. | T16 (static check) |
 | Dev server environment | Built from scratch: `PATH` and OS basics only. No inherited secrets, proxy variables or Studio token. Astro telemetry and update check off. | T16 |
-| Outbound network | `netguard.mjs` (loaded with `node --import` into the service and every dev server and build) blocks and logs non-loopback connections and DNS. | T16 (logs empty), manual check that `fetch('https://example.com')` is blocked |
+| Outbound network | `netguard.mjs` (loaded with `node --import` into the service and every dev server and build) blocks and logs non-loopback connections and DNS. **Exception:** the npm processes for component packages (C3) run without it, because npm needs the public registry. They start only when the owner asks Studio to check a component that needs packages, or approves an install or a revert. | T16 (logs empty), manual check that `fetch('https://example.com')` is blocked |
 | Imported prompts | Stored byte-for-byte as inert data. Never templated, evaluated or executed. | T15 |
 | Paid or unknown-cost adapters | Each adapter declares a cost model. Paid or limited needs the exact price text confirmed; unknown cost can never be enabled. | T15 |
-| Untrusted code | No sandbox has been proven, so import preview returns 503 with the reason. Nothing third-party is executed. | T15 |
+| Untrusted code | No sandbox has been proven, so import preview returns 503 with the reason. Studio never runs third-party code itself. | T15 |
+| Inserted components (C3, D-031) | Pasted code is read as text and parsed, never run, before approval. File paths are chosen by Studio, never by the input. Node modules and unresolvable imports are refused; network, `eval`, raw-HTML, storage and outside-URL patterns are shown before approval. After the owner approves, the component becomes part of the site and runs in its dev server with the same trust as the site's own code (decision 2). Files, the page, `package.json` and the lockfile change together or not at all, with backups. | `insert.test.ts`, e2e |
+| Package installs (C3) | Only `npm view` and `npm install --save-exact --ignore-scripts`, with a fixed argument list, `shell: false` and the clean environment. Packages that declare install scripts are refused. Files and packages need separate approvals. | `insert.test.ts` (fake npm); real npm NOT RUN in CI |
 | Logs | Token and CSRF values and `key=`/`token=` patterns are redacted. Only metadata is logged. | code review |
 | Emergency stop | `POST /api/stop` (button) stops every dev server; Ctrl+C stops everything. Shutdown closes idle connections at once and forces the rest after 2 seconds. | E2E and platform suite (port no longer answers), smoke test (Ctrl+C) |
 
@@ -52,6 +54,7 @@ Other programs running as you on the same computer are inside the trust boundary
 - **The safety scan is pattern-based.** It can miss secrets in unusual formats, binary files or dependencies, so check the copy yourself as well.
 - **Chrome sandbox advisory.** Chrome warns about the preview frame's sandbox settings. That warning only applies to same-origin frames; the preview is cross-origin, and this is tested (DECISIONS D-019).
 - **No OS credential store.** Studio stores no credentials, so this isn't needed yet.
+- **npm and the registry (C3).** npm reads the user's own npm configuration (for example `.npmrc`) like any npm run. Studio does not verify package contents beyond what npm checks (the lockfile integrity hashes). A package can still contain harmful code that runs in the browser or the dev server once approved; the review shows the version and licence, not the code inside packages.
 - **Approval scope.** Approving a project allows Studio to edit any file under `src/` that it can parse. There is no finer permission yet.
 
 ## Reporting

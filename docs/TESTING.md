@@ -779,4 +779,29 @@ On the owner's machine, Studio started from the Desktop launcher with `--app --a
 
 Checked afterwards from the files: each copy has only its own change, neither copy has a git remote, and `security.jsonl` has one `agent-action` line for each agent's approval. The run found that both copies were listed as "astro-basic" in the project list; fixed in `52deadb` (the folder is added when names clash).
 
-NOT RUN: GitHub CI for this branch (no pull request opened). The live run used the built-in browser of the Claude app, not Chrome or Edge directly. Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.
+The live run used the built-in browser of the Claude app, not Chrome or Edge directly. Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.
+
+### External review and fixes (pull request 17)
+
+Draft pull request 17 was reviewed by ChatGPT and Grok on 6 Dec 2026, each given the pull request and the changed files. ChatGPT asked for changes; Grok found no way for an agent out of StudioWork but listed the same gaps. Fixed in `df68396`:
+
+- Agents may only use a fixed list of routes; everything else is 403 `agent_not_allowed` (security log, prompts, adapters, handoff, sandbox, linking a site).
+- Only folders Studio made by importing (`import-copies.json`) count as copies; a folder placed in StudioWork by hand is refused.
+- Agent imports clear git's credential helper, so only public repositories.
+- An agent's emergency stop only stops copies.
+- Agent POSTs are logged before (`agent-request`) and after (`agent-action` or `agent-request-failed`).
+
+Still open, listed in D-033 and `SECURITY.md`: agents can start the dev server of code they imported (runs with the owner's permissions, no sandbox; owner decision needed), `.git` history in copies, the import's own network use, the preview's private-address check after connecting, and in-memory folder reservation.
+
+Full chain on `df68396`, same clone method, machine and versions as above:
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run licences`, `npm run build:ui` | passed |
+| `npm test` | 157 of 157 passed |
+| `npm run test:phase0` | 16 of 16 passed |
+| `npm run test:e2e` | 26 passed, 1 skipped (the designed Windows skip), 0 failed |
+| `npm run test:isolation` | 4 of 4 passed |
+| `npm run test:platform` | 6 of 6 passed |
+
+GitHub runs on `c222a16`: CI (Linux) passed; CI (Windows, reporting) failed at Phase 0 acceptance, as does the latest Windows run on `main` (`20da086`), so it is not from this branch. The job log needs a GitHub sign-in and was not read.

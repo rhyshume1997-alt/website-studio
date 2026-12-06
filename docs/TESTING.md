@@ -878,3 +878,7 @@ Full chain on `30b6d27`, same clone method, machine and versions as above:
 | `npm run test:platform` | 6 of 6 passed |
 
 NOT RUN: a live run of the Agents panel with real agents on the owner's Studio (covered by the e2e test only).
+
+### Fifth review
+
+ChatGPT and Grok re-checked `30b6d27` on 6 Dec 2026. Both: no P0 or P1; approved to merge as an experimental local editor used with agents. ChatGPT read the commit diff; neither re-ran the tests. Their remaining P2s, documented and not blocking: code still runs without a sandbox (runtime sandboxing is the next security milestone), checking a folder and then running it is not atomic, listed sources are not pinned to a version, a deferred install interrupted by Studio stopping is not recovered, secrets can remain in a copy's `.git` history, the import's git, npm and Chromium traffic runs outside the network guard, one shared agent key on disk while Studio runs, and the folder reservation is in memory only.

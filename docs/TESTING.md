@@ -446,6 +446,19 @@ Cause, found by reading the dev page's HTML: Astro's dev server first inlines ea
 
 Fix in `src/integration/bridge.js`: checks now wait for the page's `load` event (at most 5 seconds) before measuring. The longer-retry trial was reverted. With the fix, the full local chain exited 0 on the owner's Windows 11 machine (same command and versions as above): unit 91/91, Phase 0 16/16, e2e 18/18, isolation 4/4, platform 6/6. `npm run test:e2e` was then run twice more, 18/18 both times.
 
+**GitHub results for `ad9f96e`** (the bridge fix):
+
+| Workflow | Result |
+| --- | --- |
+| `CI (Linux)` (run 47585361555) | failure: e2e 17/18. "drag handles" now passes. The C2 test still failed at the computed-style check: after 15 seconds of polling, the new `px-8` utility had no CSS (`padding-left: 0px`). |
+| `CI (Windows, reporting)` (run 47585361801) | success: all suites pass, e2e 18/18 (including "loop copies"). |
+
+Linux failed the same way on all three runs that reached this check, and Windows passed it every time. Likely cause: the tests copy the fixture into `test-artifacts/`, which this repository's `.gitignore` excludes. Tailwind 4's automatic source detection skips git-ignored paths, so on a fresh checkout it would not rescan the edited page. The fixture's `tailwind.css` now names its sources with `@source "../";`, which Tailwind scans even when git-ignored. This is a fixture change only.
+
+Local run of the full chain with that change (owner's Windows 11 machine): typecheck, licences, UI build pass; unit 91/91, Phase 0 16/16; **e2e 17/18, exit 1**. The C2 test passed. "drag handles" failed again with the stale-after-save "Mismatch" (old padding and width), so the bridge's wait for `load` is not the whole fix. That flake predates C2 (first recorded for `481758e` as "loop copies") and is still open: the saved file is right, but the dev server sometimes keeps serving the old CSS for that file, at least 10 seconds in one trial. It is left for a separate investigation. The `load` wait is kept because it removes one real race.
+
+**Known limitation:** a real Tailwind 4 project inside a git-ignored folder, without an `@source` line, would show the same thing in Studio. The class check says "Verified", but a newly used utility has no CSS until Tailwind rescans.
+
 **Manual check on a separate demo site** (5 Dec 2026, Studio at `14eb53d` on the owner's Windows 11 machine, Studio's in-app browser pane at 1361×1245). The site is a throwaway Astro 7.4.13 project outside this repository. It has Tailwind 4 and a server-rendered React button component dropped into `src/components/`, used as `<GradientSlideButton className="rounded-3xl" colorFrom="#F54900">`. Steps:
 
 1. Add the folder and start its dev server.

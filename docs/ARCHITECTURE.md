@@ -135,6 +135,33 @@ temporary edit (browser only) → propose (service, in memory) → diff shown �
 - **Verify**: the UI clears the temporary overrides, reloads the preview and finds the element again by its position in the page. It asks the bridge for computed values. Expected values are normalised by the browser itself, using a hidden probe element given the requested value. Fonts are checked with `document.fonts` (a face must be `loaded` and be the element's first family). The result is stored in `verifications.jsonl`.
 - **Revert**: the reverse of a logged change. Each hunk records its enclosing lines (nearest lines above with less indentation: the CSS rule, the parent element). A location is accepted only under the same enclosing lines, and only if it is the single best match by surrounding context; otherwise the revert is refused. The revert is itself a proposal with a diff.
 
+## Add a component (slice C3)
+
+```
+paste → plan (service, in memory) → syntax check (dev server's own Vite) → package lookup (npm) → review → approve files (+ packages) → write all together → reload → found in the preview
+```
+
+- **Plan** (`src/core/insert.ts`): the input is one component file, or a shadcn-format registry item pasted as JSON. Studio reads it as text and runs nothing.
+  - **File paths are Studio's choice, never the input's.** Only the file name is kept; it goes to `src/components/`, `src/components/ui/`, `src/lib/` or `src/hooks/` by its registry type.
+  - **Imports.** `@/...` aliases become relative paths, so no project config changes. If the code imports `@/lib/utils` and the project has none, Studio adds the standard `cn` helper (and its packages `clsx` and `tailwind-merge`).
+  - **Refused:** Node modules, imports that are neither in the paste nor in the project, an existing file with different content, a name the page already imports from elsewhere, and elements inside loops or conditions.
+  - **Warned about** before approval: fetch and other network APIs, outside URLs, `eval`, `new Function`, `dangerouslySetInnerHTML`, cookies and storage, `process.env`, `require` and dynamic `import()`.
+  - **`client:` directive** (D-031, decision 6): `client:load` only when the code plainly needs the browser: a `"use client"` line, React state or effect hooks, event handlers, or an animation package. A CSS-only hover effect stays server-rendered.
+  - **The page edit.** The import goes after the frontmatter's last import (a frontmatter is created if there is none). The usage goes above, below or at the end of the selected element, with its indentation. The result is re-parsed with Astro's parser, and the new usage must be found at the planned offset.
+  - **Provenance.** Each new code file starts with a two-line comment: the date, the source and the licence as the owner gave them. Nothing else is added and nothing names Studio.
+- **Syntax check** (`src/integration/check-code.ts`, `POST /__website_studio/check-code` with the session nonce): the dev server parses each new file with the project's own Vite (`transformWithOxc`). Nothing is run or written. A syntax error stops the plan.
+- **Packages** (`src/service/packages.ts`): `npm view` gives the exact version, licence and install scripts. A package with an install script is refused. A licence other than MIT, ISC, Apache-2.0 or BSD is shown as a warning. The owner approves the files and the packages separately.
+- **Apply** (`src/core/insertions.ts`):
+  1. Lock every file involved and check each is still exactly as reviewed.
+  2. Back up every file that will change, and journal "started".
+  3. Install the packages (`npm install --save-exact --ignore-scripts`), then write the files.
+  4. If anything fails, put every file back from the backups and re-sync `node_modules`, then journal "rolled back". Otherwise journal "committed".
+- **Check after reload**: the UI reloads the preview and asks the bridge for its element list. The new usage must be there under the ID the plan predicted.
+- **Revert** of an insertion:
+  - The page is undone with the same hunk-based revert as other changes, so later edits elsewhere in the page survive.
+  - New files are deleted only if unchanged, and folders Studio created are removed if empty.
+  - `package.json` and the lockfile are restored from the backup only if they are unchanged since the insertion, then `npm install --ignore-scripts` re-syncs `node_modules`.
+
 ## Data (files are the source of truth)
 
 `.studio-data/` (or `--data-dir`):
@@ -144,6 +171,8 @@ temporary edit (browser only) → propose (service, in memory) → diff shown �
 | `projects.json` | Approved projects: canonical real path, Astro version, config file, the exact approved command |
 | `projects/<id>/changes.jsonl` | Change log: base and result hashes, summaries, hunks |
 | `projects/<id>/verifications.jsonl` | Browser checks after reload |
+| `projects/<id>/insertions/insertions.jsonl` | Component insertions and their reverts: files, hashes, packages, page hunks |
+| `projects/<id>/insertions/backups/<id>/` | Copies of every file an insertion or revert changed, taken before it changed them |
 | `security.jsonl` | Refused requests and rejected preview messages (redacted) |
 | `run/<id>/blocked-requests.jsonl` | Outside requests the preview's browser refused, as reported by the browser |
 | `netguard.log` | Any blocked non-local connection from a dev server (empty in all test runs) |

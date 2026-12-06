@@ -6,7 +6,7 @@
 import '../../src/service/netguard.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -489,6 +489,84 @@ test('Tailwind classes (C2): swap utilities on an element and on a component usa
   await page.waitForFunction(() => /Not a Tailwind utility Studio knows: evil-class/.test(document.body.textContent ?? ''), null, { timeout: 15_000 });
   await page.getByRole('button', { name: /Discard all/ }).click();
   assert.ok(readFileSync(twFile, 'utf8').includes('px-8'), 'the refused edit wrote nothing');
+});
+
+test('add a component (C3): paste, check, review, approve, found in the preview, then revert byte-for-byte', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const pageFile = join(WORK, 'src/pages/index.astro');
+  const compFile = join(WORK, 'src/components/LikeButton.tsx');
+  const pageBefore = readFileSync(pageFile, 'utf8');
+  const pkgBefore = sha(join(WORK, 'package.json'));
+  await page.getByRole('button', { name: /^\/ src\/pages\/index\.astro/ }).click();
+  await frame.locator('a.btn').waitFor();
+  await page.locator('.tree li', { hasText: 'Book a visit' }).first().waitFor();
+  await frame.locator('a.btn').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<a>');
+  await page.getByRole('button', { name: 'Add a component here' }).click();
+
+  // Interactive (useState and onClick), so it needs client:load. No new packages.
+  const code = `"use client";
+import { useState } from 'react';
+
+export default function LikeButton({ label = 'Like' }: { label?: string }) {
+  const [n, setN] = useState(0);
+  return <button type="button" className="like-btn" onClick={() => setN(n + 1)}>{label}: {n} – it's fine</button>;
+}
+`;
+  await page.getByLabel('Component code').fill(code);
+  await page.getByLabel('Licence').fill('MIT');
+  await page.getByRole('radio', { name: 'Below' }).check();
+  await page.getByRole('button', { name: 'Check' }).click();
+  await page.waitForSelector('.insert-review', { timeout: 30_000 });
+  const review = await page.locator('.insert-review').textContent();
+  evidence.insertReview = review;
+  assert.ok(review?.includes('src/components/LikeButton.tsx'), review ?? '');
+  assert.ok(review?.includes('Adds client:load because src/components/LikeButton.tsx starts with "use client"'), review ?? '');
+  assert.ok(review?.includes("+import LikeButton from '../components/LikeButton.tsx';"), review ?? '');
+  assert.ok(review?.includes('+    <LikeButton client:load />'), review ?? '');
+  assert.ok(review?.includes('Uses packages the project already has: react'), review ?? '');
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'nothing written before approval');
+  assert.equal(await page.getByRole('button', { name: 'Approve and add' }).isDisabled(), true, 'approval waits for the tick');
+  await page.getByLabel(/I have read every new file/).check();
+  await page.getByRole('button', { name: 'Approve and add' }).click();
+  await page.waitForFunction(() => /was added and Studio found it in the preview|was saved, but Studio did not find it/.test(document.querySelector('.notice')?.textContent ?? document.body.textContent ?? ''), null, { timeout: 60_000 });
+  const added = await page.locator('.added [role=status]').textContent();
+  evidence.insertResult = added;
+  assert.match(added ?? '', /LikeButton was added and Studio found it in the preview after reload/);
+  assert.ok(readFileSync(compFile, 'utf8').startsWith('// Added on '), 'provenance comment');
+  // It works in the browser: the island hydrated, so clicking counts (in Browse mode; Edit mode
+  // catches clicks to select).
+  await page.getByRole('button', { name: 'Browse' }).click();
+  await frame.locator('button.like-btn').click();
+  await frame.locator('button.like-btn', { hasText: 'Like: 1' }).waitFor({ timeout: 15_000 });
+  await page.screenshot({ path: join(RUN, '11-component-added.png') });
+  await page.getByRole('button', { name: /^Edit/ }).click();
+
+  // Revert: the page and the new file go back exactly as before.
+  await page.getByRole('button', { name: 'Revert' }).first().click();
+  await page.waitForSelector('.insert-review');
+  const rev = await page.locator('.insert-review').textContent();
+  evidence.insertRevertReview = rev;
+  assert.ok(rev?.includes('src/components/LikeButton.tsx') && rev.includes('deleted'), rev ?? '');
+  await page.getByLabel(/I have read every file change/).check();
+  await page.getByRole('button', { name: 'Approve revert' }).click();
+  await page.waitForFunction(() => /Revert saved: LikeButton was removed/.test(document.body.textContent ?? ''), null, { timeout: 60_000 });
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'page byte-for-byte as before');
+  assert.equal(existsSync(compFile), false, 'new file removed');
+  assert.equal(sha(join(WORK, 'package.json')), pkgBefore, 'package.json untouched');
+  await frame.locator('a.btn').waitFor();
+  assert.equal(await frame.locator('button.like-btn').count(), 0);
+
+  // Broken code is refused before anything is proposed, by the site's own parser.
+  await frame.locator('a.btn').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<a>');
+  await page.getByRole('button', { name: 'Add a component here' }).click();
+  await page.getByLabel('Component code').fill('export default function Broken() { return <p>oops</div>; }\n');
+  await page.getByRole('button', { name: 'Check' }).click();
+  await page.waitForFunction(() => /syntax error, so nothing was proposed/.test(document.querySelector('.modal [role=alert]')?.textContent ?? ''), null, { timeout: 30_000 });
+  evidence.insertBrokenRefused = await page.locator('.modal [role=alert]').textContent();
+  await page.getByRole('button', { name: 'Close' }).click();
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore);
 });
 
 test('emergency stop stops the dev server', async () => {

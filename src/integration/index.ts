@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { tagAstroSource } from '../core/astro-source.ts';
 import { isInside, toRel } from '../core/paths.ts';
 import { settlePlugin } from './settle.ts';
+import { checkCodePlugin } from './check-code.ts';
 
 export interface StudioIntegrationOptions {
   projectRoot: string;
@@ -120,7 +121,7 @@ export function studioIntegration(opts: StudioIntegrationOptions) {
         updateConfig: (c: unknown) => void;
       }) => {
         if (params.command !== 'dev') return; // never in build or preview
-        params.updateConfig({ vite: { plugins: [tagSourcePlugin(opts.projectRoot), previewIsolationPlugin(opts.reportFile), settlePlugin(opts.projectRoot, opts.nonce)] } });
+        params.updateConfig({ vite: { plugins: [tagSourcePlugin(opts.projectRoot), previewIsolationPlugin(opts.reportFile), settlePlugin(opts.projectRoot, opts.nonce), checkCodePlugin(opts.projectRoot, opts.nonce)] } });
         params.injectScript('page', bridgeScript(opts));
       },
     },

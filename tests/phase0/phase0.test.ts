@@ -593,7 +593,7 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
     return !['127.0.0.1', 'localhost'].includes(host);
   });
   const isRepo = existsSync(join(WORK, '.git'));
-  // Static check: Studio's source never runs git and only spawns node (dev server) or taskkill.
+  // Static check: Studio's source never runs git and only spawns node (dev server, and npm's CLI for C3 package installs) or taskkill.
   const srcFiles = walkFiles(join(REPO, 'src')).filter((f) => /\.(ts|mjs|js)$/.test(f));
   const spawners = srcFiles.filter((f) => /child_process/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1).replace(/\\/g, '/')); // same answer on Windows
   const gitUse = srcFiles.filter((f) => /spawn\(\s*['"]git|exec\w*\(\s*['"]git|['"]push['"]/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1).replace(/\\/g, '/'));
@@ -603,7 +603,11 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
     assert.equal(svcNet, '');
     assert.equal(buildNet, '');
     assert.equal(isRepo, false);
-    assert.deepEqual(spawners, ['src/service/devserver.ts']);
+    // packages.ts (C3, D-031) runs npm only: the Node that runs Studio with npm's own CLI file, no shell.
+    assert.deepEqual(spawners, ['src/service/devserver.ts', 'src/service/packages.ts']);
+    const pkgSrc = readFileSync(join(REPO, 'src/service/packages.ts'), 'utf8');
+    assert.deepEqual(pkgSrc.match(/\bspawn\(.*$/gm), ["spawn(process.execPath, [cli, ...args], { cwd: root, env: npmEnv(), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });"]);
+    assert.match(pkgSrc, /join\(dir, 'node_modules', 'npm', 'bin', 'npm-cli\.js'\)/);
     assert.deepEqual(gitUse, []);
   });
 });

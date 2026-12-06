@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, session, hasToken, ApiError } from './api.ts';
 import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules, type Resized } from './preview-client.ts';
 import { EditSession, type TempEdit } from './edit-session.ts';
+import { AddComponent, type InsertionEntry, type InsertionReview } from './AddComponent.tsx';
 import type { Inspection, ResolvedProp, EditLevel } from '../../src/core/styles.ts';
 import type { Impact } from '../../src/core/impact.ts';
 
@@ -17,7 +18,7 @@ const STATUS_TEXT: Record<string, string> = { saved: 'saved', 'saved-recovered':
 const SCOPE_TEXT: Record<string, string> = { element: 'One element', rule: 'Shared CSS rule', token: 'Global design token' };
 interface TreeItem { id: string; kind: string; tag: string; depth: number; text: string; cls: string }
 interface LogLine { time: string; stream: string; text: string }
-type Tab = 'changes' | 'log' | 'errors' | 'dev';
+type Tab = 'changes' | 'log' | 'added' | 'errors' | 'dev';
 
 const PRESETS = [320, 360, 390, 430, 768, 1024, 1440, 1920];
 const SECTIONS: { title: string; props: string[] }[] = [
@@ -79,6 +80,9 @@ export function App() {
   const [errors, setErrors] = useState<{ time: string; text: string; kind: 'browser' | 'security' | 'blocked' }[]>([]);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [tab, setTab] = useState<Tab>('changes');
+  const [addComp, setAddComp] = useState<{ target: { id: string; label: string } | null; initial: InsertionReview | null } | null>(null);
+  const [insertions, setInsertions] = useState<InsertionEntry[]>([]);
+  const [insertCheck, setInsertCheck] = useState<{ ok: boolean; text: string } | null>(null);
   const [handoff, setHandoff] = useState<{ open: boolean; request: string; markdown: string; busy: boolean }>({ open: false, request: '', markdown: '', busy: false });
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -126,6 +130,8 @@ export function App() {
     if (!projectId) return;
     const r = await api.get<{ changes: ChangeView[] }>(`/api/projects/${projectId}/changes`);
     setChanges(r.changes.slice().reverse());
+    const ins = await api.get<{ insertions: InsertionEntry[] }>(`/api/projects/${projectId}/insertions`).catch(() => ({ insertions: [] as InsertionEntry[] }));
+    setInsertions(ins.insertions.slice().reverse());
   }, [projectId]);
 
   // Dev server output, polled.
@@ -375,6 +381,38 @@ export function App() {
     } catch (e) { setNotice({ kind: 'error', text: (e as Error).message }); }
   };
 
+  // ---------------------------------------------------------------- component insertion (C3)
+  const onInserted = async (entry: InsertionEntry, rv: InsertionReview) => {
+    if (!project) return;
+    let found = false;
+    if (rv.kind === 'insert' && entry.usageId) {
+      // The new usage must show up in the preview after reload (the bridge lists it by its ID).
+      for (let attempt = 1; attempt <= 3 && !found; attempt++) {
+        await sleep(700);
+        await reloadPreview();
+        const items = await clientRef.current?.tree().catch(() => []) ?? [];
+        found = items.some((i) => i.id === entry.usageId);
+      }
+    } else await reloadPreview();
+    setAddComp(null);
+    await refreshChanges();
+    if (rv.kind === 'insert') {
+      const text = found ? `${rv.componentName} was added and Studio found it in the preview after reload.` : `${rv.componentName} was saved, but Studio did not find it in the preview after reload. Check Browser errors and Dev server output.`;
+      setInsertCheck({ ok: found, text }); setNotice({ kind: found ? 'ok' : 'error', text }); setTab('added');
+      if (found && entry.usageId) clientRef.current?.select(entry.usageId);
+    } else {
+      setInsertCheck({ ok: true, text: `${rv.componentName} was removed and the files were put back.` });
+      setNotice({ kind: 'ok', text: `Revert saved: ${rv.componentName} was removed.` });
+    }
+  };
+  const revertInsertion = async (e: InsertionEntry) => {
+    if (!project) return;
+    try {
+      const r = await api.post<{ insertion: InsertionReview }>(`/api/projects/${project.id}/insertions/${e.id}/revert`);
+      setAddComp({ target: null, initial: r.insertion });
+    } catch (err) { setNotice({ kind: 'error', text: (err as Error).message }); }
+  };
+
   // ---------------------------------------------------------------- tokens and handoff
   const showTokenUsers = async (token: string) => {
     if (!project || !clientRef.current) return;
@@ -516,6 +554,9 @@ export function App() {
             {(!inspection || inspection.label === 'shared' || inspection.label === 'read only' || inspection.label === 'needs agent') && (
               <button type="button" onClick={() => setHandoff({ open: true, request: '', markdown: '', busy: false })}>Copy handoff for an agent</button>
             )}
+            {selected.id && inspection && dev.status === 'running' && (
+              <button type="button" onClick={() => setAddComp({ target: { id: selected.id!, label: `<${selected.kind === 'component' ? inspection.tag : selected.tag}>` }, initial: null })}>Add a component here</button>
+            )}
 
             {inspection && (
               <section className="group">
@@ -621,7 +662,7 @@ export function App() {
 
       <section className="bottom" aria-label="Changes and output">
         <div className="tabs" role="tablist">
-          {([['changes', `Diff${pending.length ? ` (${pending.length} pending)` : ''}`], ['log', 'Change log'], ['errors', `Browser errors${errors.length ? ` (${errors.length})` : ''}`], ['dev', 'Dev server output']] as [Tab, string][]).map(([k, label]) => (
+          {([['changes', `Diff${pending.length ? ` (${pending.length} pending)` : ''}`], ['log', 'Change log'], ['added', `Added components${insertions.length ? ` (${insertions.filter((i) => i.kind === 'insert' && i.status === 'saved').length})` : ''}`], ['errors', `Browser errors${errors.length ? ` (${errors.length})` : ''}`], ['dev', 'Dev server output']] as [Tab, string][]).map(([k, label]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>
           ))}
           <span className="spacer" />
@@ -692,6 +733,28 @@ export function App() {
               </table>
             )
           )}
+          {tab === 'added' && (
+            <div className="added">
+              {insertCheck && <p className={insertCheck.ok ? 'ok-text' : 'error-text'} role="status">{insertCheck.text}</p>}
+              {insertions.length === 0 ? <p className="hint">No components added yet. Select an element in the preview and choose Add a component here.</p> : (
+                <table className="log">
+                  <thead><tr><th>When</th><th>What</th><th>Page</th><th>Saved?</th><th /></tr></thead>
+                  <tbody>{insertions.map((e) => {
+                    const reverted = insertions.some((x) => x.revertOf === e.id && x.status === 'saved');
+                    return (
+                      <tr key={e.id}>
+                        <td>{new Date(e.time).toLocaleString()}</td>
+                        <td>{e.summary}</td>
+                        <td><code>{e.page}</code></td>
+                        <td><span className={e.status === 'saved' ? 'ok-text' : 'error-text'} title={e.statusDetail}>{e.status === 'saved' ? 'saved' : e.status === 'rolled-back' ? 'not saved' : e.status}</span></td>
+                        <td>{e.kind === 'insert' && e.status === 'saved' && !reverted ? <button type="button" onClick={() => void revertInsertion(e)}>Revert</button> : reverted ? <span className="hint">reverted</span> : null}</td>
+                      </tr>
+                    );
+                  })}</tbody>
+                </table>
+              )}
+            </div>
+          )}
           {tab === 'errors' && (errors.length === 0 ? <p className="hint">No browser errors reported by the preview.</p> : <>{errors.some((e) => e.kind === 'blocked') && <p className="hint">The preview may only load from this computer. Outside requests are blocked on purpose while you edit an isolated copy.</p>}<ul className="mono">{errors.map((e, i) => <li key={i} className={e.kind === 'browser' ? 'error-text' : 'warn-text'}>{e.time} {e.text}</li>)}</ul></>)}
           {tab === 'dev' && (
             <pre className="mono logs">{(dev.command ? `Command: ${dev.command}\n\n` : '') + logs.map((l) => `${l.time.slice(11, 19)} ${l.stream === 'err' ? '!' : ' '} ${l.text}`).join('\n')}</pre>
@@ -700,6 +763,8 @@ export function App() {
       </section>
 
       {adding && <AddProject onClose={() => setAdding(false)} onAdded={async (p) => { await loadProjects(); setProjectId(p.id); setAdding(false); }} canClose={projects.length > 0} />}
+
+      {addComp && project && <AddComponent projectId={project.id} target={addComp.target} initial={addComp.initial} onClose={() => setAddComp(null)} onApplied={onInserted} />}
 
       {handoff.open && (
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="handoff-title">

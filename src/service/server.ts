@@ -14,8 +14,16 @@ import { buildHandoff } from '../core/handoff.ts';
 import { AdapterRegistry, PromptStore, GateRefused, SANDBOX_STATUS } from '../core/gates.ts';
 import { DevServer, commandFor } from './devserver.ts';
 import { scanProject } from '../core/safety-scan.ts';
+import { planInsert, type InsertPlan, type Position } from '../core/insert.ts';
+import { InsertionStore, type InsertionProposal, type PackageTool } from '../core/insertions.ts';
+import { lookupPackages, npmTool, type PackageInfo } from './packages.ts';
+import { createTwoFilesPatch } from 'diff';
 
-export interface StudioOptions { port: number; dataDir: string; uiDir: string; testAdapters?: boolean }
+export interface StudioOptions {
+  port: number; dataDir: string; uiDir: string; testAdapters?: boolean;
+  /** Test seam: replaces npm for component insertions (lookups and installs). Production passes nothing. */
+  packages?: { tool: PackageTool; lookup: typeof lookupPackages };
+}
 
 interface ProjectRecord {
   id: string;
@@ -63,6 +71,11 @@ export async function startStudio(opts: StudioOptions) {
   const adapters = new AdapterRegistry(!!opts.testAdapters);
   const devServers = new Map<string, DevServer>();
   const changeStores = new Map<string, ChangeStore>();
+  const insertionStores = new Map<string, InsertionStore>();
+  const packageTool = opts.packages?.tool ?? npmTool;
+  const packageLookup = opts.packages?.lookup ?? lookupPackages;
+  /** Reviewed plans by proposal ID, kept with the proposal until it is applied or discarded. */
+  const insertPlans = new Map<string, { plan: InsertPlan; packages: PackageInfo[] }>();
   let origins: string[] = [];
 
   const loadProjects = (): ProjectRecord[] => (existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, 'utf8')).projects : []);
@@ -79,6 +92,11 @@ export async function startStudio(opts: StudioOptions) {
   const changesFor = (id: string) => {
     let s = changeStores.get(id);
     if (!s) { s = new ChangeStore(join(dataDir, 'projects', id, 'changes.jsonl')); changeStores.set(id, s); }
+    return s;
+  };
+  const insertionsFor = (id: string) => {
+    let s = insertionStores.get(id);
+    if (!s) { s = new InsertionStore(join(dataDir, 'projects', id, 'insertions')); insertionStores.set(id, s); }
     return s;
   };
   const devFor = (id: string) => {
@@ -262,6 +280,71 @@ export async function startStudio(opts: StudioOptions) {
   route('POST', '/api/projects/:id/changes/:cid/revert', ({ params }) => {
     const p = project(params[0]);
     return { proposal: publicProposal(changesFor(p.id).proposeRevert(p.id, new ProjectFiles(p.root), params[1])) };
+  });
+
+  // ------------------------------------------------------------------ component insertion (C3)
+  const publicInsertion = (p: InsertionProposal, files: ProjectFiles) => {
+    const page = p.steps.find((st) => st.rel === p.page)!;
+    const before = files.read(p.page).content;
+    const extra = insertPlans.get(p.id);
+    return {
+      id: p.id, kind: p.kind, revertOf: p.revertOf, summary: p.summary, componentName: p.componentName, usageId: p.usageId, page: p.page,
+      pageDiff: createTwoFilesPatch(`a/${p.page}`, `b/${p.page}`, before, page.after ?? '', '', '', { context: 3 }),
+      files: p.steps.filter((st) => st.rel !== p.page).map((st) => ({ rel: st.rel, role: st.role, action: st.after === null ? 'delete' : 'create', content: st.after })),
+      unchangedFiles: extra ? extra.plan.files.filter((f) => f.exists).map((f) => f.rel) : [],
+      packages: extra ? extra.packages : p.restorePackages ? p.packages.map((x) => ({ ...x, reason: 'restored to before the insertion', warning: null })) : [],
+      packageAction: p.kind === 'insert' ? (p.packages.length ? 'install' : 'none') : (p.restorePackages ? 'remove' : 'none'),
+      existingPackages: extra?.plan.existingPackages ?? [],
+      importLine: extra?.plan.importLine ?? null, usage: extra?.plan.usage ?? null,
+      hydration: extra?.plan.hydration ?? null, findings: extra?.plan.findings ?? [], notes: extra?.plan.notes ?? [],
+    };
+  };
+
+  route('POST', '/api/projects/:id/insert/plan', async ({ params, body }) => {
+    const p = project(params[0]);
+    const files = new ProjectFiles(p.root);
+    const d = devServers.get(p.id);
+    if (!d || d.status !== 'running') throw new HttpError(409, 'preview_needed', 'Start the preview first: Studio checks new code with the site\'s own dev server');
+    const plan = planInsert(files, {
+      code: str(body.code, 'code', 200_000), source: body.source === undefined ? undefined : str(body.source, 'source', 300), licence: body.licence === undefined ? undefined : str(body.licence, 'licence', 300),
+      targetId: str(body.targetId, 'targetId', 600), position: str(body.position, 'position', 10) as Position, text: body.text === undefined ? undefined : str(body.text, 'text', 300),
+    });
+    const toCheck = plan.files.filter((f) => !f.exists).map((f) => ({ name: f.rel.split('/').pop()!, code: f.content }));
+    let checks;
+    try { checks = await d.checkCode(toCheck); } catch (e) { throw new EditRefused(`Studio could not check the code, so it was not proposed: ${(e as Error).message.slice(0, 300)}`); }
+    const bad = checks.filter((c) => !c.ok);
+    if (bad.length) throw new EditRefused(`The pasted code has a syntax error, so nothing was proposed. ${bad.map((b) => `${b.name}: ${b.error}`).join(' ')}`.slice(0, 1200));
+    let packages: PackageInfo[] = [];
+    if (plan.packages.length) {
+      try { packages = await packageLookup(p.root, plan.packages); } catch (e) { throw new EditRefused(`Studio could not look up the packages, so nothing was proposed: ${(e as Error).message.slice(0, 400)}`); }
+    }
+    const proposal = insertionsFor(p.id).proposeInsert(p.id, files, plan, packages.map(({ name, version, licence }) => ({ name, version, licence })));
+    insertPlans.set(proposal.id, { plan, packages });
+    security('service', 'insert-planned', { project: p.id, component: plan.componentName, files: proposal.steps.map((st) => st.rel), packages: packages.map((x) => `${x.name}@${x.version}`) });
+    return { insertion: publicInsertion(proposal, files) };
+  });
+
+  route('POST', '/api/projects/:id/insertions/:pid/apply', async ({ params, body }) => {
+    const p = project(params[0]);
+    const store = insertionsFor(p.id);
+    const prop = store.get(params[1]);
+    if (!prop || prop.projectId !== p.id) throw new EditRefused('Unknown or expired proposal');
+    if (body.approveFiles !== true) throw new HttpError(400, 'approval_needed', 'Approve the files first');
+    const touchesPackages = prop.kind === 'insert' ? prop.packages.length > 0 : prop.restorePackages;
+    if (touchesPackages && body.approvePackages !== true) throw new HttpError(400, 'approval_needed', 'Approve the package changes separately first');
+    const since = Date.now();
+    const entry = await store.apply(prop.id, p.id, new ProjectFiles(p.root), touchesPackages ? packageTool : null);
+    insertPlans.delete(prop.id);
+    security('service', prop.kind === 'insert' ? 'insert-applied' : 'insert-reverted', { project: p.id, entry: entry.id, files: entry.files.map((f) => f.rel) });
+    await devServers.get(p.id)?.settle([entry.page], since);
+    return { insertion: entry };
+  });
+  route('POST', '/api/projects/:id/insertions/:pid/discard', ({ params }) => { insertPlans.delete(params[1]); return { discarded: insertionsFor(project(params[0]).id).discard(params[1]) }; });
+  route('GET', '/api/projects/:id/insertions', ({ params }) => { const p = project(params[0]); return { insertions: insertionsFor(p.id).history(p.id, new ProjectFiles(p.root)).map(({ pageHunks: _h, ...e }) => e) }; });
+  route('POST', '/api/projects/:id/insertions/:iid/revert', ({ params }) => {
+    const p = project(params[0]);
+    const files = new ProjectFiles(p.root);
+    return { insertion: publicInsertion(insertionsFor(p.id).proposeRevert(p.id, files, params[1]), files) };
   });
 
   route('POST', '/api/projects/:id/handoff', async ({ params, body }) => {

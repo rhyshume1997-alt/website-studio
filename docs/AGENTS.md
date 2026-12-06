@@ -7,6 +7,7 @@ Studio can let AI agents open sites, edit them and approve their own changes, bu
 1. Start Studio with agent access: `npm start -- --agents`, or make a launcher that does it with `npm run desktop-shortcut -- --agents`.
 2. Studio prints where the agent key is: `agent-access.json` in its data folder (`.studio-data` in the Studio folder by default).
 3. Every change an agent makes is in `security.jsonl` in the same folder (`agent-request` before, `agent-action` after).
+4. Click **Agents** in Studio to list the GitHub accounts or repositories whose code agents may run without asking. A copy an agent makes from anywhere else waits there until you click **Allow its code to run**. You can also share one of your own copies with agents, or stop agents using a copy.
 
 Agents can't touch your other projects. Close Studio to end agent access: the key file is removed and the key stops working.
 
@@ -26,9 +27,11 @@ Several agents can work at once, each on its own copy: each copy's preview runs 
 
 ## Limits
 
-- Agents can only work on copies Studio made by importing into the `workFolder` named in `agent-access.json`. A folder put there by hand doesn't count.
+- Agents can only work on copies they made by importing into the `workFolder` named in `agent-access.json`, or copies the owner shared. A folder put there by hand doesn't count, and nor do the owner's own imports.
+- A copy from a source that is not on the owner's list can be looked at but not approved or started until the owner allows it. If approving says so, tell the owner which copy is waiting. A site rebuilt from its live pages can always run.
+- Agents can't add components or packages: that is new code, so only the owner adds it.
 - Agents can only copy public GitHub repositories: agent imports never use the owner's GitHub sign-in.
-- Some parts of Studio are owner-only: the security log, prompts, adapters, handoff and the sandbox.
+- Some parts of Studio are owner-only: the security log, prompts, adapters, handoff, the sandbox and the Agents settings.
 - Starting a copy's dev server runs that site's own code on the owner's computer. Only open repositories you would run yourself.
 - Nothing is pushed or deployed. Copies have no push link.
 - The owner decides what happens to a copy afterwards.

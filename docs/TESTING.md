@@ -932,3 +932,13 @@ Full chain on `619cac1` (with the restarted-window message and its e2e test), sa
 | `npm run test:platform` | 6 of 6 passed |
 
 The live run above replaces the earlier NOT RUN notes for the Agents panel (each written when the run had not been done yet).
+
+### Linux CI and folder identity
+
+Linux CI (`CI (Linux)`, unit tests) failed from `eec93bc` to `a782a3e` and was not noticed until 6 Dec 2026: the test with a folder deleted and made again at the same path found the new folder treated as the original copy, because Linux (ext4) gives a new folder the file number of one just deleted. Windows does not reuse file numbers like this, so the local runs passed. Fixed in `34127ff`: a copy's identity is now device, file number and creation time; records with the older two-part identity still compare on device and file number (tested with such a record in `agents.test.ts`).
+
+| Run | Result |
+| --- | --- |
+| GitHub Actions `CI (Linux)` on `34127ff` | passed (first green Linux run since `7756115`) |
+| GitHub Actions `CI (Windows, reporting)` on `34127ff` | passed |
+| Full chain on `34127ff`, same clone method, machine and versions as above | typecheck, licences and UI build passed; unit 162 of 162; Phase 0 16 of 16; e2e 27 passed, 1 skipped (the designed Windows skip); isolation 4 of 4; platform 6 of 6 |

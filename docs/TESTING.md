@@ -470,3 +470,76 @@ Both checks showed "Verified" after reload. This was a manual run, not an automa
 
 **Not covered:** Tailwind 3 (`@tailwind` directives are detected but no Tailwind 3 project was run), arbitrary values other than colours and plain lengths, and live preview of class edits (not offered: Tailwind builds CSS from saved files).
 
+
+## Stale CSS after save (6 Dec 2026)
+
+Branch `claude/stale-css-after-save`, based on `d12e5ad`. This covers the two open problems from the C2 section: "drag handles" and "loop copies" sometimes kept the old CSS after a save, and on GitHub's Linux runner a new Tailwind utility (`px-8`) never got CSS. They have one cause: **a stylesheet request that is already running while the dev server handles a save can be cached with the old CSS**. Every later reload is then served that cached copy (with the same ETag, so the browser gets "304 Not Modified") until the file changes again. That explains why waiting longer and reloading again never helped.
+
+Versions: Node 22.23.5, Playwright 1.63.0, and in the fixture Astro 7.4.13, Vite 8.4.0, `@astrojs/vite-plugin-astro` 0.1.3, `@tailwindcss/vite` 4.3.5. The owner's Windows 11 machine. The e2e viewport was 1600×1000 at 2×, with the preview 1440 wide.
+
+### How the two cases happen
+
+Vite keeps a transform result only if the request started after the module's last *hard* invalidation (`timestamp > mod.lastInvalidationTimestamp` in `vite/dist/node/chunks/node.js`). When a file changes, Vite first hard-invalidates the file's modules and everything that imports them. Then each plugin's update hook runs, and finally Vite's update step. That step only sets a separate HMR timestamp, so it does not stop a request that is already running from being cached.
+
+- **Tailwind (problem 2).** On the first visit to `/tailwind`, building the browser's copy of `src/styles/tailwind.css` took about 2 seconds. Tailwind scans the whole test copy, including its `node_modules`, which is 10,366 files. Tailwind tells Vite which files the stylesheet depends on only when the build finishes. In the C2 test the save landed about 1.9 seconds after that first visit, inside the build. The stylesheet had no link to `tailwind.astro` yet, so Vite did not invalidate it ("(client) [no modules matched] src/pages/tailwind.astro"). If the scan had already read the old file, the old build was cached for good. Whether the scan reads the file before or after the save depends on machine speed. That fits Linux failing every time and Windows passing, but the Linux timing is an inference, because GitHub's job logs need sign-in.
+- **Component `<style>` (problem 1).** In a captured "drag handles" failure, the preview reloaded 5 ms before the save. Its request for `index.astro?astro&type=style…` arrived 6 ms after Vite invalidated the module. The rebuild read Astro's compile cache before Astro cleared it for the saved file, and finished after Vite's update step, so the old CSS (ETag `5d5-2LK5…`) was cached. The next three reloads all received that ETag, and the check failed with `padding expected "24px 32px", browser shows "16px 32px"`. The saved file was correct.
+
+Things ruled out on the way:
+- The test copy being git-ignored (Tailwind found and read the file).
+- The atomic rename being reported as a new file (every save was a `change` event).
+- A path mismatch between Tailwind's scanner and Vite's watcher.
+- The bridge's own override `<style>`.
+
+### Evidence
+
+Investigation scripts, kept in `test-artifacts/tools/` (git-ignored), start a real Astro dev server on a copy of the fixture with Studio's wrapper config, and save files with Studio's own `replaceIfUnchanged()`:
+
+| Run | Without the fix | With the fix |
+| --- | --- | --- |
+| `repro-race.ts`, `DELAY=1500` (open `/tailwind`, save `px-8` 1.5 s later, wait 700 ms, reload) | stale in all 6 runs that finished during the investigation (a seventh stopped with a script error); `padding-left: 0px` even after another reload, and the browser's module had no `.px-8` | 3 of 3 runs OK (`32px`); settle waited 80–92 ms |
+| `repro-race.ts` with `DELAY` 0, 800, 2200 or 3500 ms | OK: outside the window | not run |
+| `repro.ts`, 6 saves of `index.astro`'s `<style>` while another client keeps requesting the page and its style module | 1 stale out of 6 in one run (server-rendered CSS new, the browser module old); 0 out of 10 and 0 out of 6 in two other runs | 0 out of 6 (with a 300 ms delay added to Astro's update handling; settle waited about 313 ms, so it waits for Astro's handling to finish) |
+
+The component case is too rare to compare directly. Its mechanism comes from the captured e2e log and from Vite's code, as described above.
+
+### The fix
+
+After Studio saves a file, the service calls a new endpoint in the dev-only integration (`src/integration/settle.ts`, `POST /__website_studio/settle`, checked against the session nonce), and the UI then reloads the preview as before. The endpoint:
+
+1. Waits until the dev server has handled that save (at most 3 seconds). Its plugin hook runs after Astro's, so Astro's compile cache is already cleared.
+2. Lets requests that are already running finish (at most 5 seconds).
+3. Hard-invalidates every stylesheet module and the saved file's own modules in every Vite environment.
+
+A running request can no longer be cached after step 3, and the next load rebuilds the CSS from the files on disk. If something times out, Studio still invalidates the caches and notes it in the dev server log. Nothing is written into the client project. The fixture's `@source` line stays reverted.
+
+`tests/unit/settle.test.ts` (6 tests) covers:
+- which modules count as stylesheets;
+- refusing a wrong nonce, bad JSON, outside or absolute paths, and too many files;
+- waiting for the update;
+- not counting an update from before the save;
+- waiting for running requests;
+- giving up on a request that never ends.
+
+When a style check fails, the e2e tests "loop copies", "drag handles" and "Tailwind classes (C2)" now attach a CSS diagnosis to the failure: which sheets in the preview have the new value, whether the server-rendered page and each stylesheet module have it now, and the last 40 dev server log lines.
+
+### Results
+
+`npm run test:e2e` five times in a row, working tree on `d12e5ad` plus this change: 18/18 in all five runs (134, 140, 142, 142 and 142 s). No settle warnings in the dev server logs. Locally the component case was already rare before the fix, so five clean local runs alone do not prove it is fixed. The repro above and GitHub's runs are the better test.
+
+Full check chain (`npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform`) on commit `6530787`, exit 0:
+
+| Suite | Result |
+| --- | --- |
+| typecheck, licences, UI build | pass (no dependency changes; the licence check lists the same indirect exceptions as before) |
+| unit | 97/97 (6 new in `tests/unit/settle.test.ts`) |
+| Phase 0 | 16/16 |
+| e2e | 18/18 (a sixth clean run in a row) |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+The chain ran in a fresh clone of the commit checked out with LF line endings, as the Windows CI job does (`core.autocrlf false`). The first attempt ran in this worktree, which Git had checked out with CRLF line endings (`core.autocrlf true`). There, 12 unit tests failed (85/97) because they compare edited fixture files against `
+` line endings. That has nothing to do with this change: the same tests pass on the LF checkout.
+
+**NOT RUN:** GitHub CI (Linux and Windows) for this branch. Nothing has been pushed. A push needs the owner's go-ahead.
+
+**Follow-up worth considering:** the e2e and acceptance tests copy the fixture *with* its `node_modules`, so Tailwind scans more than 10,000 files on every rebuild. Excluding them would make builds faster and the race window much shorter. This change doesn't need it.

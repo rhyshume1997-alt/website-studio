@@ -2,7 +2,7 @@
 // import jobs with fake tools. No network, no git, no npm.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, cpSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, cpSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parseLink, isPrivateHost, filesToLeaveOut, findAstroApps, installFolder, SiteLinks, freeFolder, LinkRefused } from '../../src/core/site-link.ts';
@@ -10,7 +10,8 @@ import { routeFor, assetPath, rewriteCssUrls, processCss, resolveMarkers, buildA
 import { indexAstro } from '../../src/core/astro-source.ts';
 import { Importer, cloneArgs, REMOVE_REMOTE_ARGS, type ImportTools, type ImportJob } from '../../src/service/importer.ts';
 
-const tmp = () => mkdtempSync(join(tmpdir(), 'ws-import-'));
+// Real, long path: Windows runners give a short 8.3 temp path (RUNNER~1), which Studio expands.
+const tmp = () => realpathSync.native(mkdtempSync(join(tmpdir(), 'ws-import-')));
 const put = (root: string, rel: string, text: string) => { mkdirSync(join(root, rel, '..'), { recursive: true }); writeFileSync(join(root, rel), text); };
 const astroApp = (root: string, rel = '') => {
   put(root, join(rel, 'package.json'), JSON.stringify({ name: 'x', dependencies: { astro: '7.4.13' } }));

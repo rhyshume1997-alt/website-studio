@@ -855,3 +855,26 @@ Full chain on `bb79945`, same clone method, machine and versions as above:
 | `npm run test:platform` | 6 of 6 passed |
 
 NOT RUN: a live run of the Agents panel with real agents on the owner's Studio (covered by the e2e test only).
+
+### Fourth review
+
+ChatGPT re-checked `bb79945` on 6 Dec 2026 and would approve as an experimental local editor for trusted projects, subject to a decision on rebuilt sites. The owner chose to keep rebuilt sites running without asking, checked with Astro's own parser as well. ChatGPT's two P2s: re-check the folder before installing a waiting copy's packages and before granting, and use one permission decision per import.
+
+Fixed in `30b6d27`:
+
+- `astroTreeProblems` parses every generated `.astro` file with `@astrojs/compiler-rs` and walks the tree, deny by default. Tested: the hostile live page gives no problems on pages, layout and components; 25 hand-made bad cases are each caught by the tree check alone (spreads, `<SCRIPT>`, JSON-LD with an expression or content, `<x.Evil />`, `define:vars`, fragments, non-string Site props, an expression attribute on Site, wrong imports, import attributes, top-level code, a line separator in the frontmatter comment, layout-only expressions in a page, an unreadable file).
+- The run decision is made once per import, before packages are installed, and the copy is recorded with it; a source removed during the import leaves the copy waiting. A rebuild with problems gets no packages. Tested in `agents.test.ts`.
+- Allowing a waiting copy checks the folder's identity and the install folder's real path before installing and again before granting. Tested by replacing the folder during the install: the copy stays waiting with an error.
+
+Full chain on `30b6d27`, same clone method, machine and versions as above:
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run licences`, `npm run build:ui` | passed |
+| `npm test` | 161 of 161 passed |
+| `npm run test:phase0` | 16 of 16 passed |
+| `npm run test:e2e` | 26 passed, 1 skipped (the designed Windows skip), 0 failed |
+| `npm run test:isolation` | 4 of 4 passed |
+| `npm run test:platform` | 6 of 6 passed |
+
+NOT RUN: a live run of the Agents panel with real agents on the owner's Studio (covered by the e2e test only).

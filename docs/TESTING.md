@@ -550,3 +550,55 @@ The chain ran in a fresh clone of the commit checked out with LF line endings, a
 This is the first Linux pass of the C2 end-to-end test ("Tailwind classes (C2)"), which failed on every earlier Linux run. Per-test counts were not read, because GitHub's job logs need sign-in; a passing end-to-end step means every e2e test passed. One clean run on each platform is good evidence for the Tailwind case, which failed every time before. For the rarer component case it is one more clean run, not proof.
 
 **Follow-up worth considering:** the e2e and acceptance tests copy the fixture *with* its `node_modules`, so Tailwind scans more than 10,000 files on every rebuild. Excluding them would make builds faster and the race window much shorter. This change doesn't need it.
+
+## Slice C3: add a pasted component to a page (6 Dec 2026)
+
+Branch `claude/c3-insert-component`, on top of the C2 branch at `adb107b`. Decisions in D-031: decision 2 (trust after approval), 4 (paste, or a link the owner gives) and 6 (`client:` only when the code needs it). Versions: Node 22.23.5, npm 10.9.9, Playwright 1.63.0 (Chromium 153.0.8010.12), and in the fixture Astro 7.4.13 and Vite 8.4.0. The owner's Windows 11 machine. The e2e viewport was 1600×1000 at 2×, with the preview 1440 wide.
+
+### Full check chain
+
+On commit `825b8bb`, in a fresh clone checked out with LF line endings (`core.autocrlf false`, as the CI jobs do), after `npm ci --ignore-scripts` in the repository and the fixture. The chain was `npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform`, and it exited with 0:
+
+| Suite | Result |
+| --- | --- |
+| typecheck, licences, UI build | pass (no dependency changes) |
+| unit | 117/117 (20 new in `tests/unit/insert.test.ts`) |
+| Phase 0 | 16/16 |
+| e2e | 19/19 (1 new: "add a component (C3)") |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+The first chain run, on `d2ebf12`, failed T16 (15/16). T16's static check looks for the text `child_process` in Studio's source, and `insert.ts` listed it among the Node modules a pasted component may not import. `825b8bb` now takes that list from `node:module` (`builtinModules`). T16 was updated on purpose for C3: it now allows `src/service/packages.ts` as a second file that starts processes, and checks that its only `spawn` call starts npm's own CLI with the Node that runs Studio, without a shell.
+
+### What the new e2e test does (through the real interface)
+
+1. Selects "Book a visit" on the home page and chooses **Add a component here**.
+2. Pastes a small interactive component (`"use client"`, `useState`, `onClick`), gives the licence "MIT", chooses **Below** and presses **Check**.
+3. The review shows:
+   - the new file `src/components/LikeButton.tsx`;
+   - "Adds client:load because … starts with "use client"";
+   - the import line and `<LikeButton client:load />` in the page diff;
+   - "Uses packages the project already has: react".
+   Nothing has been written yet, and **Approve and add** stays disabled until the tick.
+4. Approves. Studio finds the new usage in the preview after reload ("LikeButton was added and Studio found it in the preview after reload"). In Browse mode, a click changes it to "Like: 1", so the island hydrated.
+5. Reverts from the **Added components** tab. The page is byte-for-byte as before, the new file is gone, and `package.json` is unchanged.
+6. Pastes broken TSX (`<p>oops</div>`). It is refused before anything is proposed, with the parser's own message ("Expected corresponding JSX closing tag for 'p'").
+
+The earlier run of the same test, before it switched to Browse mode for the click, failed only at step 4's click: Edit mode catches clicks to select elements. The insertion and the check after reload had already passed.
+
+### Real npm (manual check, not an automated test)
+
+`test-artifacts/c3/npmcheck.ts` (git-ignored) ran on a scratch copy of the fixture, under Studio's network guard, using Studio's own `planInsert`, `lookupPackages`, `InsertionStore` and `npmTool`. The pasted component imported `cn` from `@/lib/utils`.
+
+| Step | Result |
+| --- | --- |
+| Packages needed | `clsx`, `tailwind-merge` (for the standard `cn` helper Studio adds) |
+| `npm view` | `clsx@2.1.1` MIT, `tailwind-merge@3.7.3` MIT (773 ms) |
+| Install and write | saved (751 ms); `package.json` has `"clsx": "2.1.1"` and `"tailwind-merge": "3.7.3"`; both are in `node_modules` |
+| Revert | 678 ms. `package.json`, `package-lock.json` and the page are byte-for-byte as before; `src/lib/` and the component file are gone; `tailwind-merge` is removed from `node_modules`. `clsx` stays in `node_modules`, because the fixture's lockfile already had it as an indirect dependency. |
+
+**NOT RUN:**
+- **Real npm in CI.** The automated tests use a fake package tool, so they need no registry access.
+- **Pasting from a registry URL** (the second half of decision 4). It is not built yet: Studio's own process runs under the network guard. A pasted registry item (JSON) works.
+- **The Tailwind set-up step** (plan section 4, C3). It is not built yet. A component that uses Tailwind classes in a project without Tailwind gets a warning before approval.
+- **GitHub CI for this branch.** It will run once a pull request to `main` is opened.

@@ -748,3 +748,35 @@ Full chain run on `05acca0` in a fresh clone with LF line endings (`git clone --
 | `npm run test:platform` | 6 of 6 passed |
 
 NOT RUN: GitHub CI for this branch (no pull request opened for it). Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.
+
+## Agent access (D-033) and two agents at once (6 Dec 2026)
+
+Branch `claude/agent-access` (on `claude/studio-combined`). Nothing merged into `main`.
+
+### Full chain
+
+Run on `52deadb` in a fresh clone with LF line endings (`git clone --no-local -c core.autocrlf=false`, `npm ci --ignore-scripts` in the repository and in `fixtures/astro-basic`), on the owner's Windows 11 Home machine, Node 22.23.5, npm 10.9.9, Playwright 1.63.0 (Chromium), default test viewports (e2e 1600x1000):
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run licences`, `npm run build:ui` | passed |
+| `npm test` | 156 of 156 passed |
+| `npm run test:phase0` | 16 of 16 passed |
+| `npm run test:e2e` | 26 passed, 1 skipped (the designed Windows skip in `launch.test.ts`), 0 failed. Includes the new test where an agent with its own key edits a rebuilt copy and approves it. |
+| `npm run test:isolation` | 4 of 4 passed |
+| `npm run test:platform` | 6 of 6 passed |
+
+Earlier runs on this branch: `99e9e69` failed one e2e test (the new agent test clicked an "Edit" button that is not needed, because Edit mode is the default; test fixed in `1cde544`, which then passed). `70b3a84` passed the full chain.
+
+### Live run with two agents
+
+On the owner's machine, Studio started from the Desktop launcher with `--app --agents` (`70b3a84`). Two AI agents (subagents of this session) were started at the same moment. Each read `agent-access.json`, opened Studio in its own tab of the browser built into the Claude app, pasted `https://github.com/rhyshume1997-alt/website-studio/tree/main/fixtures/astro-basic`, approved the copy, started its preview, made one text edit, reviewed the diff and approved it.
+
+| Agent | Copy | Change | Studio's check |
+| --- | --- | --- | --- |
+| A | `StudioWork/website-studio-3` | `<h1>` text to "Welcome, from agent A" (`src/pages/index.astro:16`) | Verified in the browser after reload |
+| B | `StudioWork/website-studio-2` | "Book a visit" link text to "Book a table (agent B)" (line 18) | Verified in the browser after reload |
+
+Checked afterwards from the files: each copy has only its own change, neither copy has a git remote, and `security.jsonl` has one `agent-action` line for each agent's approval. The run found that both copies were listed as "astro-basic" in the project list; fixed in `52deadb` (the folder is added when names clash).
+
+NOT RUN: GitHub CI for this branch (no pull request opened). The live run used the built-in browser of the Claude app, not Chrome or Edge directly. Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.

@@ -919,3 +919,16 @@ Found and fixed during the run:
 - The agent's link page and the "Not supported" message now say when a copy waits for the owner (`69cf78e`).
 
 The copy `StudioWork\blog-tutorial-demo` is left in place for the owner to keep or delete.
+
+Full chain on `619cac1` (with the restarted-window message and its e2e test), same clone method, machine and versions as above:
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run licences`, `npm run build:ui` | passed |
+| `npm test` | 162 of 162 passed |
+| `npm run test:phase0` | 16 of 16 passed |
+| `npm run test:e2e` | 27 passed, 1 skipped (the designed Windows skip), 0 failed |
+| `npm run test:isolation` | 4 of 4 passed |
+| `npm run test:platform` | 6 of 6 passed |
+
+The live run above replaces the earlier NOT RUN notes for the Agents panel (each written when the run had not been done yet).

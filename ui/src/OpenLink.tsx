@@ -88,7 +88,7 @@ export function OpenLink({ onReady, agent = false }: { onReady: (root: string) =
             <li>{agent ? "Copies the latest version only, without the owner's GitHub sign-in, so only public repositories work." : 'Copies the latest version only, with git and your normal GitHub sign-in.'}</li>
             <li>Removes the push link, so nothing can be pushed from the copy by mistake.</li>
             <li>Leaves out <code>.env</code> files, keys, credential files and deployment links.</li>
-            <li>Installs packages with <code>--ignore-scripts</code>: package scripts never run.</li>
+            <li>Installs packages with <code>--ignore-scripts</code>: package scripts never run.{agent ? " If the repository is not on the owner's list, this waits until the owner allows the copy." : ''}</li>
           </ul>
           <button type="button" className="primary" onClick={() => void start('repo')}>Copy and set up</button>
         </div>

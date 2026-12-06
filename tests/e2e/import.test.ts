@@ -267,6 +267,7 @@ test('an agent copies a repository not on the owner\'s list; it waits until the 
     const refused = await agent.locator('.modal .error-text[role="alert"]').textContent();
     evidence.agentRefused = refused;
     assert.match(refused ?? '', /^Not supported/);
+    assert.match(refused ?? '', /ask them to allow it under Agents/, 'the agent is told what to do');
 
     // The owner allows it in the Agents panel.
     await page.getByRole('button', { name: 'Agents' }).click();

@@ -861,7 +861,7 @@ function AddProject({ onClose, onAdded, canClose, agent }: { onClose: () => void
           {canClose && <button type="button" onClick={onClose}>Cancel</button>}
         </div>
         {error && <p className="error-text" role="alert">{error}</p>}
-        {check && !check.ok && <div className="row-actions"><p className="error-text" role="alert">Not supported: {check.reason}</p><button type="button" onClick={() => void inspectFolder(check.root || path)}>Check again</button></div>}
+        {check && !check.ok && <div className="row-actions"><p className="error-text" role="alert">Not supported: {check.reason}{agent ? " If this copy is waiting for the owner, ask them to allow it under Agents, then check again." : ''}</p><button type="button" onClick={() => void inspectFolder(check.root || path)}>Check again</button></div>}
         {check?.ok && (
           <div className="approve">
             <p>Found Astro {check.astroVersion} in <code>{check.root}</code></p>

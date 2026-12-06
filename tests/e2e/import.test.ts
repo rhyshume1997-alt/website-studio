@@ -308,7 +308,8 @@ test('an agent copies a repository not on the owner\'s list; it waits until the 
     const applied = log.filter((e) => e.event === 'agent-action' && e.detail?.path?.startsWith(`/api/projects/${id}/proposals/`) && e.detail.path.endsWith('/apply'));
     assert.equal(applied.length, 1, 'the agent\'s approval is in the security log');
     assert.ok(log.some((e) => e.event === 'agent-request' && e.detail?.rid === applied[0].detail?.rid), 'logged before it ran, under the same number');
-    assert.ok(log.some((e) => e.event === 'agent-needs-owner'), 'the refusal is logged');
+    assert.ok(log.some((e) => e.event === 'copy-recorded' && (e.detail as { agents?: string; packagesWaiting?: boolean } | null)?.agents === 'waiting' && (e.detail as { packagesWaiting?: boolean }).packagesWaiting === true), 'recorded as waiting, packages not installed');
+    assert.ok(log.some((e) => e.event === 'agent-copy-installed'), 'packages installed once the owner allowed it');
     assert.ok(log.some((e) => e.event === 'agent-copy-allowed'), 'and the owner allowing it');
     await agent.screenshot({ path: join(RUN, '05-agent-edited.png') });
     await agent.getByRole('button', { name: 'Stop dev server' }).click();

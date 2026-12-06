@@ -601,4 +601,14 @@ The earlier run of the same test, before it switched to Browse mode for the clic
 - **Real npm in CI.** The automated tests use a fake package tool, so they need no registry access.
 - **Pasting from a registry URL** (the second half of decision 4). It is not built yet: Studio's own process runs under the network guard. A pasted registry item (JSON) works.
 - **The Tailwind set-up step** (plan section 4, C3). It is not built yet. A component that uses Tailwind classes in a project without Tailwind gets a warning before approval.
-- **GitHub CI for this branch.** It will run once a pull request to `main` is opened.
+
+### GitHub CI
+
+Draft pull request 15 (`claude/c3-insert-component` into `main`, stacked on pull request 14), commit `cd83112`. Results read from GitHub's public Actions API (run, job and step conclusions), 6 Dec 2026:
+
+| Run | Runner | Result |
+| --- | --- | --- |
+| 47661823919, CI (Linux) | `ubuntu-24.04` | success. Job "Typecheck, licences, UI build, unit tests": every step success (14:36:12 to 14:36:30 UTC). Job "Phase 0, end-to-end, isolation and platform tests": every step success (14:36:11 to 14:38:57 UTC) |
+| 47661823998, CI (Windows, reporting) | `windows-2025` | success. Typecheck, licences, UI build, unit, platform, Phase 0, end-to-end and isolation steps all success (14:36:11 to 14:41:21 UTC) |
+
+Per-test counts were not read, because GitHub's job logs need sign-in; a passing step means every test in that suite passed. Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.

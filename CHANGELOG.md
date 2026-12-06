@@ -23,6 +23,15 @@
 - **How it works:** the dev-only integration wraps each such usage in `<!--ws-use:ID-->` and `<!--/ws-use:ID-->` comments. Nothing is passed into the component and nothing reaches a production build (checked by Phase 0 T2). Usages it can't safely mark are left alone (ARCHITECTURE.md lists the rules).
 - **Tests:** `tests/unit/components.test.ts` (6 tests) and one new end-to-end test. The fixture gains `Badge.tsx`, a server-rendered component, so five assertions in existing tests now expect line numbers in `index.astro` to be one higher (the new import adds a line). `ws-use:` is added to Phase 0's checks that builds contain no Studio markers.
 
+## Unreleased (5 Dec 2026), desktop app window (D-029), branch `claude/desktop-app`
+
+- **Desktop app:** `npm run app` (or `npm start -- --app`) opens Studio in its own Chrome or Edge window, already signed in. If neither browser is found, Studio prints the usual address. `WS_BROWSER` chooses the browser.
+- **Desktop shortcut:** `npm run desktop-shortcut` writes a launcher to your Desktop (`Website Studio.cmd`, `Website Studio.command` or `website-studio.desktop`). `--dir <folder>` puts it somewhere else. On Windows the Desktop folder comes from the registry, so a OneDrive Desktop is found.
+- **One-time launch code:** the window gets a single-use code that expires after 60 seconds, never the session key. The new `POST /api/launch` swaps it once. Wrong, reused and expired codes are refused and logged as security events. If a code has already been used, the window says so in plain words and tells you to start Studio again from the shortcut.
+- **Web app manifest and icon:** `manifest.webmanifest`, an original SVG icon, and 192 and 512 pixel PNGs (`node scripts/render-icons.ts`).
+- **README:** the Windows steps now check out `main` instead of an old branch. There is a new "Desktop app" section.
+- **Tests:** `tests/unit/desktop.test.ts` (unit) and `tests/e2e/launch.test.ts`, now part of `npm run test:e2e`.
+
 ## 0.4.0 (30 Nov 2026), final merge conditions, not released
 
 - **Tidy CSS:**

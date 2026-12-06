@@ -644,7 +644,7 @@ The install step in these tests copies the fixture's `node_modules` instead of r
 
 | Link | Result |
 | --- | --- |
-| `https://github.com/rhyshume1997-alt/website-studio/tree/main/fixtures/astro-basic` (this public repository) | done in about 1 minute. Shallow clone (1 commit, no remote), no secret files, Astro site found in `fixtures/astro-basic`, `npm ci --ignore-scripts` there. Astro 7.4.13 detected; safety scan: nothing blocking, no warnings. |
+| `https://github.com/rhyshume1997-alt/website-studio/tree/main/fixtures/astro-basic` (this public repository) | done in 14 seconds. Shallow clone (1 commit, no remote), no secret files, Astro site found in `fixtures/astro-basic`, `npm ci --ignore-scripts` there. Astro 7.4.13 detected; safety scan: nothing blocking, no warnings. |
 | `https://example.com` (a domain reserved for documentation examples) | done in 30 seconds. 1 page; its two inline stylesheets became two CSS files; 1 script removed; every `.astro` file parsed; `npm install --ignore-scripts` installed Astro 7.4.13 and wrote a lockfile. |
 
 **NOT RUN:**

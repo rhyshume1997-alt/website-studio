@@ -254,7 +254,6 @@ test('an agent with its own key edits a copy in StudioWork and approves the chan
     await agent.waitForSelector('.status-running', { timeout: 90_000 });
     const frame = agent.frameLocator('iframe[title="Live site preview"]');
     await frame.locator('p.lede').waitFor();
-    await agent.getByRole('button', { name: 'Edit', exact: true }).click();
     const before = readFileSync(join(copy, 'src/pages/index.astro'), 'utf8');
     await frame.locator('p.lede').click();
     await agent.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<p>');

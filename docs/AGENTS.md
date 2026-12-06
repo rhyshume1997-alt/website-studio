@@ -28,7 +28,7 @@ Several agents can work at once, each on its own copy: each copy's preview runs 
 ## Limits
 
 - Agents can only work on copies they made by importing into the `workFolder` named in `agent-access.json`, or copies the owner shared. A folder put there by hand doesn't count, and nor do the owner's own imports.
-- A copy from a source that is not on the owner's list can be looked at but not approved or started until the owner allows it. If approving says so, tell the owner which copy is waiting. A site rebuilt from its live pages can always run.
+- A copy from a source that is not on the owner's list gets no packages until the owner allows it, so checking it says Astro is not installed. Tell the owner which copy is waiting. Once they allow it, click **Check again**, then approve. A site rebuilt from its live pages can run unless Studio found page code in it; then it waits too.
 - Agents can't add components or packages: that is new code, so only the owner adds it.
 - Agents can only copy public GitHub repositories: agent imports never use the owner's GitHub sign-in.
 - Some parts of Studio are owner-only: the security log, prompts, adapters, handoff, the sandbox and the Agents settings.

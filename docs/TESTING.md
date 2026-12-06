@@ -729,3 +729,22 @@ Both workflows ran on pull request 9 at commit `2220df3` (the code is the same a
 | Overall | Success (2 min 42 s) | Success (4 min 4 s) |
 
 The Linux end-to-end run includes the fake-browser test. There, `main.ts --app` with `WS_BROWSER` received a launch code and never the session key. That test is the one skipped on Windows, for the reason given in the test.
+
+## Combined branch: desktop app window and opening a site from a link (6 Dec 2026)
+
+Branch `claude/studio-combined`: `claude/import-from-link` (f5ff378) with `claude/desktop-app` (14793f8) merged in, merge commit `05acca0`. Nothing merged into `main`.
+
+Full chain run on `05acca0` in a fresh clone with LF line endings (`git clone --no-local -c core.autocrlf=false`, then `npm ci --ignore-scripts` in the repository and in `fixtures/astro-basic`), on the owner's Windows 11 Home machine, Node 22.23.5, npm 10.9.9, Playwright 1.63.0 (Chromium), default test viewports:
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck` | passed |
+| `npm run licences` | passed |
+| `npm run build:ui` | passed |
+| `npm test` | 149 of 149 passed |
+| `npm run test:phase0` | 16 of 16 passed |
+| `npm run test:e2e` | 25 passed, 1 skipped, 0 failed. The skip is the designed Windows skip in `tests/e2e/launch.test.ts` ("main.ts --app gives the browser a launch code"), which needs a script as a fake browser and so a shell. |
+| `npm run test:isolation` | 4 of 4 passed |
+| `npm run test:platform` | 6 of 6 passed |
+
+NOT RUN: GitHub CI for this branch (no pull request opened for it). Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.

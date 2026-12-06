@@ -36,16 +36,16 @@ test('global design token: scope, every rule using it, the known elements', () =
   assert.equal(op.impact.scope, 'token');
   assert.match(op.impact.summary, /^Global design token --color-brand/);
   assert.deepEqual(op.impact.rules.map((r) => `${r.selector} ${r.file}`), ['.btn src/pages/index.astro']);
-  assert.deepEqual(op.impact.elements.map((e) => `${e.tag}.${e.classes[0]} ${e.file}:${e.line}`), ['a.btn src/pages/index.astro:18']);
+  assert.deepEqual(op.impact.elements.map((e) => `${e.tag}.${e.classes[0]} ${e.file}:${e.line}`), ['a.btn src/pages/index.astro:19']);
   assert.equal(op.impact.certainty, 'known');
 });
 
 test('token used by a global rule: all matching elements across files, and the React component stated as unknown', () => {
   const op = style(id('h1'), 'font-size', '3rem');
   assert.equal(op.impact.scope, 'token');
-  assert.deepEqual(op.impact.elements.map((e) => e.file).sort(), ['src/pages/contact.astro', 'src/pages/index.astro']);
+  assert.deepEqual(op.impact.elements.map((e) => e.file).sort(), ['src/pages/contact.astro', 'src/pages/index.astro', 'src/pages/tailwind.astro']);
   assert.equal(op.impact.certainty, 'partial');
-  assert.ok(op.impact.unknowns.some((u) => /component file\(s\) Studio does not analyse: src\/components\/Counter\.tsx/.test(u)), op.impact.unknowns.join('\n'));
+  assert.ok(op.impact.unknowns.some((u) => /component file\(s\) Studio does not analyse: .*src\/components\/Counter\.tsx/.test(u)), op.impact.unknowns.join('\n'));
 });
 
 test('shared CSS rule: lists every element using it, not just the selected one', () => {

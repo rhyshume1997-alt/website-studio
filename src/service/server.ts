@@ -248,7 +248,10 @@ export async function startStudio(opts: StudioOptions) {
 
   route('POST', '/api/projects/:id/proposals/:pid/apply', async ({ params }) => {
     const p = project(params[0]);
+    const since = Date.now();
     const entry = await changesFor(p.id).apply(params[1], p.id, new ProjectFiles(p.root));
+    // Let the dev server finish with the saved file before the UI reloads the preview to check it.
+    await devServers.get(p.id)?.settle([entry.file], since);
     return { change: entry };
   });
   route('POST', '/api/projects/:id/proposals/:pid/discard', ({ params }) => ({ discarded: changesFor(project(params[0]).id).discard(params[1]) }));

@@ -85,8 +85,8 @@ test('layout: a rule that depends on the layout (main h1) is matched through <sl
   assert.equal(r.declared?.selector, 'main h1');
   const op = style(id('h1'), 'font-size', '2.75rem', { level: 'rule' });
   assert.match(applied(op), /main h1 \{\n {2}font-size: 2\.75rem;/);
-  // Both pages place their h1 in the layout's <main>: both are listed.
-  assert.deepEqual(op.impact.elements.map((e) => e.file).sort(), ['src/pages/contact.astro', 'src/pages/index.astro']);
+  // Every page places its h1 in the layout's <main>: all are listed.
+  assert.deepEqual(op.impact.elements.map((e) => e.file).sort(), ['src/pages/contact.astro', 'src/pages/index.astro', 'src/pages/tailwind.astro']);
 });
 
 test('layout: attribute selectors on layout elements are evaluated (a page head rule)', () => {

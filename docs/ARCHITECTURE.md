@@ -28,9 +28,15 @@ Status: implemented for Phase 0 and Phase 1 on Astro 7.4.13. Commit references a
 
 1. When Studio starts a dev server, it writes a wrapper config into its own data folder: `.studio-data/run/<project>/astro.studio.config.mjs`. The wrapper imports the project's `astro.config` unchanged and adds `studioIntegration()`. Astro is started with `--config <path relative to the project>`, because Astro joins that value onto the project root.
 2. The integration adds a Vite plugin (`enforce: 'pre'`, `apply: 'serve'`) with a **`load`** hook for `.astro` files. Astro compiles in its own `transform` hook, so `load` is the step that happens before compilation.
-3. The plugin parses the file with `@astrojs/compiler-rs` `parse()`, the same parser Astro 7 uses. It inserts `data-ws-id="<file>:<offset>:<hash8>"` after each element's tag name. The offset is the position of `<` in the original file; `hash8` is the start of the file's SHA-256. Components get no attribute. React islands get an HTML comment marker, `<!--ws-island:ID-->`, placed before them.
+3. The plugin parses the file with `@astrojs/compiler-rs` `parse()`, the same parser Astro 7 uses. It inserts `data-ws-id="<file>:<offset>:<hash8>"` after each element's tag name. The offset is the position of `<` in the original file; `hash8` is the start of the file's SHA-256. Components get no attribute. React islands get an HTML comment marker, `<!--ws-island:ID-->`, placed before them. A component usage rendered on the server (no `client:` directive, slice C1) gets a start and an end marker around it, `<!--ws-use:ID-->` and `<!--/ws-use:ID-->`, so nothing is passed into the component. Only usages Studio can safely mark get them:
+   - imported from a file that isn't `.astro` (an Astro component's own elements are already tagged in its own file);
+   - not at the top level of the page (that is a layout, and a comment there would come before `<html>`);
+   - not inside a loop, a condition or an expression;
+   - no `slot` attribute and no spread (a comment would move into the parent's default slot);
+   - not inside `<title>`, `<textarea>`, `<script>` or `<style>`, where a comment would show as text.
 4. In dev the integration also sends a Content-Security-Policy with every response (only this machine; violations reported to `/__website_studio/csp-report`). It does nothing when `command !== 'dev'`. Production builds use the project's own config, so there are zero Studio attributes (T2).
-5. On click, the bridge finds the nearest `[data-ws-id]`, or the island's marker comment, and sends the ID to the UI.
+   After Studio saves a file, the service calls the integration's `/__website_studio/settle` endpoint (POST, with the session nonce) before the UI reloads the preview. It waits until the dev server has handled the save (at most 3 seconds), lets requests that are already running finish (at most 5 seconds), then drops every cached stylesheet and the saved file's own modules. Without this, a stylesheet request that was running during the save could be cached with the old CSS and served on every reload (see `docs/TESTING.md`, "Stale CSS after save"). It only clears caches in the dev server's memory and writes nothing to the project. The preview page also knows the nonce, so it could call this endpoint too; the worst it could do is make the dev server rebuild its CSS.
+5. On click, the bridge finds the island's marker comment, or else walks up to the nearest element that is either tagged (`[data-ws-id]`) or the first element after a `ws-use` start marker, and sends the ID to the UI. A usage counts only if its end marker follows, so a component that rendered no element never claims the next element on the page.
 6. The service parses the ID and checks the path is inside the approved root. It re-reads the file and checks the hash, so a stale preview is refused, then re-parses and finds the element whose tag starts at that offset. Parser offsets are checked against the source text (`<tag` must be at the offset) and anything else fails closed.
 
 Positions from `compiler-rs` are UTF-16 offsets, verified with curly apostrophes, accents and emoji.
@@ -153,8 +159,8 @@ Only working panels are shown:
 
 - **Header:** project picker, Add project (check, then approve the exact command), dev server status and start/stop, theme, emergency stop.
 - **Left:** pages, element tree (tagged elements only).
-- **Centre:** Browse/Edit (E), presets 320 to 1920 plus custom width, before/after, reload, the live iframe.
-- **Right:** label and reason, file:line, Text, island props, "Applies to" (all sizes or up to the current width), Typography, Colour, Spacing, Layout. Each property shows its value source, the current computed value and what an edit would change. "Who uses --token?" lists elements on the page and rules in source. There's a read-only source excerpt and a handoff button.
+- **Centre:** Browse/Edit (E), presets 320 to 1920 plus custom width, before/after, reload, the live iframe. In Edit mode the selected element has drag handles: right edge for width, bottom edge for top and bottom padding. They are shown only where the inspector could edit that property, and a release becomes an ordinary temporary style edit.
+- **Right:** label and reason, file:line, Text, component props (islands and server-rendered usages), "Applies to" (all sizes or up to the current width), Typography, Colour, Spacing, Layout. Each property shows its value source, the current computed value and what an edit would change. "Who uses --token?" lists elements on the page and rules in source. There's a read-only source excerpt and a handoff button.
 - **Bottom:** Diff (temporary changes, undo/redo, review, approve), Change log (with check status and revert), Browser errors (including rejected messages), Dev server output.
 
 Not built yet: resizable panels, contrast warnings, Monaco, side-by-side devices, touch emulation and reduced-motion modes, git status, undo of saved changes other than revert.
@@ -163,8 +169,9 @@ Not built yet: resizable panels, contrast warnings, Monaco, side-by-side devices
 
 | Capability | Astro 7.4 `.astro` | React island (in `.astro`) | Inside React components | Next.js / Vite React |
 | --- | --- | --- | --- | --- |
-| Element selection and source location | yes | island usage | no (deferred) | not started |
-| Static text | yes | no | no | no |
-| Tokens / declarations / breakpoints | yes (CSS, scoped `<style>`) | no | no | no |
-| Props | n/a | plain string literal props | no | no |
-| SCSS / `lang` styles, Tailwind classes | no (styles with `lang` are skipped) | no | no | no |
+| Element selection and source location | yes | island usage; server-rendered usage of a non-`.astro` component (C1) | no (deferred) | not started |
+| Static text | yes | plain text between the tags of a server-rendered usage (C1); not for islands | no | no |
+| Tokens / declarations / breakpoints | yes (CSS, scoped `<style>`) | no (refused on usages: change props or class names instead) | no | no |
+| Props | n/a | existing plain string literal props, islands and server-rendered usages (C1); adding props is not supported | no | no |
+| SCSS / `lang` styles | no (styles with `lang` are skipped) | no | no | no |
+| Tailwind classes (C2) | plain `class` strings that already use utilities, whole-word swaps from a known list | plain `className`/`class` strings on server-rendered usages; islands use the prop | no | no |

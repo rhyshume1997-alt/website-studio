@@ -1,6 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import Counter from '../components/Counter.tsx';
+import Badge from '../components/Badge.tsx';
 import site from '../data/site.json';
 
 const cards = [
@@ -16,6 +17,7 @@ const showNotice = true;
     <h1>Welcome to the fixture café</h1>
     <p class="lede">A synthetic page for testing Website Studio.</p>
     <a class="btn" href="/contact">Book a visit</a>
+    <Badge tone="#0f766e" className="badge--hero">Fresh bread daily</Badge>
     <p class="tagline">{site.tagline}</p>
   </section>
 

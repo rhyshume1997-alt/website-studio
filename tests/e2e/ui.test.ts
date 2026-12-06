@@ -27,6 +27,27 @@ let page: Page;
 const consoleProblems: string[] = [];
 const evidence: Record<string, unknown> = {};
 
+/**
+ * When a style check fails, says where the CSS went stale: the sheets in the preview, the
+ * server-rendered page, and each sheet's module as the dev server serves it now.
+ */
+async function cssDiagnosis(needle: string): Promise<string> {
+  try {
+    const frame = await (await page.locator('iframe[title="Live site preview"]').elementHandle())?.contentFrame();
+    if (!frame) return 'no preview frame';
+    const url = new URL(frame.url());
+    const sheets = await frame.evaluate((n) => [...document.querySelectorAll('style')].map((s) => ({ id: (s.getAttribute('data-vite-dev-id') ?? '').replace(/^.*\/src\//, 'src/'), has: (s.textContent ?? '').includes(n) })), needle);
+    const html = await (await fetch(url.origin + url.pathname)).text();
+    const modules: Record<string, boolean> = {};
+    for (const m of html.matchAll(/(?:src|href)="([^"]*(?:\.css|type=style)[^"]*)"/g)) {
+      const u = m[1].replace(/&amp;/g, '&');
+      modules[u.replace(/^.*\/src\//, 'src/')] = (await (await fetch(url.origin + u)).text()).includes(needle);
+    }
+    const devLog = [...studio.devServers.values()].flatMap((d) => d.logs).slice(-40).map((l) => `${l.time.slice(11, 23)} ${l.text.replace(/^.*[\\/]astro-basic/, '').slice(0, 160)}`);
+    return JSON.stringify({ needle, page: url.pathname, sheetsInPreview: sheets, serverHtmlHas: html.includes(needle), modulesNow: modules, devLog }, null, 1);
+  } catch (e) { return `diagnosis failed: ${(e as Error).message}`; }
+}
+
 before(async () => {
   mkdirSync(RUN, { recursive: true });
   cpSync(FIX, WORK, { recursive: true, filter: (s) => !/^[\\/](dist|\.astro)([\\/]|$)/.test(s.slice(FIX.length)) });
@@ -91,7 +112,7 @@ test('vertical slice: open fixture, click the button, change colour and padding,
   assert.equal(await page.locator('.insp-head .tag').textContent(), '<a>');
   const where = await page.locator('.where code').textContent();
   evidence.selectedSource = where;
-  assert.equal(where, 'src/pages/index.astro:18');
+  assert.equal(where, 'src/pages/index.astro:19');
   const bgSource = await page.locator('.prop-block', { has: page.getByLabel('background-color', { exact: true }) }).locator('.src').textContent();
   evidence.colourSource = bgSource;
   assert.match(bgSource ?? '', /token --color-brand = #1d4ed8 · src\/styles\/tokens\.css:9/);
@@ -128,7 +149,7 @@ test('vertical slice: open fixture, click the button, change colour and padding,
   assert.ok(diffs.some((d) => d.includes('src/pages/index.astro') && d.includes('-    padding: 0.75rem 1.25rem;') && d.includes('+    padding: 1rem 2rem;')));
   const impacts = await page.locator('.impact').allTextContents();
   evidence.impactsShown = impacts;
-  assert.ok(impacts.some((t) => /Global design token --color-brand/.test(t) && /<a\.btn> src\/pages\/index\.astro:18/.test(t)), impacts.join('\n'));
+  assert.ok(impacts.some((t) => /Global design token --color-brand/.test(t) && /<a\.btn> src\/pages\/index\.astro:19/.test(t)), impacts.join('\n'));
   assert.ok(impacts.some((t) => /Shared CSS rule "\.btn".*One known element uses this rule/.test(t)), impacts.join('\n'));
   await page.screenshot({ path: join(RUN, '03-diff.png') });
 
@@ -231,7 +252,7 @@ test('browser confirmation: the real browser\'s matched rules are sent, and a ru
   const answered = page.waitForResponse((r) => r.url().endsWith('/inspect') && r.request().method() === 'POST' && r.url().includes('/projects/'));
   await frame.locator('section.hero h1').click();
   await answered;
-  await page.waitForFunction(() => document.querySelector('.where code')?.textContent?.endsWith(':16'));
+  await page.waitForFunction(() => document.querySelector('.where code')?.textContent?.endsWith(':17'));
   const observed = sent.at(-1)?.observed as { classes: string[]; rules: Record<string, { file: string; selector: string }[]> } | undefined;
   evidence.observedForHeading = observed;
   if (!observed) {
@@ -283,11 +304,191 @@ test('loop copies: a variant edit is previewed and verified on the copy that was
   await page.waitForSelector('.verify li', { timeout: 60_000 });
   const checks = await page.locator('.verify li').allTextContents();
   evidence.loopChecks = checks;
-  assert.ok(checks.length > 0 && checks.every((c) => c.startsWith('Verified')), checks.join('\n'));
+  if (!(checks.length > 0 && checks.every((c) => c.startsWith('Verified')))) assert.fail(`${checks.join('\n')}\n${await cssDiagnosis('#a7f3d0')}`);
   assert.equal(await bg(0), firstBefore, 'the other copy keeps its colour');
   assert.equal(await bg(1), 'rgb(167, 243, 208)');
   assert.ok(readFileSync(pageFile, 'utf8').includes('--chip-bg: #a7f3d0;'));
   await page.screenshot({ path: join(RUN, '07-loop-variant.png') });
+});
+
+test('component usage (C1): click a server-rendered component, change a prop and its text, approve, verified after reload', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const pageFile = join(WORK, 'src/pages/index.astro');
+  const pageBefore = readFileSync(pageFile, 'utf8');
+  const usageBefore = '<Badge tone="#0f766e" className="badge--hero">Fresh bread daily</Badge>';
+  const usageAfter = '<Badge tone="#1d3557" className="badge--hero">Fresh bread every day</Badge>';
+  assert.ok(pageBefore.includes(usageBefore));
+  // Clicking what the component rendered selects the usage, not the section around it.
+  await frame.locator('span.badge').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<Badge>');
+  const head = await page.locator('.insp-head').textContent();
+  const where = await page.locator('.where code').textContent();
+  const propsHeading = await page.locator('.group h3', { hasText: 'Component props' }).textContent();
+  evidence.componentSelected = { head, where, propsHeading };
+  assert.match(head ?? '', /component/);
+  assert.equal(where, 'src/pages/index.astro:20');
+  assert.match(propsHeading ?? '', /Badge, rendered on the server/);
+  assert.equal(await page.getByLabel('background-color', { exact: true }).count(), 0, 'no CSS editing on a component usage');
+
+  await page.getByLabel('Prop tone', { exact: true }).fill('#1d3557');
+  await page.getByLabel('Prop tone', { exact: true }).press('Enter');
+  await page.getByLabel('Text', { exact: true }).fill('Fresh bread every day');
+  await page.getByLabel('Text', { exact: true }).press('Enter');
+  // Nothing is written, and the component's rendered output is left alone until approval.
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore);
+  assert.match(await frame.locator('span.badge').textContent() ?? '', /Fresh bread daily/);
+  assert.equal(await frame.locator('span.badge .badge-dot').count(), 1);
+
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForSelector('.diff-file');
+  const diff = (await page.locator('.diff-file').allTextContents()).join('\n');
+  evidence.componentDiff = diff;
+  assert.ok(diff.includes(`-    ${usageBefore}`) && diff.includes(`+    ${usageAfter}`), diff);
+  const ack = page.getByLabel(/I have read what Studio could not determine/);
+  if (await ack.count()) await ack.check();
+  await page.getByRole('button', { name: 'Approve and write' }).click();
+  await page.waitForSelector('.verify li', { timeout: 60_000 });
+  const checks = await page.locator('.verify li').allTextContents();
+  evidence.componentChecks = checks;
+  assert.equal(checks.length, 2, checks.join('\n'));
+  assert.ok(checks.every((c) => c.startsWith('Verified')), checks.join('\n'));
+  const rendered = await frame.locator('span.badge').evaluate((el) => ({ border: getComputedStyle(el).borderTopColor, text: el.textContent }));
+  evidence.componentAfterReload = rendered;
+  assert.deepEqual(rendered, { border: 'rgb(29, 53, 87)', text: 'Fresh bread every day' });
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore.replace(usageBefore, usageAfter), 'only the usage line changed');
+  await page.screenshot({ path: join(RUN, '08-component-usage.png') });
+});
+
+test('drag handles: drag the bottom edge for padding and the right edge for width, approve, verified after reload', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const pageFile = join(WORK, 'src/pages/index.astro');
+  const pageBefore = readFileSync(pageFile, 'utf8');
+  await frame.locator('a.btn').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<a>');
+  await page.getByLabel('padding', { exact: true }).waitFor();
+  const start = await frame.locator('a.btn').evaluate((el) => ({ padding: getComputedStyle(el).padding, width: el.getBoundingClientRect().width }));
+  evidence.dragStart = start;
+  assert.equal(start.padding, '16px 32px', 'padding from the first test');
+
+  // The handles live in Studio's closed overlay inside the preview, so they are driven by position:
+  // the padding handle is centred on the bottom edge, the width handle on the right edge.
+  const drag = async (x: number, y: number, dx: number, dy: number) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 4; i++) await page.mouse.move(x + (dx * i) / 4, y + (dy * i) / 4);
+    await page.mouse.up();
+  };
+  let box = (await frame.locator('a.btn').boundingBox())!;
+  const hit = await frame.locator('a.btn').evaluate((el) => { const r = el.getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.bottom); return h ? h.tagName : 'none'; });
+  evidence.dragHit = hit;
+  await drag(box.x + box.width / 2, box.y + box.height, 0, 16);
+  try {
+    await page.waitForFunction(() => /padding on <a>/.test(document.querySelector('.bottom')?.textContent ?? ''), null, { timeout: 15_000 });
+  } catch (e) {
+    assert.fail(`no padding edit. hit=${hit} notice=${await page.locator('.notice').textContent().catch(() => '')} bottom=${(await page.locator('.bottom').textContent())?.slice(0, 600)}`);
+  }
+  const afterPad = await frame.locator('a.btn').evaluate((el) => getComputedStyle(el).padding);
+  evidence.dragPaddingPreview = afterPad;
+  assert.equal(afterPad, '24px 32px', 'the bottom-edge drag of 16px adds 8px top and bottom');
+
+  box = (await frame.locator('a.btn').boundingBox())!;
+  await drag(box.x + box.width, box.y + box.height / 2, 40, 0);
+  await page.waitForFunction(() => /width on <a>/.test(document.querySelector('.bottom')?.textContent ?? ''), null, { timeout: 15_000 });
+  const afterWidth = await frame.locator('a.btn').evaluate((el) => el.getBoundingClientRect().width);
+  evidence.dragWidthPreview = { before: box.width, after: afterWidth };
+  assert.ok(Math.abs(afterWidth - (box.width + 40)) <= 1, `width grew by 40px (was ${box.width}, now ${afterWidth})`);
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'dragging writes nothing');
+
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForSelector('.diff-file');
+  const diff = (await page.locator('.diff-file').allTextContents()).join('\n');
+  evidence.dragDiff = diff;
+  assert.ok(diff.includes('-    padding: 1rem 2rem;') && diff.includes('+    padding: 24px 32px;'), diff);
+  assert.match(diff, /\+\s+width: \d+(\.\d+)?px;/);
+  const ack = page.getByLabel(/I have read what Studio could not determine/);
+  if (await ack.count()) await ack.check();
+  await page.getByRole('button', { name: 'Approve and write' }).click();
+  await page.waitForSelector('.verify li', { timeout: 60_000 });
+  const checks = await page.locator('.verify li').allTextContents();
+  evidence.dragChecks = checks;
+  if (!(checks.length >= 2 && checks.every((c) => c.startsWith('Verified')))) assert.fail(`${checks.join('\n')}\n${await cssDiagnosis('24px 32px')}`);
+  const final = await frame.locator('a.btn').evaluate((el) => ({ padding: getComputedStyle(el).padding, width: el.getBoundingClientRect().width }));
+  assert.equal(final.padding, '24px 32px');
+  assert.ok(Math.abs(final.width - afterWidth) <= 1);
+  await page.screenshot({ path: join(RUN, '09-drag-handles.png') });
+});
+
+test('Tailwind classes (C2): swap utilities on an element and on a component usage, approve, verified after reload', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const twFile = join(WORK, 'src/pages/tailwind.astro');
+  const before = readFileSync(twFile, 'utf8');
+  await page.getByRole('button', { name: /^\/tailwind/ }).click();
+  await frame.locator('section.tw a').waitFor();
+  // The element list is rebuilt only after the new page's bridge says it is ready (and edit mode is
+  // re-sent), so wait for it; clicking earlier can follow the link instead of selecting it.
+  await page.locator('.tree li', { hasText: 'Order ahead' }).first().waitFor();
+  const startLink = await frame.locator('section.tw a').evaluate((el) => ({ radius: getComputedStyle(el).borderTopLeftRadius, padLeft: getComputedStyle(el).paddingLeft }));
+  evidence.tailwindStart = startLink;
+  assert.deepEqual(startLink, { radius: '6px', padLeft: '16px' }, 'Tailwind CSS is loaded on this page (rounded-md, px-4)');
+
+  // Element: square corners and wider padding, as whole-word swaps.
+  await frame.locator('section.tw a').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<a>');
+  const heading = await page.locator('.group h3', { hasText: 'Tailwind classes' }).textContent();
+  evidence.tailwindHeading = heading;
+  assert.match(heading ?? '', /class, Tailwind 4\.3\.5/);
+  await page.getByLabel('Tailwind classes', { exact: true }).fill('inline-block rounded-none bg-sky-700 px-8 py-2 text-white');
+  await page.getByLabel('Tailwind classes', { exact: true }).press('Enter');
+
+  // Component usage: the className passed to Badge.
+  await frame.locator('section.tw span.badge').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<Badge>');
+  assert.equal(await page.getByLabel('Prop className', { exact: true }).count(), 0, 'className is edited in the Tailwind field, not twice');
+  await page.getByLabel('Tailwind classes', { exact: true }).fill('rounded-md px-3');
+  await page.getByLabel('Tailwind classes', { exact: true }).press('Enter');
+  assert.equal(readFileSync(twFile, 'utf8'), before, 'nothing written before approval');
+
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForSelector('.diff-file');
+  const diff = (await page.locator('.diff-file').allTextContents()).join('\n');
+  evidence.tailwindDiff = diff;
+  assert.ok(diff.includes('+    <a class="inline-block rounded-none bg-sky-700 px-8 py-2 text-white" href="/contact">Order ahead</a>'), diff);
+  assert.ok(diff.includes('+    <Badge tone="#0f766e" className="rounded-md px-3">Vegan options</Badge>'), diff);
+  const ack = page.getByLabel(/I have read what Studio could not determine/);
+  if (await ack.count()) await ack.check();
+  await page.getByRole('button', { name: 'Approve and write' }).click();
+  await page.waitForSelector('.verify li', { timeout: 60_000 });
+  const checks = await page.locator('.verify li').allTextContents();
+  evidence.tailwindChecks = checks;
+  assert.equal(checks.length, 2, checks.join('\n'));
+  assert.ok(checks.every((c) => c.startsWith('Verified')), checks.join('\n'));
+  // Tailwind generated the new utilities from the saved file. The "classes" check confirms the
+  // class string; Tailwind's rebuilt CSS can arrive a moment later (seen on GitHub's Linux runner),
+  // so poll for it rather than reading once.
+  const readStyles = async () => ({
+    link: await frame.locator('section.tw a').evaluate((el) => ({ radius: getComputedStyle(el).borderTopLeftRadius, padLeft: getComputedStyle(el).paddingLeft })),
+    badgePadLeft: await frame.locator('section.tw span.badge').evaluate((el) => getComputedStyle(el).paddingLeft),
+  });
+  let after = await readStyles();
+  for (let i = 0; i < 30 && !(after.link.padLeft === '32px' && after.badgePadLeft === '12px'); i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    after = await readStyles();
+  }
+  evidence.tailwindAfterReload = after;
+  if (after.link.padLeft !== '32px') assert.fail(`px-8 not styled: ${JSON.stringify(after)}\n${await cssDiagnosis('.px-8')}`);
+  assert.deepEqual(after.link, { radius: '0px', padLeft: '32px' });
+  assert.equal(after.badgePadLeft, '12px');
+  await page.screenshot({ path: join(RUN, '10-tailwind.png') });
+
+  // A class Studio does not know is refused before anything is proposed.
+  await frame.locator('section.tw a').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<a>');
+  await page.getByLabel('Tailwind classes', { exact: true }).fill('inline-block evil-class');
+  await page.getByLabel('Tailwind classes', { exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Review diff' }).click();
+  await page.waitForFunction(() => /Not a Tailwind utility Studio knows: evil-class/.test(document.body.textContent ?? ''), null, { timeout: 15_000 });
+  await page.getByRole('button', { name: /Discard all/ }).click();
+  assert.ok(readFileSync(twFile, 'utf8').includes('px-8'), 'the refused edit wrote nothing');
 });
 
 test('emergency stop stops the dev server', async () => {

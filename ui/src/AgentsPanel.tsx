@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api.ts';
 
-interface Copy { path: string; by: 'owner' | 'agent'; kind: 'repo' | 'website'; source: string; made: string; agents: 'no' | 'waiting' | 'yes'; present: boolean }
+interface Copy {
+  path: string; by: 'owner' | 'agent'; kind: 'repo' | 'website'; source: string; made: string; agents: 'no' | 'waiting' | 'yes'; present: boolean;
+  allowedBy: 'source' | 'owner' | 'rebuilt' | null; packagesWaiting: boolean; installing: boolean; installError: string | null;
+}
 interface Access { on: boolean; workFolder: string; sources: string[]; copies: Copy[] }
 
 const STATE: Record<Copy['agents'], string> = {
@@ -26,13 +29,21 @@ export function AgentsPanel({ onClose }: { onClose: () => void }) {
     } catch (e) { setError((e as Error).message); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  // While packages are being installed for a copy the owner allowed, check every second until it is ready.
+  const installing = (access?.copies ?? []).some((c) => c.installing);
+  useEffect(() => {
+    if (!installing) return;
+    const t = window.setInterval(() => void load(), 1000);
+    return () => window.clearInterval(t);
+  }, [installing, load]);
 
   const saveSources = async () => {
     setError(''); setSaved('');
     try {
-      const r = await api.post<{ sources: string[] }>('/api/agent-access/sources', { sources: sources.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) });
+      const r = await api.post<{ sources: string[]; backToWaiting: string[] }>('/api/agent-access/sources', { sources: sources.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) });
       setSources(r.sources.join('\n'));
-      setSaved(r.sources.length ? `Saved ${r.sources.length} source(s).` : 'Saved: no sources, so every agent import waits for you.');
+      setSaved(`${r.sources.length ? `Saved ${r.sources.length} source(s).` : 'Saved: no sources, so every agent import of a repository waits for you.'}${r.backToWaiting.length ? ` ${r.backToWaiting.length} copy(ies) from removed sources now wait for you again, and were stopped.` : ''}`);
+      await load();
     } catch (e) { setError((e as Error).message); }
   };
   const setCopy = async (path: string, agents: 'yes' | 'no') => {
@@ -46,7 +57,7 @@ export function AgentsPanel({ onClose }: { onClose: () => void }) {
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="agents-title">
       <div className="modal-body agents-panel">
         <h2 id="agents-title">Agents</h2>
-        <p className="hint">Agents can open sites from a link into <code>{access?.workFolder ?? 'StudioWork'}</code>, edit those copies and approve their own changes. Starting a copy runs that site's own code on this computer, so a copy only runs if it came from a source on your list, or once you allow it here. A site an agent rebuilds from its live pages is Studio's own code and always runs.</p>
+        <p className="hint">Agents can open sites from a link into <code>{access?.workFolder ?? 'StudioWork'}</code>, edit those copies and approve their own changes. Starting a copy runs that site's own code on this computer, so a copy only installs its packages and runs if it came from a source on your list, or once you allow it here. A site an agent rebuilds from its live pages runs if Studio's check finds only Studio's own generated code.</p>
         {error && <p className="error-text" role="alert">{error}</p>}
 
         <section>
@@ -67,11 +78,12 @@ export function AgentsPanel({ onClose }: { onClose: () => void }) {
                 <li key={c.path} className={`agent-copy agent-copy-${c.agents}`}>
                   <div><code>{c.path}</code></div>
                   <div><small>{c.kind === 'repo' ? 'Repository' : 'Rebuilt site'} <code>{c.source}</code>, made by {c.by === 'agent' ? 'an agent' : 'you'}.</small></div>
-                  {c.present ? <div className="row-actions">
-                    <span>{STATE[c.agents]}</span>
+                  {c.installError && <div className="error-text">Installing its packages failed: {c.installError}</div>}
+                  {c.present ? c.installing ? <div className="row-actions"><span role="status">Installing its packages (scripts never run)…</span></div> : <div className="row-actions">
+                    <span>{STATE[c.agents]}{c.agents === 'yes' && c.allowedBy === 'source' ? ' (its source is on your list)' : ''}{c.agents === 'yes' && c.allowedBy === 'rebuilt' ? ' (Studio generated its code)' : ''}{c.agents === 'waiting' && c.packagesWaiting ? '. Its packages are installed when you allow it.' : ''}</span>
                     {c.agents === 'waiting' && <button type="button" className="primary" onClick={() => void setCopy(c.path, 'yes')}>Allow its code to run</button>}
                     {c.agents === 'no' && <button type="button" onClick={() => void setCopy(c.path, 'yes')}>Let agents use it</button>}
-                    {c.agents !== 'no' && <button type="button" onClick={() => void setCopy(c.path, 'no')}>Stop agents using it</button>}
+                    {c.agents === 'yes' && <button type="button" onClick={() => void setCopy(c.path, 'no')}>{c.by === 'owner' ? 'Stop agents using it' : 'Withdraw (stops its preview)'}</button>}
                   </div> : <div className="hint">This folder has been removed or replaced since Studio made it, so agents cannot use it.</div>}
                 </li>
               ))}

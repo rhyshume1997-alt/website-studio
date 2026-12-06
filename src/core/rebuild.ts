@@ -312,3 +312,76 @@ ${head.length ? `  <Fragment slot="head">\n${head.map((h) => `    ${h}`).join('\
   if (sharedFooter) notes.push('The footer is the same on every page, so it is one component: src/components/SiteFooter.astro.');
   return { files, pages: pagesOut, notes };
 }
+
+// ---------------------------------------------------------------------------------- code check (D-033)
+// A rebuilt site may run without the owner being asked, because all of its code is Studio's own. This
+// checks that the generated files really are only that, whatever the live pages contained: frontmatter
+// is only comments and imports of the generated layout, components and stylesheets; the only template
+// expressions are Studio's own (the layout's props, and JSON string literals made by astroString); no
+// script except JSON-LD data; no components or directives from the page; and no file Studio does not
+// write. Anything else is refused before the copy is written.
+const LAYOUT_FRONTMATTER = new Set([
+  'interface Props { title: string; description?: string; canonical?: string; viewport?: string; lang?: string; htmlClass?: string; bodyClass?: string }',
+  "const { title, description, canonical, viewport = 'width=device-width, initial-scale=1', lang = 'en', htmlClass, bodyClass } = Astro.props;",
+]);
+const LAYOUT_EXPRESSIONS = ['{lang}', '{htmlClass}', '{viewport}', '{title}', '{description && <meta name="description" content={description} />}', '{canonical && <link rel="canonical" href={canonical} />}', '{bodyClass}'];
+const FRONTMATTER_LINE = [
+  /^$/,
+  /^\/\/ [^\r\n\u2028\u2029]*$/,
+  /^import '(?:\.\.\/){1,12}styles\/site\/[A-Za-z0-9_.-]+\.css';$/,
+  /^import (?:Site from '(?:\.\.\/){1,12}layouts\/Site|SiteHeader from '(?:\.\.\/){1,12}components\/SiteHeader|SiteFooter from '(?:\.\.\/){1,12}components\/SiteFooter)\.astro';$/,
+];
+const JSON_LD = /<script type="application\/ld\+json" is:inline set:html=\{"(?:[^"\\{}<>\r\n]|\\.)*"\}><\/script>/g;
+const STRING_PROP = /=\{"(?:[^"\\{}<>\r\n]|\\.)*"\}/g;
+const ALLOWED_PATH = [
+  /^src\/pages\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.astro$/, /^src\/layouts\/Site\.astro$/, /^src\/components\/Site(?:Header|Footer)\.astro$/,
+  /^src\/styles\/site\/[A-Za-z0-9_.-]+\.css$/, /^public\/site-assets\/[A-Za-z0-9_.-]+$/,
+  /^(?:package\.json|astro\.config\.mjs|README\.md|\.gitignore)$/,
+];
+
+/** Problems that would let a rebuilt site run anything but Studio's own code. Empty when it is safe to run. */
+export function rebuiltCodeProblems(files: GeneratedFile[]): string[] {
+  const problems: string[] = [];
+  for (const f of files) {
+    if (!ALLOWED_PATH.some((re) => re.test(f.rel))) { problems.push(`${f.rel}: not a file Studio writes for a rebuilt site`); continue; }
+    if (typeof f.content !== 'string') { if (!f.rel.startsWith('public/site-assets/')) problems.push(`${f.rel}: unexpected binary file`); continue; }
+    const text = f.content;
+    if (f.rel === 'package.json') {
+      let pkg: Record<string, unknown>;
+      try { pkg = JSON.parse(text); } catch { problems.push('package.json: not JSON'); continue; }
+      const keys = Object.keys(pkg).sort().join(',');
+      const deps = pkg.dependencies as Record<string, unknown> | undefined;
+      const scripts = pkg.scripts as Record<string, unknown> | undefined;
+      if (keys !== 'dependencies,name,private,scripts,type' || !deps || Object.keys(deps).join(',') !== 'astro' || deps.astro !== ASTRO_VERSION
+        || !scripts || JSON.stringify(scripts) !== JSON.stringify({ dev: 'astro dev', build: 'astro build', preview: 'astro preview' })) problems.push('package.json: not the one Studio writes');
+      continue;
+    }
+    if (f.rel === 'astro.config.mjs') {
+      if (!/^\/\/ Rebuilt on \d{4}-\d{2}-\d{2} from [^\r\n\u2028\u2029]*\nimport \{ defineConfig \} from 'astro\/config';\n\nexport default defineConfig\(\{\}\);\n$/.test(text)) problems.push('astro.config.mjs: not the one Studio writes');
+      continue;
+    }
+    if (!f.rel.endsWith('.astro')) continue;
+    const isLayout = f.rel === 'src/layouts/Site.astro';
+    if (!text.startsWith('---\n')) { problems.push(`${f.rel}: no frontmatter`); continue; }
+    const end = text.indexOf('\n---\n', 3);
+    if (end < 0) { problems.push(`${f.rel}: frontmatter not closed`); continue; }
+    const front = text.slice(4, end);
+    if (/[\r\u2028\u2029]/.test(front)) problems.push(`${f.rel}: unexpected line break in the frontmatter`);
+    for (const line of front.split('\n')) {
+      if (!FRONTMATTER_LINE.some((re) => re.test(line)) && !(isLayout && LAYOUT_FRONTMATTER.has(line))) problems.push(`${f.rel}: code in the frontmatter: ${line.slice(0, 80)}`);
+    }
+    let template = text.slice(end + 5);
+    if (isLayout) for (const e of LAYOUT_EXPRESSIONS) template = template.split(e).join('');
+    template = template.replace(JSON_LD, '').replace(STRING_PROP, '=""');
+    // Braces anywhere, even in quoted attribute values, are refused: Studio's capture encodes them all.
+    if (/[{}]/.test(template)) problems.push(`${f.rel}: an expression from the page`);
+    if (/<script\b/i.test(template)) problems.push(`${f.rel}: a script`);
+    // Components and directives are looked for outside quoted attribute values (CSS such as "transition:all" is fine there).
+    const bare = template.replace(/="[^"]*"/g, '=""').replace(/='[^']*'/g, "=''");
+    const components = [...bare.matchAll(/<\/?([A-Z][\w.:-]*)/g)].map((m) => m[1]).filter((n) => !['Site', 'SiteHeader', 'SiteFooter', 'Fragment'].includes(n));
+    if (components.length) problems.push(`${f.rel}: component(s) from the page: ${[...new Set(components)].slice(0, 5).join(', ')}`);
+    const directive = /\s(?:set|define|is|client|server|transition):[\w-]*/i.exec(bare);
+    if (directive) problems.push(`${f.rel}: Astro directive from the page: ${directive[0].trim()}`);
+  }
+  return problems;
+}

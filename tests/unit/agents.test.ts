@@ -182,9 +182,15 @@ test('agent imports: a source on the owner\'s list can run straight away; any ot
       if (args.includes('clone')) { const dest = args[args.length - 1]; mkdirSync(dest, { recursive: true }); writeFileSync(join(dest, 'package.json'), JSON.stringify({ name: 'x', dependencies: { astro: '7.4.13' } })); writeFileSync(join(dest, 'astro.config.mjs'), 'export default {};\n'); }
       return { code: 0, stdout: '', stderr: '' };
     },
-    async install(folder) { mkdirSync(join(folder, 'node_modules'), { recursive: true }); },
-    async capture() { throw new Error('not used'); },
+    async install(folder) { installs.push(folder); mkdirSync(join(folder, 'node_modules'), { recursive: true }); },
+    // A live page; on bad.example the capture lets a raw expression through, as a capture bug might.
+    async capture(o) {
+      const host = new URL(o.url).host;
+      const body = host === 'bad.example' ? '<main><p>{Astro.glob("/")}</p></main>' : '<main><h1>Fine</h1></main>';
+      return { origin: `https://${host}`, sheets: [], assets: [], skipped: [], refused: [], pages: [{ url: `https://${host}/`, title: 'T', lang: 'en', htmlClass: null, bodyClass: null, description: null, canonical: null, viewport: null, metas: [], icons: [], jsonLd: [], styles: [], body, header: null, footer: null, removed: { scripts: 0, handlers: 0, attributes: 0 } }] };
+    },
   };
+  const installs: string[] = [];
   const studio = await startStudio({ port: 0, dataDir, uiDir: join(dir, 'no-ui'), agents: true, imports: { parent: work, tools } });
   try {
     const agentKey = studio.agentUrl!.split('#token=')[1];
@@ -201,12 +207,49 @@ test('agent imports: a source on the owner\'s list can run straight away; any ot
     assert.equal(listed.status, 'done');
     assert.doesNotMatch(listed.notes.join(' '), /waits for the owner/);
     assert.match(unlisted.notes.join(' '), /stranger\/site is not on the owner's list/);
-    const copies = ((await get(studio.token, '/api/agent-access')).copies as { source: string; by: string; agents: string }[]).map((c) => `${c.by} ${c.source} ${c.agents}`);
-    assert.deepEqual(copies, ['agent Trusted/site yes', 'agent stranger/site waiting', 'owner stranger/other no']);
+    type CopyView = { path: string; source: string; by: string; agents: string; allowedBy: string | null; packagesWaiting: boolean; installing: boolean };
+    const copies = async () => (await get(studio.token, '/api/agent-access')).copies as CopyView[];
+    assert.deepEqual((await copies()).map((c) => `${c.by} ${c.source} ${c.agents} ${c.allowedBy}`), ['agent Trusted/site yes source', 'agent stranger/site waiting null', 'owner stranger/other no null']);
     // Agent clones run git without the owner's settings or sign-in; the owner's use them.
     assert.deepEqual(gitCalls.map((c) => c.isolated), [true, true, true, true, false, false]);
     assert.ok(gitCalls.slice(0, 4).filter((c) => c.args.includes('clone')).every((c) => c.args.includes('credential.helper=')));
-    void ownerImport;
+
+    // Packages for the waiting copy are not installed: its package.json decides what npm downloads.
+    assert.deepEqual(installs, [listed.root, ownerImport.root]);
+    assert.match(unlisted.notes.join(' '), /packages are installed, and its code can run, only once the owner allows it/);
+    const waiting = (await copies()).find((c) => c.source === 'stranger/site')!;
+    assert.equal(waiting.packagesWaiting, true);
+    // The owner allows it: packages are installed (scripts never run), then agents may run it.
+    assert.equal(((await post(studio.token, '/api/agent-access/copy', { path: waiting.path, agents: 'yes' })).copy as { installing: boolean }).installing, true);
+    for (let i = 0; i < 100 && (await copies()).find((c) => c.path === waiting.path)!.installing; i++) await new Promise((r) => setTimeout(r, 20));
+    const allowed = (await copies()).find((c) => c.path === waiting.path)!;
+    assert.deepEqual([allowed.agents, allowed.allowedBy, allowed.packagesWaiting], ['yes', 'owner', false]);
+    assert.deepEqual(installs, [listed.root, ownerImport.root, unlisted.root]);
+
+    // Rebuilt sites: Studio's own code runs; a rebuild with anything else from the page waits.
+    const good = await finish(agentKey, ((await post(agentKey, '/api/imports/start', { link: 'https://good.example/', mode: 'rebuild', maxPages: 1, confirmOwnership: true })).job as { id: string }).id);
+    const bad = await finish(agentKey, ((await post(agentKey, '/api/imports/start', { link: 'https://bad.example/', mode: 'rebuild', maxPages: 1, confirmOwnership: true })).job as { id: string }).id);
+    assert.equal(good.status, 'done');
+    assert.equal(bad.status, 'done');
+    assert.match(bad.notes.join(' '), /Not plain generated code: src\/pages\/index\.astro: an expression from the page/);
+    assert.deepEqual((await copies()).filter((c) => c.source.endsWith('.example')).map((c) => `${c.source} ${c.agents} ${c.allowedBy}`), ['good.example yes rebuilt', 'bad.example waiting null']);
+
+    // Taking agents off a copy, or its source off the list, stops anything of it that is running.
+    writeFileSync(join(dataDir, 'projects.json'), JSON.stringify({ projects: [record('listedcopy1', listed.root), record('allowedcop1', unlisted.root)] }));
+    const fake = () => { const d = { status: 'running', stopped: false, async stop() { d.stopped = true; d.status = 'stopped'; } }; return d; };
+    const listedServer = fake();
+    const allowedServer = fake();
+    (studio.devServers as Map<string, unknown>).set('listedcopy1', listedServer);
+    (studio.devServers as Map<string, unknown>).set('allowedcop1', allowedServer);
+    await post(studio.token, '/api/agent-access/copy', { path: unlisted.root, agents: 'no' });
+    assert.equal(allowedServer.stopped, true, 'withdrawn: its preview is stopped');
+    assert.equal((await copies()).find((c) => c.path === unlisted.root)!.agents, 'waiting', 'and it waits again');
+    assert.equal(listedServer.stopped, false);
+    assert.deepEqual((await post(studio.token, '/api/agent-access/sources', { sources: [] })).backToWaiting, [listed.root]);
+    assert.equal(listedServer.stopped, true, 'source taken off the list: its preview is stopped');
+    assert.equal((await copies()).find((c) => c.path === listed.root)!.agents, 'waiting');
+    assert.equal((await copies()).find((c) => c.source === 'good.example')!.agents, 'yes', 'rebuilt sites do not depend on the list');
+    (studio.devServers as Map<string, unknown>).clear();
   } finally {
     await studio.close();
   }

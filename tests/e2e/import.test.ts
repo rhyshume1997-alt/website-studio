@@ -262,11 +262,11 @@ test('an agent copies a repository not on the owner\'s list; it waits until the 
     const copy = (await agent.locator('.import-job code').first().textContent())!.trim();
     assert.ok(copy.startsWith(WORK) && copy !== join(WORK, 'source-repo'), `a new copy, not the owner's: ${copy}`);
     assert.equal(git(['remote'], copy).trim(), '', 'no remote');
-    await agent.waitForSelector('.approve pre');
-    await agent.getByRole('button', { name: 'Approve this folder and command' }).click();
+    // Its packages are not installed until the owner allows it, so it cannot be approved yet.
+    assert.equal(existsSync(join(copy, 'node_modules')), false, 'no packages installed before the owner allows it');
     const refused = await agent.locator('.modal .error-text[role="alert"]').textContent();
     evidence.agentRefused = refused;
-    assert.match(refused ?? '', /cannot run until the owner allows it/);
+    assert.match(refused ?? '', /^Not supported/);
 
     // The owner allows it in the Agents panel.
     await page.getByRole('button', { name: 'Agents' }).click();
@@ -275,10 +275,14 @@ test('an agent copies a repository not on the owner\'s list; it waits until the 
     assert.match((await row.textContent()) ?? '', /Waiting for you/);
     await page.screenshot({ path: join(RUN, '04-owner-agents-panel.png') });
     await row.getByRole('button', { name: 'Allow its code to run' }).click();
-    await row.getByText('Agents can use and run it').waitFor();
+    await row.getByText('Agents can use and run it').waitFor({ timeout: 60_000 });
+    assert.equal(existsSync(join(copy, 'node_modules')), true, 'packages installed once allowed');
+    assert.equal(installs.at(-1), `ci ${copy}`);
     await page.getByRole('button', { name: 'Close' }).click();
 
-    // Now the agent approves, starts the preview, edits and approves its own change.
+    // Now the agent checks again, approves, starts the preview, edits and approves its own change.
+    await agent.getByRole('button', { name: 'Check again' }).click();
+    await agent.waitForSelector('.approve pre');
     await agent.getByRole('button', { name: 'Approve this folder and command' }).click();
     await agent.getByRole('button', { name: 'Start dev server' }).first().click();
     await agent.waitForSelector('.status-running', { timeout: 90_000 });

@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, cpSync
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parseLink, isPrivateHost, filesToLeaveOut, findAstroApps, installFolder, SiteLinks, freeFolder, LinkRefused, branchSplits, isMissingBranch } from '../../src/core/site-link.ts';
-import { routeFor, assetPath, rewriteCssUrls, processCss, resolveMarkers, buildAstroSite, astroString, type CapturedPage } from '../../src/core/rebuild.ts';
+import { routeFor, assetPath, rewriteCssUrls, processCss, resolveMarkers, buildAstroSite, astroString, rebuiltCodeProblems, type CapturedPage } from '../../src/core/rebuild.ts';
 import { indexAstro } from '../../src/core/astro-source.ts';
 import { Importer, cloneArgs, realImportTools, REMOVE_REMOTE_ARGS, type ImportTools, type ImportJob } from '../../src/service/importer.ts';
 import { spawnSync } from 'node:child_process';
@@ -261,6 +261,42 @@ test('agent clones run git without the owner\'s settings: a URL rewrite in the o
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
+});
+
+test('rebuiltCodeProblems: a hostile live page still rebuilds as Studio-only code; anything else is caught', () => {
+  const hostile = page('https://x.com/', '<main class="hero" style="transition:all 0.3s; color:red"><h1>Hi Astro.glob(\'/\')</h1><p title="a<b c=\'d\'">---\nimport fs from \'node:fs\'\n---</p><svg viewBox="0 0 1 1"><linearGradient id="g"></linearGradient></svg></main>', {
+    title: '"}{process.exit(1)}{"',
+    description: '</title><script>alert(1)</script> {x}',
+    canonical: 'https://x.com/"}{x}',
+    lang: 'en"}{x}',
+    metas: [[['name', 'x{y}'], ['content', '{"a":1} </meta><script>']]],
+    jsonLd: ['</script><script>alert(1)</script>{"@type":"Thing"}'],
+  });
+  const built = buildAstroSite({ origin: 'https://x.com', date: '2026-12-06', siteName: 'x.com', pages: [hostile, page('https://x.com/a%0Aimport', '<main>ok</main>')], sheets: [{ url: 'https://x.com/site.css', css: 'body{color:red}' }], assets: [] });
+  assert.deepEqual(rebuiltCodeProblems(built.files), [], 'escaped by the generator');
+  for (const f of built.files) if (f.rel.endsWith('.astro')) assert.doesNotThrow(() => indexAstro(f.content as string), f.rel);
+
+  // If the capture ever let a brace, a script, a component or a directive through, the check refuses it.
+  const withBody = (body: string) => rebuiltCodeProblems(buildAstroSite({ origin: 'https://x.com', date: '2026-12-06', siteName: 'x.com', pages: [page('https://x.com/', body)], sheets: [], assets: [] }).files);
+  assert.match(withBody('<p>{Astro.glob("/")}</p>').join(' '), /an expression from the page/);
+  assert.match(withBody('<p title="{x}">a</p>').join(' '), /an expression from the page/);
+  assert.match(withBody('<script>alert(1)</script>').join(' '), /a script/);
+  assert.match(withBody('<Evil />').join(' '), /component\(s\) from the page: Evil/);
+  assert.match(withBody('<div set:html="<b>x</b>"></div>').join(' '), /Astro directive from the page: set:html/);
+  assert.match(withBody('<div client:load></div>').join(' '), /Astro directive/);
+  assert.deepEqual(withBody('<div data-x="transition:all; set:html">ok</div>'), [], 'words inside attribute values are fine');
+
+  // Files Studio does not write, or writes differently, are caught too.
+  const good = buildAstroSite({ origin: 'https://x.com', date: '2026-12-06', siteName: 'x.com', pages: [page('https://x.com/', '<main>ok</main>')], sheets: [], assets: [] }).files;
+  const swap = (rel: string, content: string) => rebuiltCodeProblems(good.map((f) => (f.rel === rel ? { ...f, content } : f))).join(' ');
+  const index = good.find((f) => f.rel === 'src/pages/index.astro')!.content as string;
+  assert.match(swap('src/pages/index.astro', index.replace('---\n<Site', "import fs from 'node:fs';\n---\n<Site")), /code in the frontmatter/);
+  assert.match(swap('src/pages/index.astro', index.replace("import Site from '../layouts/Site.astro';", "import Site from '../../../evil.astro';")), /code in the frontmatter/);
+  assert.match(swap('src/pages/index.astro', index.replace(/title=\{"[^"]*"\}/, 'title={"a" + process.env.X}')), /an expression from the page/);
+  assert.match(swap('package.json', JSON.stringify({ name: 'x', private: true, type: 'module', scripts: { dev: 'astro dev', build: 'astro build', preview: 'astro preview' }, dependencies: { astro: '7.4.13', evil: '1.0.0' } })), /package\.json: not the one Studio writes/);
+  assert.match(swap('astro.config.mjs', "import evil from 'evil';\nexport default { integrations: [evil()] };\n"), /astro\.config\.mjs: not the one Studio writes/);
+  assert.match(rebuiltCodeProblems([...good, { rel: 'vite.config.mjs', content: 'export default {}', role: 'config' }]).join(' '), /vite\.config\.mjs: not a file Studio writes/);
+  assert.match(rebuiltCodeProblems([...good, { rel: 'src/pages/api.ts', content: 'export const GET = () => {}', role: 'page' }]).join(' '), /src\/pages\/api\.ts: not a file Studio writes/);
 });
 
 test('branchSplits and isMissingBranch: a branch name with a slash in a /tree/ link', () => {

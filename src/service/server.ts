@@ -99,13 +99,17 @@ export async function startStudio(opts: StudioOptions) {
     // Copies never go inside Studio's data or its own code (tests choose a folder under test-artifacts/).
     forbidden: opts.imports?.parent ? [dataDir] : [dataDir, resolve(opts.uiDir, '..', '..')],
     onCopyReady: (folder, info) => recordCopy(folder, info),
+    mayInstall: (info) => runsWithoutAsking(info) !== null || info.by === 'owner',
   });
   /** Agents (D-033) only work on copies Studio itself made from a link (recorded here when an import
    * finishes) inside the import folder, never on the owner's other projects or anything else placed there. */
   // Each copy records the folder's identity (device and file number), so a different folder later
   // put at the same path is not mistaken for it. `agents`: 'no' (owner's copy, owner-only), 'waiting'
   // (an agent's copy from a source not on the owner's list: agents may look but not run it) or 'yes'.
-  type CopyRecord = { path: string; id: string; by: 'owner' | 'agent'; kind: 'repo' | 'website'; source: string; made: string; agents: 'no' | 'waiting' | 'yes' };
+  // `allowedBy`: why agents may run it (its source is on the list, the owner allowed it, or Studio generated it).
+  // `install`: packages not installed yet, because the owner had not allowed the copy when it was made.
+  type CopyRecord = { path: string; id: string; by: 'owner' | 'agent'; kind: 'repo' | 'website'; source: string; made: string; agents: 'no' | 'waiting' | 'yes';
+    allowedBy?: 'source' | 'owner' | 'rebuilt' | null; install?: { dir: string; command: 'ci' | 'install' } | null; installing?: boolean; installError?: string | null };
   const copiesFile = join(dataDir, 'import-copies.json');
   const loadCopies = (): CopyRecord[] => { try { return (JSON.parse(readFileSync(copiesFile, 'utf8')).copies ?? []).filter((c: unknown) => !!c && typeof (c as CopyRecord).path === 'string' && typeof (c as CopyRecord).id === 'string'); } catch { return []; } };
   const saveCopies = (list: CopyRecord[]) => writeFileSync(copiesFile, JSON.stringify({ copies: list }, null, 2));
@@ -114,13 +118,25 @@ export async function startStudio(opts: StudioOptions) {
   const sourcesFile = join(dataDir, 'agent-sources.json');
   const loadSources = (): string[] => { try { return (JSON.parse(readFileSync(sourcesFile, 'utf8')).sources ?? []).filter((s: unknown) => typeof s === 'string'); } catch { return []; } };
   const onList = (label: string) => { const l = label.toLowerCase(); return loadSources().some((s) => (s.includes('/') ? l === s : l.split('/')[0] === s)); };
+  /** Why an agent's copy may run without the owner being asked, or null. A rebuilt site is Studio's own
+   * generated code (checked by rebuiltCodeProblems before it is written); a repository's only if its source is listed. */
+  const runsWithoutAsking = (info: CopyInfo): 'rebuilt' | 'source' | null => (info.by !== 'agent' ? null : info.kind === 'website' ? (info.codeProblems?.length ? null : 'rebuilt') : onList(info.source) ? 'source' : null);
   function recordCopy(folder: string, info: CopyInfo): string | void {
-    // A rebuilt site is Studio's own generated code; a repository's code runs only if its source is on the owner's list.
-    const agents: CopyRecord['agents'] = info.by === 'owner' ? 'no' : info.kind === 'website' || onList(info.source) ? 'yes' : 'waiting';
-    const rec: CopyRecord = { path: folder, id: folderId(folder), by: info.by, kind: info.kind, source: info.source, made: new Date().toISOString(), agents };
+    const allowedBy = runsWithoutAsking(info);
+    const agents: CopyRecord['agents'] = info.by === 'owner' ? 'no' : allowedBy ? 'yes' : 'waiting';
+    const rec: CopyRecord = { path: folder, id: folderId(folder), by: info.by, kind: info.kind, source: info.source, made: new Date().toISOString(), agents, allowedBy, install: info.install ?? null };
     saveCopies([...loadCopies().filter((c) => c.path !== folder), rec]);
-    security('service', 'copy-recorded', { folder, by: info.by, source: info.source, agents });
-    if (agents === 'waiting') return `${info.source} is not on the owner's list of sources, so this copy's code waits for the owner to allow it before it can run. An agent can look at it but not approve or start it.`;
+    security('service', 'copy-recorded', { folder, by: info.by, source: info.source, agents, packagesWaiting: !!info.install });
+    if (agents === 'waiting') return `${info.source} is not on the owner's list of sources, so this copy waits for the owner. Its packages are installed, and its code can run, only once the owner allows it. Until then an agent can look at it but not approve or start it.`;
+  }
+  /** Stops the dev servers of every project inside a copy (when agents lose the right to run it). */
+  async function stopCopy(path: string): Promise<string[]> {
+    const stopped: string[] = [];
+    for (const p of loadProjects()) {
+      const d = devServers.get(p.id);
+      if (d && d.status !== 'stopped' && (p.root === path || isInside(path, p.root))) { await d.stop(); stopped.push(p.id); }
+    }
+    return stopped;
   }
   /** The copy an agent may use that contains this folder, or null (D-033). */
   const agentCopy = (root: string): CopyRecord | null => {
@@ -514,9 +530,9 @@ export async function startStudio(opts: StudioOptions) {
   // Agent access settings (D-033), owner only: these routes are not on the agent list.
   route('GET', '/api/agent-access', () => ({
     on: !!agentToken, workFolder: importer.parent, sources: loadSources(),
-    copies: loadCopies().map((c) => ({ path: c.path, by: c.by, kind: c.kind, source: c.source, made: c.made, agents: c.agents, present: folderId(c.path) === c.id })),
+    copies: loadCopies().map((c) => ({ path: c.path, by: c.by, kind: c.kind, source: c.source, made: c.made, agents: c.agents, allowedBy: c.allowedBy ?? null, packagesWaiting: !!c.install, installing: !!c.installing, installError: c.installError ?? null, present: folderId(c.path) === c.id })),
   }));
-  route('POST', '/api/agent-access/sources', ({ body }) => {
+  route('POST', '/api/agent-access/sources', async ({ body }) => {
     if (!Array.isArray(body.sources) || body.sources.length > 100) throw new HttpError(400, 'bad_input', 'sources must be a list of up to 100 entries');
     const sources = [...new Set(body.sources.map((v) => {
       const s = str(v, 'source', 200).trim().replace(/^https?:\/\//i, '').replace(/^(www\.)?github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '').toLowerCase();
@@ -525,9 +541,17 @@ export async function startStudio(opts: StudioOptions) {
     }))];
     writeFileSync(sourcesFile, JSON.stringify({ sources }, null, 2));
     security('service', 'agent-sources-changed', { sources });
-    return { sources };
+    // Copies that could run only because their source was listed go back to waiting when it is taken off.
+    const list = loadCopies();
+    const withdrawn = list.filter((c) => c.agents === 'yes' && c.allowedBy === 'source' && !onList(c.source));
+    for (const c of withdrawn) { c.agents = 'waiting'; c.allowedBy = null; }
+    if (withdrawn.length) {
+      saveCopies(list);
+      for (const c of withdrawn) { const stopped = await stopCopy(c.path); security('service', 'agent-copy-withdrawn', { path: c.path, source: c.source, why: 'source removed', stopped }); }
+    }
+    return { sources, backToWaiting: withdrawn.map((c) => c.path) };
   });
-  route('POST', '/api/agent-access/copy', ({ body }) => {
+  route('POST', '/api/agent-access/copy', async ({ body }) => {
     const path = str(body.path, 'path', 1000);
     const agents = body.agents === 'yes' ? 'yes' : body.agents === 'no' ? 'no' : null;
     if (!agents) throw new HttpError(400, 'bad_input', 'agents must be "yes" or "no"');
@@ -535,10 +559,42 @@ export async function startStudio(opts: StudioOptions) {
     const c = list.find((x) => x.path === path);
     if (!c) throw new HttpError(404, 'unknown_copy', 'Not a copy Studio made');
     if (folderId(c.path) !== c.id) throw new HttpError(409, 'copy_changed', 'That folder has been removed or replaced since Studio made it');
-    c.agents = agents;
+    if (c.installing) throw new HttpError(409, 'installing', 'Packages are still being installed for this copy');
+    if (agents === 'no') {
+      c.agents = c.by === 'owner' ? 'no' : 'waiting';
+      c.allowedBy = null;
+      saveCopies(list);
+      // Withdrawing also stops anything of it that is running.
+      const stopped = await stopCopy(c.path);
+      security('service', 'agent-copy-withdrawn', { path: c.path, source: c.source, stopped });
+      return { copy: { path: c.path, agents: c.agents, installing: false } };
+    }
+    const install = c.install;
+    if (install) {
+      // Packages were put off until now: install them (scripts never run), then let agents run it.
+      if (!(install.dir === c.path || isInside(c.path, install.dir))) throw new HttpError(409, 'copy_changed', 'The install folder is not inside the copy');
+      c.installing = true;
+      c.installError = null;
+      saveCopies(list);
+      security('service', 'agent-copy-allowed', { path: c.path, source: c.source, installing: true });
+      void importer.installLater(install.dir, install.command).then(() => {
+        const now = loadCopies();
+        const x = now.find((y) => y.path === c.path);
+        if (x) { x.installing = false; x.install = null; x.agents = 'yes'; x.allowedBy = 'owner'; saveCopies(now); }
+        security('service', 'agent-copy-installed', { path: c.path });
+      }, (e: Error) => {
+        const now = loadCopies();
+        const x = now.find((y) => y.path === c.path);
+        if (x) { x.installing = false; x.installError = redact(e.message, secrets).slice(0, 400); saveCopies(now); }
+        security('service', 'agent-copy-install-failed', { path: c.path });
+      });
+      return { copy: { path: c.path, agents: c.agents, installing: true } };
+    }
+    c.agents = 'yes';
+    c.allowedBy = 'owner';
     saveCopies(list);
-    security('service', agents === 'yes' ? 'agent-copy-allowed' : 'agent-copy-withdrawn', { path: c.path, source: c.source });
-    return { copy: { path: c.path, agents: c.agents } };
+    security('service', 'agent-copy-allowed', { path: c.path, source: c.source });
+    return { copy: { path: c.path, agents: c.agents, installing: false } };
   });
 
   route('POST', '/api/stop', async ({ who }) => {

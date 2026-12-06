@@ -23,7 +23,7 @@ import { runNpm } from './packages.ts';
 import { captureSite, type CaptureOptions, type CaptureResult } from './capture.ts';
 import { canonicalRoot, isInside, resolveInside } from '../core/paths.ts';
 import { branchSplits, filesToLeaveOut, findAstroApps, freeFolder, installFolder, isMissingBranch, type RepoSource, type WebsiteSource } from '../core/site-link.ts';
-import { buildAstroSite } from '../core/rebuild.ts';
+import { buildAstroSite, rebuiltCodeProblems } from '../core/rebuild.ts';
 import { indexAstro } from '../core/astro-source.ts';
 
 export interface ImportTools {
@@ -119,10 +119,19 @@ export interface ImportSettings {
   /** Called with the copy's folder when an import finishes, so the service can record which folders Studio made
    * and who may use them (D-033). A returned note is shown with the import. */
   onCopyReady?: (folder: string, info: CopyInfo) => string | void;
+  /** Whether packages may be installed now. An agent's copy from a source the owner has not listed waits:
+   * its package.json decides what npm downloads, so nothing is installed until the owner allows it (D-033). */
+  mayInstall?: (info: CopyInfo) => boolean;
 }
 
 /** What an import made: who started it and where it came from (owner/repo, or the rebuilt site's host). */
-export interface CopyInfo { by: 'owner' | 'agent'; kind: 'repo' | 'website'; source: string }
+export interface CopyInfo {
+  by: 'owner' | 'agent'; kind: 'repo' | 'website'; source: string;
+  /** Set when installing packages was put off until the owner allows the copy. */
+  install?: { dir: string; command: 'ci' | 'install' };
+  /** For a rebuilt site: anything in the generated files that is not Studio's own code (rebuiltCodeProblems). */
+  codeProblems?: string[];
+}
 
 export class Importer {
   readonly jobs = new Map<string, ImportJob>();
@@ -251,14 +260,20 @@ export class Importer {
   }
 
   private async finishRepo(job: ImportJob, dest: string, app: string, source: string) {
-    await this.step(job, 4, async (say) => {
+    const info: CopyInfo = { by: job.by, kind: 'repo', source };
+    if (this.s.mayInstall && !this.s.mayInstall(info)) {
+      const where = installFolder(dest, app);
+      info.install = { dir: canonicalRoot(resolveDir(dest, where.rel)), command: where.command };
+      job.steps[4].state = 'skipped';
+      job.steps[4].detail = 'Waits for the owner: packages are installed when the owner allows this copy.';
+    } else await this.step(job, 4, async (say) => {
       const where = installFolder(dest, app);
       say(`npm ${where.command} --ignore-scripts in ${where.rel || 'the top folder'}`);
       if (where.note) job.notes.push(where.note);
       await this.s.tools.install(resolveDir(dest, where.rel), where.command);
     });
     job.root = resolveDir(dest, app);
-    const note = this.s.onCopyReady?.(canonicalRoot(dest), { by: job.by, kind: 'repo', source });
+    const note = this.s.onCopyReady?.(canonicalRoot(dest), info);
     if (note) job.notes.push(note);
     job.status = 'done';
     job.finished = new Date().toISOString();
@@ -269,6 +284,7 @@ export class Importer {
     const dest = this.reserve(freeFolder(parent, `${src.host.replace(/^www\./, '')}-rebuilt`, this.reserved));
     const job = this.newJob('website', src.url, dest, ['Read the live pages', 'Rebuild them as an Astro project', 'Check every page parses', 'Write the new project', 'Install Astro (scripts never run)'], by);
     let cancelled = false;
+    let codeProblems: string[] = [];
     void (async () => {
       let created = false;
       try {
@@ -289,7 +305,9 @@ export class Importer {
           for (const f of built.files) if (f.rel.endsWith('.astro')) {
             try { indexAstro(f.content as string); } catch (e) { throw new Error(`${f.rel} would not parse: ${(e as Error).message.slice(0, 200)}`); }
           }
-          say('Every page and component parses.');
+          codeProblems = rebuiltCodeProblems(built.files);
+          say(codeProblems.length ? `Every page parses, but ${codeProblems.length} part(s) are not plain generated code, so agents need the owner's OK to run it.` : "Every page and component parses, and the code is only Studio's own.");
+          if (codeProblems.length) job.notes.push(`Not plain generated code: ${codeProblems.slice(0, 5).join('; ')}${codeProblems.length > 5 ? ` and ${codeProblems.length - 5} more` : ''}.`);
         });
         await this.step(job, 3, async (say) => {
           mkdirSync(dest);
@@ -308,7 +326,7 @@ export class Importer {
           await this.s.tools.install(dest, 'install');
         });
         job.root = canonicalRoot(dest);
-        const note = this.s.onCopyReady?.(job.root, { by, kind: 'website', source: src.host });
+        const note = this.s.onCopyReady?.(job.root, { by, kind: 'website', source: src.host, codeProblems });
         if (note) job.notes.push(note);
         job.status = 'done';
         job.finished = new Date().toISOString();
@@ -318,6 +336,9 @@ export class Importer {
   }
 
   get(id: string): ImportJob | null { return this.jobs.get(id) ?? null; }
+
+  /** Installs a copy's packages that were put off until the owner allowed it (scripts never run). */
+  installLater(dir: string, command: 'ci' | 'install'): Promise<void> { return this.s.tools.install(dir, command); }
 }
 
 function resolveDir(root: string, rel: string): string {

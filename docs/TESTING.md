@@ -612,3 +612,42 @@ Draft pull request 15 (`claude/c3-insert-component` into `main`, stacked on pull
 | 47661823998, CI (Windows, reporting) | `windows-2025` | success. Typecheck, licences, UI build, unit, platform, Phase 0, end-to-end and isolation steps all success (14:36:11 to 14:41:21 UTC) |
 
 Per-test counts were not read, because GitHub's job logs need sign-in; a passing step means every test in that suite passed. Windows support is still not claimed until the owner has run `WINDOWS-TESTING.md`.
+
+## Open a site from a link (6 Dec 2026)
+
+Branch `claude/import-from-link`, on top of the C3 branch at `433d010`. Decision D-032. Versions: Node 22.23.5, npm 10.9.9, Playwright 1.63.0 (Chromium 153.0.8010.12), git for Windows on the owner's Windows 11 machine, and in the fixture Astro 7.4.13 and Vite 8.4.0. The e2e viewport was 1600×1000.
+
+### Full check chain
+
+On commit `f04b8f2`, in a fresh clone checked out with LF line endings (`core.autocrlf false`), after `npm ci --ignore-scripts` in the repository and the fixture. The chain was `npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform`, and it exited with 0:
+
+| Suite | Result |
+| --- | --- |
+| Typecheck, licence check, UI build | passed |
+| Unit | 133/133 (16 new in `import.test.ts`) |
+| Phase 0 | 16/16 (T16 now allows git in `importer.ts` only, pinned to its one spawn line and two commands) |
+| End-to-end | 22/22 (3 new in `tests/e2e/import.test.ts`) |
+| Isolation | 4/4 |
+| Platform | 6/6 |
+
+### What the new e2e tests do (through the real interface)
+
+1. **Repository link.** A local git repository of the fixture stands in for GitHub (a `file://` link, allowed only by a test seam), with a committed `.env` file. Add project → "A link (GitHub or website)" → Check link → Copy and set up. All five steps show a tick. The copy has no `.env`, no remote and one commit; the original repository is unchanged. Studio then shows the exact command; approve, start, and the preview shows the fixture.
+2. **Website link, rebuilt.** The test serves a two-page site on 127.0.0.1 (a test seam) with a stylesheet, images, a `{` and `}` in a heading, scripts, an `onclick` handler, a beacon and a POST. Rebuild stays disabled until the ownership box is ticked. After the rebuild: the site got no POST; the project has both pages, a layout, shared header and footer components, the stylesheet and local images; no scripts or handlers. In the preview the heading shows the braces as text, its colour comes from the copied CSS variable, the image loads from `/site-assets/`, and the page's script did not run. Then a text edit on a paragraph is reviewed, approved and verified after reload, and the file changes by exactly that text.
+3. **Linking a website to its repository** is remembered; a non-repository link is refused; a rebuild without the ownership confirmation is refused.
+
+The install step in these tests copies the fixture's `node_modules` instead of running npm, so they need no registry.
+
+### Real git, npm and Chromium (manual check, not an automated test)
+
+`test-artifacts/real-import/run.ts` (git-ignored) ran Studio's `Importer` with the real tools, under Studio's network guard:
+
+| Link | Result |
+| --- | --- |
+| `https://github.com/rhyshume1997-alt/website-studio/tree/main/fixtures/astro-basic` (this public repository) | done in about 1 minute. Shallow clone (1 commit, no remote), no secret files, Astro site found in `fixtures/astro-basic`, `npm ci --ignore-scripts` there. Astro 7.4.13 detected; safety scan: nothing blocking, no warnings. |
+| `https://example.com` (a domain reserved for documentation examples) | done in 30 seconds. 1 page; its two inline stylesheets became two CSS files; 1 script removed; every `.astro` file parsed; `npm install --ignore-scripts` installed Astro 7.4.13 and wrote a lockfile. |
+
+**NOT RUN:**
+- **A private GitHub repository.** It needs the owner's git sign-in on this machine. Studio passes the clone to git unchanged, so git's own credential helper is used.
+- **A real multi-page site with web fonts, lazy images and CSS-in-JS.** Covered by the code and by unit tests of each part, but not tried on a real site yet. The rebuilt site's look should be checked by eye.
+- **GitHub CI for this branch.** It will run once a pull request to `main` is opened.

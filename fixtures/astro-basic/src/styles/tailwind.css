@@ -3,6 +3,3 @@
 @layer theme, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
-/* Tests copy this site into Studio's git-ignored test-artifacts/ folder, which Tailwind skips
-   unless the folder is named here. */
-@source "../";

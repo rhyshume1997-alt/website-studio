@@ -540,6 +540,6 @@ Full check chain (`npm run typecheck && npm run licences && npm run build:ui && 
 The chain ran in a fresh clone of the commit checked out with LF line endings, as the Windows CI job does (`core.autocrlf false`). The first attempt ran in this worktree, which Git had checked out with CRLF line endings (`core.autocrlf true`). There, 12 unit tests failed (85/97) because they compare edited fixture files against `
 ` line endings. That has nothing to do with this change: the same tests pass on the LF checkout.
 
-**NOT RUN:** GitHub CI (Linux and Windows) for this branch. Nothing has been pushed. A push needs the owner's go-ahead.
+**NOT RUN:** GitHub CI (Linux and Windows) for this branch. The branch was pushed on 6 Dec 2026 with the owner's go-ahead, but both workflows run only on pull requests to `main` and pushes to `main`, so the push started no runs. CI will run once a pull request to `main` is opened.
 
 **Follow-up worth considering:** the e2e and acceptance tests copy the fixture *with* its `node_modules`, so Tailwind scans more than 10,000 files on every rebuild. Excluding them would make builds faster and the race window much shorter. This change doesn't need it.

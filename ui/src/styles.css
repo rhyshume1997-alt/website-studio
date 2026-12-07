@@ -148,3 +148,26 @@ pre.code.new-file { max-height: 280px; overflow: auto; white-space: pre; margin:
 .agents-panel textarea { width: 100%; }
 .agent-copy { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .agent-copy-waiting { border-left: 3px solid var(--warn); padding-left: 8px; }
+
+/* Library (D-034) */
+.library-panel .lib-top { display: flex; gap: 6px; align-items: center; }
+.library-panel .lib-top h2 { margin: 0; }
+.library-panel section { margin: 10px 0; }
+.lib-save { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.lib-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--line); vertical-align: -2px; }
+.lib-form { border: 1px solid var(--line); border-radius: 6px; padding: 10px; }
+.lib-form textarea, .lib-form input { width: 100%; }
+.lib-kinds, .lib-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin: 8px 0; }
+.lib-card { border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.lib-card.retired { opacity: 0.6; }
+.lib-card-head { display: flex; justify-content: space-between; align-items: center; }
+.lib-preview { min-height: 80px; border-radius: 4px; background: var(--bg); overflow: hidden; display: flex; flex-direction: column; justify-content: center; padding: 6px; }
+.lib-swatch { align-items: flex-end; justify-content: flex-end; }
+.lib-swatch span { background: var(--panel); color: var(--text); font-size: 11px; padding: 1px 4px; border-radius: 3px; }
+.lib-sample { overflow-wrap: anywhere; max-height: 110px; overflow: hidden; }
+.lib-values { color: var(--muted); font-size: 11px; }
+.lib-code { font-size: 11px; max-height: 120px; overflow: hidden; margin: 0; white-space: pre-wrap; }
+.lib-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.lib-list { list-style: none; padding: 0; margin: 8px 0; }
+.lib-list li { padding: 6px 0; border-bottom: 1px solid var(--line); }

@@ -9,6 +9,7 @@ import { EditSession, type TempEdit } from './edit-session.ts';
 import { AddComponent, type InsertionEntry, type InsertionReview } from './AddComponent.tsx';
 import { OpenLink } from './OpenLink.tsx';
 import { AgentsPanel } from './AgentsPanel.tsx';
+import { LibraryPanel } from './LibraryPanel.tsx';
 import type { Inspection, ResolvedProp, EditLevel } from '../../src/core/styles.ts';
 import type { Impact } from '../../src/core/impact.ts';
 
@@ -88,7 +89,8 @@ export function App() {
   const [errors, setErrors] = useState<{ time: string; text: string; kind: 'browser' | 'security' | 'blocked' }[]>([]);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [tab, setTab] = useState<Tab>('changes');
-  const [addComp, setAddComp] = useState<{ target: { id: string; label: string } | null; initial: InsertionReview | null } | null>(null);
+  const [addComp, setAddComp] = useState<{ target: { id: string; label: string } | null; initial: InsertionReview | null; prefill?: { code: string; source: string; licence: string } } | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [insertions, setInsertions] = useState<InsertionEntry[]>([]);
   const [insertCheck, setInsertCheck] = useState<{ ok: boolean; text: string } | null>(null);
   const [handoff, setHandoff] = useState<{ open: boolean; request: string; markdown: string; busy: boolean }>({ open: false, request: '', markdown: '', busy: false });
@@ -468,6 +470,20 @@ export function App() {
     void commitStyle(r.property, r.value);
   };
 
+  // ---------------------------------------------------------------- library (D-034)
+  // Library styles become ordinary edits on the selected element, checked and approved as usual.
+  const useLibraryStyles = async (styles: Record<string, string>, what: string): Promise<string> => {
+    if (!selected?.id || !inspection) return 'Pick something in your page first, then press this again.';
+    const used: string[] = [];
+    const skipped: string[] = [];
+    for (const [prop, value] of Object.entries(styles)) {
+      if (canEditStyle(prop)) { await commitStyle(prop, value); used.push(prop); } else skipped.push(prop);
+    }
+    if (!used.length) return `Not changed: ${skipped.join(', ')} can't be changed on this element here. See the inspector for why.`;
+    return `Showing ${what} on <${selected.tag}> (${used.join(', ')}). Approve it like any other change, or undo it.${skipped.length ? ` Not changed here: ${skipped.join(', ')}.` : ''}`;
+  };
+  const libraryTarget = selected?.id && inspection && dev.status === 'running' ? { id: selected.id, label: `<${selected.kind === 'component' ? inspection.tag : selected.tag}>` } : null;
+
   const makeHandoff = async () => {
     if (!project) return;
     setHandoff((h) => ({ ...h, busy: true }));
@@ -500,6 +516,7 @@ export function App() {
           ? <button type="button" onClick={stopDev} disabled={devBusy}>Stop dev server</button>
           : <button type="button" className="primary" onClick={startDev} disabled={devBusy} title={project.approvedCommand}>Start dev server</button>)}
         <span className="spacer" />
+        {agentFolder === null && <button type="button" onClick={() => setLibraryOpen(true)}>Library</button>}
         {agentsOn && <button type="button" onClick={() => setAgentsPanel(true)}>Agents</button>}
         <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Switch light or dark theme">{theme === 'dark' ? 'Light' : 'Dark'}</button>
         <button type="button" className="danger" onClick={emergencyStop} title="Stops every dev server Studio started">Emergency stop</button>
@@ -780,7 +797,8 @@ export function App() {
       {adding && <AddProject agent={agentFolder !== null} onClose={() => setAdding(false)} onAdded={async (p) => { await loadProjects(); setProjectId(p.id); setAdding(false); }} canClose={projects.length > 0} />}
       {agentsPanel && <AgentsPanel onClose={() => setAgentsPanel(false)} />}
 
-      {addComp && project && <AddComponent projectId={project.id} target={addComp.target} initial={addComp.initial} onClose={() => setAddComp(null)} onApplied={onInserted} />}
+      {libraryOpen && <LibraryPanel selection={selected?.id ? { label: `<${selected.tag}>`, computed: selected.computed, text: selected.text } : null} canUseCode={!!libraryTarget} onClose={() => setLibraryOpen(false)} onUseStyles={useLibraryStyles} onUseCode={(code, source) => { if (!libraryTarget) return; setLibraryOpen(false); setAddComp({ target: libraryTarget, initial: null, prefill: { code, source, licence: 'Original (yours)' } }); }} />}
+      {addComp && project && <AddComponent projectId={project.id} target={addComp.target} initial={addComp.initial} prefill={addComp.prefill} onClose={() => setAddComp(null)} onApplied={onInserted} />}
 
       {handoff.open && (
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="handoff-title">

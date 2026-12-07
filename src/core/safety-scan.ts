@@ -45,6 +45,10 @@ const SECRET_PATTERNS: [RegExp, string][] = [
   [/service_role/, 'Supabase service-role key reference'],
   [/_authToken\s*=/, 'npm auth token'],
 ];
+/** The kind of secret a text seems to hold (a private key, a live API key, a token), or null. */
+export function secretIn(text: string): string | null {
+  return SECRET_PATTERNS.find(([re]) => re.test(text))?.[1] ?? null;
+}
 const WARN_PATTERNS: [RegExp, string, string][] = [
   [/<form\b[^>]*\baction\s*=\s*["']https?:\/\//i, 'live-form', 'Form posts to an outside address'],
   [/\b(formspree\.io|getform\.io|usebasin\.com|web3forms\.com|formsubmit\.co|list-manage\.com|hsforms\.(com|net)|api\.emailjs\.com|forms\.hubspot\.com)\b/i, 'live-form', 'Form or mailing-list service'],

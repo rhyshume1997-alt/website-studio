@@ -34,6 +34,8 @@ interface Props {
   target: { id: string; label: string } | null;
   /** A revert review to show straight away. */
   initial: InsertionReview | null;
+  /** Code to start with, from the owner's library (D-034). */
+  prefill?: { code: string; source: string; licence: string };
   onClose: () => void;
   /** Called after the files were written, with the saved entry. */
   onApplied: (entry: InsertionEntry, review: InsertionReview) => Promise<void>;
@@ -47,10 +49,10 @@ function DiffView({ diff }: { diff: string }) {
   );
 }
 
-export function AddComponent({ projectId, target, initial, onClose, onApplied }: Props) {
-  const [code, setCode] = useState('');
-  const [source, setSource] = useState('');
-  const [licence, setLicence] = useState('');
+export function AddComponent({ projectId, target, initial, prefill, onClose, onApplied }: Props) {
+  const [code, setCode] = useState(prefill?.code ?? '');
+  const [source, setSource] = useState(prefill?.source ?? '');
+  const [licence, setLicence] = useState(prefill?.licence ?? '');
   const [position, setPosition] = useState<'before' | 'after' | 'inside'>('after');
   const [text, setText] = useState('');
   const [review, setReview] = useState<InsertionReview | null>(initial);

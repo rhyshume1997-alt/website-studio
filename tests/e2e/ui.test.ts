@@ -569,6 +569,81 @@ export default function LikeButton({ label = 'Like' }: { label?: string }) {
   assert.equal(readFileSync(pageFile, 'utf8'), pageBefore);
 });
 
+test('library (D-034): save from the page, ask for one like it, the answer drops into the page through the review, and colours become ordinary edits', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const pageFile = join(WORK, 'src/pages/index.astro');
+  const pageBefore = readFileSync(pageFile, 'utf8');
+  const libDir = join(studio.dataDir, 'library');
+  await frame.locator('a.btn').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<a>');
+
+  // Save from my site: one click each, kept in Studio's data folder, never in the project.
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  const lib = page.locator('.library-panel');
+  await lib.getByRole('button', { name: /Text colour/ }).click();
+  await lib.locator('.lib-card').first().waitFor();
+  await lib.getByRole('button', { name: 'Heading style' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 2);
+  assert.match(await lib.locator('.lib-card').first().textContent() ?? '', /yours · from: My site: <a>/);
+
+  // Make me one like this: a link or description, and what the owner wants.
+  await lib.getByRole('button', { name: 'Make me one like this' }).click();
+  await lib.getByRole('group', { name: 'What kind' }).getByRole('button', { name: 'component' }).click();
+  await lib.getByLabel('What you saw').fill('A pill-shaped button with a soft glow I saw on a portfolio site');
+  await lib.getByLabel('What you want').fill('Same feel, in my colours');
+  await lib.getByRole('button', { name: 'Ask for it' }).click();
+  await lib.getByText('Waiting for an agent').waitFor();
+  const requests = (await (await fetch(`${studio.origin}/api/library/requests`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()) as { requests: { id: string }[] };
+  assert.equal(requests.requests.length, 1);
+
+  // An agent answers with an original (the agent key's own access is tested in import.test.ts).
+  const code = 'export default function GlowPill({ label = \'Get started\' }: { label?: string }) {\n  return <a className="glow-pill" href="#start">{label}</a>;\n}\n';
+  const res = await fetch(`${studio.origin}/api/library/requests/${requests.requests[0].id}/fulfil`, { method: 'POST', headers: { Authorization: `Bearer ${studio.token}`, 'X-WS-CSRF': studio.csrf, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Glow pill', content: { code } }) });
+  assert.equal(res.status, 200);
+  await lib.getByText(/Made: Glow pill/).waitFor({ timeout: 15_000 });
+  await lib.getByRole('button', { name: 'Components' }).click();
+  await lib.getByRole('article', { name: 'Glow pill' }).waitFor();
+  await page.screenshot({ path: join(RUN, '12-library.png') });
+
+  // See it in my page: the reviewed drop-in, prefilled, and nothing written before approval.
+  await lib.getByRole('article', { name: 'Glow pill' }).getByRole('button', { name: 'See it in my page' }).click();
+  assert.equal(await page.getByLabel('Component code').inputValue(), code);
+  assert.equal(await page.getByLabel('Where it came from').inputValue(), 'Library: Glow pill v1');
+  assert.equal(await page.getByLabel('Licence').inputValue(), 'Original (yours)');
+  await page.getByRole('radio', { name: 'Below' }).check();
+  await page.getByRole('button', { name: 'Check' }).click();
+  await page.waitForSelector('.insert-review', { timeout: 30_000 });
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'nothing written before approval');
+  await page.getByLabel(/I have read every new file/).check();
+  await page.getByRole('button', { name: 'Approve and add' }).click();
+  await page.waitForFunction(() => /GlowPill was added and Studio found it in the preview/.test(document.body.textContent ?? ''), null, { timeout: 60_000 });
+  await frame.locator('a.glow-pill', { hasText: 'Get started' }).waitFor();
+  evidence.libraryAdded = await page.locator('.added [role=status]').textContent();
+  await page.getByRole('button', { name: 'Revert' }).first().click();
+  await page.waitForSelector('.insert-review');
+  await page.getByLabel(/I have read every file change/).check();
+  await page.getByRole('button', { name: 'Approve revert' }).click();
+  await page.waitForFunction(() => /Revert saved: GlowPill was removed/.test(document.body.textContent ?? ''), null, { timeout: 60_000 });
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'page byte-for-byte as before');
+
+  // A saved colour used on the selected element is an ordinary pending edit, discarded here.
+  await frame.locator('a.btn').click();
+  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<a>');
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await lib.getByRole('button', { name: 'Colours' }).click();
+  await lib.locator('.lib-card').first().getByRole('button', { name: 'Use as background' }).click();
+  await lib.getByText(/Showing .* as background on <a> \(background-color\)|Not changed: background-color/).waitFor();
+  evidence.libraryUseColour = await lib.locator('[role=status]').first().textContent();
+  await lib.getByRole('button', { name: 'Close' }).click();
+  if (await page.getByRole('button', { name: /Discard all/ }).count()) await page.getByRole('button', { name: /Discard all/ }).click();
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'nothing written by using a colour until approved');
+
+  // History lists what happened, and the files hold no project path; the log holds no content.
+  const log = readFileSync(join(libDir, 'log.jsonl'), 'utf8');
+  assert.deepEqual(log.split('\n').filter(Boolean).map((l) => (JSON.parse(l) as { action: string }).action), ['add', 'add', 'ask', 'add', 'fulfil']);
+  assert.ok(!log.includes('pill-shaped') && !log.includes('GlowPill'), 'no content in the log');
+});
+
 test('emergency stop stops the dev server', async () => {
   const devPort = Number(new URL((await page.locator('iframe[title="Live site preview"]').getAttribute('src'))!).port);
   await page.getByRole('button', { name: 'Emergency stop' }).click();

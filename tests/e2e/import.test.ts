@@ -319,6 +319,20 @@ test('an agent copies a repository not on the owner\'s list; it waits until the 
     // A site an agent rebuilds from its live pages is Studio's own code, so it may run straight away.
     const call = async (key: string, method: string, path: string, body?: unknown) => (await fetch(`${studio.origin}${path}`, { method, headers: { Authorization: `Bearer ${key}`, 'X-WS-CSRF': studio.csrf, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })).json() as Promise<Record<string, unknown>>;
     const agentKey = access.url.split('#token=')[1];
+
+    // Library (D-034): an agent reads open requests and answers them; it cannot read or change the library itself.
+    const status = async (key: string, method: string, path: string, body?: unknown) => (await fetch(`${studio.origin}${path}`, { method, headers: { Authorization: `Bearer ${key}`, 'X-WS-CSRF': studio.csrf, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })).status;
+    const asked = (await call(studio.token, 'POST', '/api/library/requests', { kind: 'animation', reference: 'A slow fade-up on scroll I saw somewhere', prompt: 'Subtle' })).request as { id: string };
+    const open = (await call(agentKey, 'GET', '/api/library/requests')).requests as { id: string }[];
+    assert.deepEqual(open.map((r) => r.id), [asked.id]);
+    assert.match(String((await call(agentKey, 'GET', `/api/library/requests/${asked.id}`)).instructions), /ORIGINAL animation/);
+    const made = await call(agentKey, 'POST', `/api/library/requests/${asked.id}/fulfil`, { name: 'Fade up', content: { code: 'export default function FadeUp({ children }: { children?: unknown }) { return <div className="fade-up">{children as never}</div>; }\n' } });
+    assert.equal((made.piece as { by: string }).by, 'agent');
+    assert.deepEqual((await call(agentKey, 'GET', '/api/library/requests')).requests, [], 'answered requests are no longer listed for agents');
+    assert.equal(await status(agentKey, 'GET', '/api/library'), 403);
+    assert.equal(await status(agentKey, 'POST', '/api/library/pieces', { kind: 'colour', name: 'x', content: { value: '#000' } }), 403);
+    assert.equal(await status(agentKey, 'POST', `/api/library/requests/${asked.id}/cancel`), 403);
+    assert.equal(await status(agentKey, 'GET', `/api/library/pieces/${(made.piece as { id: string }).id}/versions/1`), 403);
     const job = (await call(agentKey, 'POST', '/api/imports/start', { link: siteUrl, mode: 'rebuild', maxPages: 1, confirmOwnership: true })).job as { id: string; folder: string };
     for (let i = 0; i < 600; i++) { const j = (await call(agentKey, 'GET', `/api/imports/${job.id}`)).job as { status: string; error: string | null }; if (j.status !== 'running') { assert.equal(j.status, 'done', j.error ?? ''); break; } await new Promise((r) => setTimeout(r, 200)); }
     const copies = (await call(studio.token, 'GET', '/api/agent-access')).copies as { path: string; by: string; kind: string; agents: string }[];

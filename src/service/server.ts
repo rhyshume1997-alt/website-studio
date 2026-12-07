@@ -12,6 +12,7 @@ import { inspect, planEdit, planEdits, tokenUsage, validObserved, EditRefused, t
 import { ChangeStore, StaleWrite, FileLocked, HistoryIncomplete, type Proposal } from '../core/changes.ts';
 import { buildHandoff } from '../core/handoff.ts';
 import { AdapterRegistry, PromptStore, GateRefused, SANDBOX_STATUS } from '../core/gates.ts';
+import { Library, LibraryRefused } from '../core/library.ts';
 import { DevServer, commandFor } from './devserver.ts';
 import { scanProject } from '../core/safety-scan.ts';
 import { planInsert, type InsertPlan, type Position } from '../core/insert.ts';
@@ -81,6 +82,8 @@ export async function startStudio(opts: StudioOptions) {
   const projectsFile = join(dataDir, 'projects.json');
   const securityLog = join(dataDir, 'security.jsonl');
   const prompts = new PromptStore(join(dataDir, 'prompts'));
+  /** The owner's library (D-034): in Studio's data folder, outside every project and this repository. */
+  const library = new Library(join(dataDir, 'library'));
   const adapters = new AdapterRegistry(!!opts.testAdapters);
   const devServers = new Map<string, DevServer>();
   const changeStores = new Map<string, ChangeStore>();
@@ -179,6 +182,8 @@ export async function startStudio(opts: StudioOptions) {
     ['GET', new RegExp(`^/api/projects/${ID}/(pages|safety|dev|dev/logs|blocked-requests|changes|insertions)$`)],
     ['POST', new RegExp(`^/api/projects/${ID}/(dev/start|dev/stop|inspect|token-usage|propose|impact|proposals/${ID}/(apply|discard)|changes/${ID}/(verification|revert)|insertions/${ID}/(apply|discard|revert))$`)],
     ['POST', /^\/api\/security-event$/], ['POST', /^\/api\/stop$/],
+    // Library (D-034): agents read the owner's requests and answer them with original pieces. Nothing else.
+    ['GET', /^\/api\/library\/requests$/], ['GET', new RegExp(`^/api/library/requests/${ID}$`)], ['POST', new RegExp(`^/api/library/requests/${ID}/fulfil$`)],
   ];
   const agentMay = (method: string, path: string) => AGENT_ROUTES.some(([m, re]) => m === method && re.test(path));
   const linkOpts = { allowFileRepos: !!opts.imports?.allowLocalSources, allowLoopbackSites: !!opts.imports?.allowLocalSources };
@@ -557,6 +562,25 @@ export async function startStudio(opts: StudioOptions) {
   route('POST', '/api/prompts/import', ({ body }) => ({ prompt: prompts.import(body.name, body.body, body.provenance) }));
   route('GET', '/api/prompts', () => ({ prompts: prompts.list() }));
 
+  // ---------------------------------------------------------------- library (D-034)
+  // Nothing in the library runs. Using a component goes through the reviewed drop-in (insert plan).
+  const versionNo = (v: string) => { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 100_000) throw new HttpError(400, 'bad_version', 'Unknown version'); return n; };
+  route('GET', '/api/library', () => ({ pieces: library.pieces({ includeRetired: true }), requests: library.requests(), history: library.history() }));
+  route('GET', '/api/library/pieces/:pid/versions/:n', ({ params }) => ({ content: library.version(params[0], versionNo(params[1])) }));
+  route('POST', '/api/library/pieces', ({ body }) => ({ piece: library.add({ name: body.name, kind: body.kind, content: body.content, madeFrom: body.madeFrom, note: body.note }, 'owner') }));
+  route('POST', '/api/library/pieces/:pid/versions', ({ params, body }) => ({ piece: library.addVersion(params[0], body.content, 'owner', body.note) }));
+  route('POST', '/api/library/pieces/:pid', ({ params, body }) => ({ piece: library.update(params[0], { name: body.name, favourite: body.favourite, retired: body.retired }) }));
+  route('POST', '/api/library/requests', ({ body }) => ({ request: library.ask({ kind: body.kind, reference: body.reference, prompt: body.prompt }) }));
+  route('GET', '/api/library/requests', ({ who }) => ({ requests: library.requests().filter((r) => who === 'owner' || r.status === 'open') }));
+  route('GET', '/api/library/requests/:rid', ({ params }) => ({ request: library.request(params[0]), instructions: library.handoff(params[0]) }));
+  route('POST', '/api/library/requests/:rid/cancel', ({ params }) => ({ request: library.cancel(params[0]) }));
+  route('POST', '/api/library/requests/:rid/reopen', ({ params, body }) => ({ request: library.reopen(params[0], body.prompt) }));
+  route('POST', '/api/library/requests/:rid/fulfil', ({ params, body, who }) => {
+    const out = library.fulfil(params[0], { name: body.name, content: body.content, note: body.note }, who);
+    security(who, 'library-fulfil', { request: out.request.id, piece: out.piece.id, version: out.piece.versions.at(-1)!.n });
+    return out;
+  });
+
   route('GET', '/api/sandbox', () => SANDBOX_STATUS);
   route('POST', '/api/import/preview', () => { throw new HttpError(503, 'sandbox_unavailable', SANDBOX_STATUS.reason); });
 
@@ -766,6 +790,7 @@ export async function startStudio(opts: StudioOptions) {
       if (e instanceof EditRefused) { send(res, 409, { error: e.reason, code: 'refused' }); return; }
       if (e instanceof PathRefused) { security('service', 'path-refused', { message: e.message, path: url.pathname }); send(res, 403, { error: e.message, code: 'path_refused' }); return; }
       if (e instanceof GateRefused) { send(res, 403, { error: e.message, code: 'gate' }); return; }
+      if (e instanceof LibraryRefused) { send(res, 400, { error: e.message, code: 'library' }); return; }
       const msg = redact(String((e as Error)?.message ?? e), secrets);
       console.error('[studio] internal error:', msg);
       send(res, 500, { error: 'Internal error', detail: msg.slice(0, 300), code: 'internal' });

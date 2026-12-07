@@ -942,3 +942,23 @@ Linux CI (`CI (Linux)`, unit tests) failed from `eec93bc` to `a782a3e` and was n
 | GitHub Actions `CI (Linux)` on `34127ff` | passed (first green Linux run since `7756115`) |
 | GitHub Actions `CI (Windows, reporting)` on `34127ff` | passed |
 | Full chain on `34127ff`, same clone method, machine and versions as above | typecheck, licences and UI build passed; unit 162 of 162; Phase 0 16 of 16; e2e 27 passed, 1 skipped (the designed Windows skip); isolation 4 of 4; platform 6 of 6 |
+
+### Library (D-034)
+
+Branch `claude/library`. Same clone method as above (a clean LF clone of the branch), Windows 11, Node 22.23.5, Playwright 1.63.0, Chromium, viewport 1440 by 900. 7 Dec 2026.
+
+| Run | Result |
+| --- | --- |
+| `node --test tests/unit/library.test.ts` on `2d0d309` | 8 of 8 passed |
+| `npm test` on `2d0d309` | 170 of 170 passed |
+| `node --test tests/e2e/ui.test.ts` on `2d0d309` | 11 of 11 passed, including the new library test (save a colour and a heading style from the page, ask for one like it, the answer goes through the reviewed drop-in, is found in the preview and is reverted byte for byte; a colour used on the selected element is an ordinary pending edit) |
+| Full chain on `59ca937` | typecheck, licences and UI build passed; unit 170 of 170; Phase 0 15 of 16 (T15 failed once with "fetch failed" on its first call, just after T14's site build; `npm run test:phase0` again on the same commit: 16 of 16) |
+| `npm run test:e2e` on `59ca937` | 27 passed, 1 skipped (the designed Windows skip), 1 failed: the agent import test timed out clicking **Allow its code to run** |
+| `tests/e2e/import.test.ts` on `26cd44a` (before the library, for comparison) | the same agent test failed in the same place |
+
+Cause found: the import tests' stand-in for a package install copied the sample site's `node_modules` (10,372 files) with a blocking copy, which froze the test process, browser driver included. That copy took 41 seconds on 7 Dec (the click waits 30). Fixed in `64cc656` (test only): the copy runs in the background, and the waits for an import and for an allowed copy are longer.
+
+| Run | Result |
+| --- | --- |
+| `npm run test:e2e && npm run test:isolation && npm run test:platform` on `64cc656` | NOT a valid result: the computer was busy with other projects at the time (CPU 74 to 91%, other installs, a type-check and file syncing), and 11 e2e tests timed out, including every browser confirmation test, whose preview server did not start within 60 seconds. Isolation and platform did not run because the chain stops at the first failure. To be rerun on a quiet machine. |
+| GitHub Actions on the pushed branch | see the pull request |

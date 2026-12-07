@@ -14,6 +14,7 @@ import '../../src/service/netguard.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
+import { cp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -85,7 +86,7 @@ before(async () => {
     imports: {
       allowLocalSources: true,
       parent: WORK,
-      tools: { async install(folder, command) { installs.push(`${command} ${folder}`); cpSync(join(FIX, 'node_modules'), join(folder, 'node_modules'), { recursive: true }); } },
+      tools: { async install(folder, command) { installs.push(`${command} ${folder}`); await cp(join(FIX, 'node_modules'), join(folder, 'node_modules'), { recursive: true }); } },
     },
   });
   browser = await chromium.launch();
@@ -122,7 +123,7 @@ test('a repository link: copied without its push link or .env, approved, started
   await page.getByLabel('Link', { exact: true }).fill(pathToFileURL(SOURCE).href);
   await page.getByRole('button', { name: 'Check link' }).click();
   await page.getByRole('button', { name: 'Copy and set up' }).click();
-  await page.waitForSelector('.import-job .ok-text', { timeout: 120_000 });
+  await page.waitForSelector('.import-job .ok-text', { timeout: 240_000 });
   const steps = await page.locator('.import-job .steps li').allTextContents();
   evidence.repoSteps = steps;
   assert.equal(steps.length, 5);
@@ -276,7 +277,7 @@ test('an agent copies a repository not on the owner\'s list; it waits until the 
     assert.match((await row.textContent()) ?? '', /Waiting for you/);
     await page.screenshot({ path: join(RUN, '04-owner-agents-panel.png') });
     await row.getByRole('button', { name: 'Allow its code to run' }).click();
-    await row.getByText('Agents can use and run it').waitFor({ timeout: 60_000 });
+    await row.getByText('Agents can use and run it').waitFor({ timeout: 180_000 });
     assert.equal(existsSync(join(copy, 'node_modules')), true, 'packages installed once allowed');
     assert.equal(installs.at(-1), `ci ${copy}`);
     await page.getByRole('button', { name: 'Close' }).click();

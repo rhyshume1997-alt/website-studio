@@ -25,6 +25,15 @@ Agents can't touch your other projects. Close Studio to end agent access: the ke
 
 Several agents can work at once, each on its own copy: each copy's preview runs on its own port.
 
+## Library requests (D-034)
+
+The owner can ask for "one like this" in the Library. To answer:
+
+1. `GET /api/library/requests` lists open requests. `GET /api/library/requests/<id>` gives the request and its `instructions`.
+2. Make an original. Don't copy code, text or images from the site the owner pointed at.
+3. `POST /api/library/requests/<id>/fulfil` with `{ "name": "...", "content": { "code": "..." } }` for a component, animation or shader, `{ "value": "#1a2b3c" }` for a colour, or `{ "styles": { "font-family": "..." } }` for a font or heading style. Send the CSRF header as for any POST.
+4. Tell the owner it is in their library. They decide whether to add it to a page.
+
 ## Limits
 
 - Agents can only work on copies they made by importing into the `workFolder` named in `agent-access.json`, or copies the owner shared. A folder put there by hand doesn't count, and nor do the owner's own imports.

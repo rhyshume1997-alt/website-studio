@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased: library (D-034)
+
+- **Library.** A new **Library** button keeps your colours, fonts, heading styles, components, animations and shaders, with every version and a history of what happened.
+- **Save from your site.** Pick something in your page, open the library and press **Text colour**, **Background**, **Font** or **Heading style**.
+- **Make me one like this.** Paste a link or describe what you saw, and say what you want. An agent makes a new one in that style; nothing is copied. Or press **Copy for an agent**, paste it into any AI chat, and save the answer with **Add my own**.
+- **Use it.** Colours, fonts and heading styles go onto the selected element as normal changes you approve. Components go through the reviewed drop-in (**See it in my page**), so you see them in your page and can undo them.
+- **Tests:** `tests/unit/library.test.ts` (8), a library e2e test in `tests/e2e/ui.test.ts`, and agent access checks in `tests/e2e/import.test.ts`.
+
 ## Unreleased: agent access (D-033)
 
 - **AI agents can use Studio.** Start Studio with `--agents` (or make a launcher with `npm run desktop-shortcut -- --agents`). Agents read their own session key from `agent-access.json` in the data folder and use the normal interface. See `docs/AGENTS.md`.

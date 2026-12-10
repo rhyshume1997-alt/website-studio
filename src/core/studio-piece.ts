@@ -163,7 +163,7 @@ export function checkStudioPiece(raw: unknown): StudioPieceContent {
 }
 
 /** Checks a full set of values against the declared parameters; missing ones take the default. */
-export function resolveValues(piece: StudioPieceContent, values: Record<string, unknown> = {}): Record<string, string> {
+export function resolveValues(piece: Pick<StudioPieceContent, 'params'>, values: Record<string, unknown> = {}): Record<string, string> {
   for (const k of Object.keys(values)) if (!piece.params.some((p) => p.name === k)) throw new PieceRefused(`${k} is not one of this piece's parameters`);
   return Object.fromEntries(piece.params.map((p) => [p.name, values[p.name] === undefined ? p.default : checkParamValue(p, values[p.name])]));
 }
@@ -195,4 +195,58 @@ export function previewDocument(piece: StudioPieceContent, values: Record<string
     `<style>:root { ${vars} }</style>`,
     `</head><body>${previewMarkup(piece.html)}</body></html>`,
   ].join('\n');
+}
+
+/**
+ * Stage 3b, "use its look" (D-037): the styles of the piece's outer element, with the values filled
+ * in, limited to what Studio's inspector edits on an existing element. They become ordinary pending
+ * edits on the selected element (token first, then the scoped style block), reviewed and approved as
+ * usual. Everything else (borders, shadows, motion, hover and press, inner elements) is listed as not
+ * applied, never written another way.
+ */
+export const LOOK_PROPERTIES = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'border-radius'] as const;
+
+export function pieceLook(piece: Pick<StudioPieceContent, 'html' | 'css' | 'params'>, values: Record<string, unknown> = {}): { styles: Record<string, string>; notApplied: string[] } {
+  const resolved = resolveValues(piece, values);
+  const root = /^\s*<[a-z][a-z0-9-]*\b[^>]*?\bclass\s*=\s*"([^"]*)"/i.exec(piece.html)?.[1].trim().split(/\s+/)[0];
+  const styles: Record<string, string> = {};
+  const notApplied = new Set<string>();
+  if (!root) return { styles, notApplied: ['the piece has no outer class'] };
+  // Top-level rules only; @media and other at-rule blocks are left out.
+  const css = piece.css;
+  let depth = 0;
+  let start = 0;
+  let selector = '';
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (c === '{') {
+      if (depth === 0) { selector = css.slice(start, i).trim(); start = i + 1; }
+      depth++;
+    } else if (c === '}') {
+      depth--;
+      if (depth === 0) {
+        const body = css.slice(start, i);
+        start = i + 1;
+        if (selector.startsWith('@')) continue;
+        const sels = selector.split(',').map((s) => s.trim());
+        if (!sels.includes(`.${root}`)) {
+          if (sels.some((s) => s.startsWith(`.${root}:`))) notApplied.add('hover and press effects');
+          else if (sels.some((s) => s.startsWith(`.${root}`))) notApplied.add('styles of the inner parts');
+          continue;
+        }
+        for (const decl of body.split(';')) {
+          const m = /^\s*([a-z-]+)\s*:\s*([^]*?)\s*$/.exec(decl);
+          if (!m) continue;
+          let [, prop, value] = m;
+          let unknown = false;
+          value = value.replace(/var\(\s*(--[A-Za-z0-9_-]+)\s*\)/g, (_, n: string) => { if (resolved[n] === undefined) unknown = true; return resolved[n] ?? ''; });
+          if (unknown || /var\(/.test(value)) { notApplied.add(prop); continue; }
+          if (prop === 'background' && COLOUR_RE.test(value) && !/^(none|inherit|initial|unset|revert)$/i.test(value)) prop = 'background-color';
+          if ((LOOK_PROPERTIES as readonly string[]).includes(prop)) styles[prop] = value;
+          else notApplied.add(prop);
+        }
+      }
+    }
+  }
+  return { styles, notApplied: [...notApplied] };
 }

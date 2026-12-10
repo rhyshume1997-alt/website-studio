@@ -254,7 +254,8 @@ export function LibraryPanel(props: Props) {
   const c = selection?.computed;
 
   if (workshop) return <Workshop piece={workshop.piece} version={workshop.n} content={workshop.content} onClose={() => { setWorkshop(null); void load(); }} onChanged={() => void load()}
-    onInsert={props.canUseCode ? (p) => props.onUsePiece({ pieceId: workshop.piece.id, name: workshop.piece.name, version: workshop.n, ...p }) : null} />;
+    onInsert={props.canUseCode ? (p) => props.onUsePiece({ pieceId: workshop.piece.id, name: workshop.piece.name, version: workshop.n, ...p }) : null}
+    onUseLook={props.selection ? props.onUseStyles : null} />;
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="library-title">
       <div className="modal-body wide library-panel">

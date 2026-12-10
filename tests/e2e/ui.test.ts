@@ -1037,6 +1037,38 @@ test('add a Studio piece (Stage 3b, D-037): from the workshop into the page thro
   await revert('SoftCardSunny');
 });
 
+test('use a Studio piece\'s look (Stage 3b, D-037): its outer styles become ordinary pending edits on the selected element; the rest is listed', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const lib = page.locator('.library-panel');
+  const wk = page.locator('.workshop');
+  const srcHash = () => readdirSync(join(WORK, 'src'), { recursive: true }).map(String).sort().map((f) => { const p = join(WORK, 'src', f); try { return `${f}:${sha(p)}`; } catch { return f; } }).join('\n');
+  const before = srcHash();
+  await pickInPreview(frame.locator('a.btn'), '<a>');
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await lib.getByRole('button', { name: 'Studio pieces' }).click();
+  await lib.getByRole('article', { name: 'Pill button' }).getByRole('button', { name: 'Open in workshop' }).click();
+  await wk.locator('#wk-radius').fill('6px');
+  await wk.getByRole('button', { name: 'Use its look on the selected element' }).click();
+  const status = wk.getByRole('status');
+  await status.getByText(/Showing the look of Pill button on <a> \(/).waitFor({ timeout: 30_000 });
+  const said = await status.textContent() ?? '';
+  evidence.pieceLook = said;
+  const used = /\(([^)]*)\)/.exec(said)![1].split(', ');
+  assert.ok(used.includes('border-radius') && used.includes('color'), `radius and colour used: ${used.join(', ')}`);
+  for (const n of ['border', 'box-shadow', 'hover and press effects']) assert.ok(said.includes(n), `${n} listed as not used`);
+  await wk.getByRole('button', { name: 'Close' }).click();
+  await lib.getByRole('button', { name: 'Close' }).click();
+  // The preview shows them as temporary edits, listed like any other, and nothing is written.
+  await waitPending(used.length);
+  const shown = await frame.locator('a.btn').evaluate((e) => { const c = getComputedStyle(e); return { radius: c.borderTopLeftRadius, colour: c.color }; });
+  assert.deepEqual(shown, { radius: '6px', colour: 'rgb(255, 255, 255)' });
+  assert.equal(srcHash(), before, 'nothing written before approval');
+  await page.screenshot({ path: join(RUN, '16-piece-look.png') });
+  await page.getByRole('button', { name: /Discard all/ }).click();
+  await waitPending(0).catch(() => {});
+  assert.equal(srcHash(), before, 'the project files are unchanged');
+});
+
 test('emergency stop stops the dev server', async () => {
   const devPort = Number(new URL((await page.locator('iframe[title="Live site preview"]').getAttribute('src'))!).port);
   await page.getByRole('button', { name: 'Emergency stop' }).click();

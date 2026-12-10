@@ -829,7 +829,9 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
     const press = await snap();
     await page.mouse.up();
     await page.mouse.move(1, 1);
-    await target.press('Shift');
+    await target.press('Shift', { timeout: 5_000 }).catch(async (e: Error) => {
+      throw new Error(`${e.message.split('\n')[0]} | frame ${frame.url()} detached=${frame.isDetached()} | ${(await frame.content().catch((x: Error) => x.message)).slice(-400)}`);
+    });
     const focus = await snap();
     await frame.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     return { rest, hover, press, focus };

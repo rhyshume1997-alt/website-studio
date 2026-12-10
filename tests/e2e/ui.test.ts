@@ -842,7 +842,8 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
     else await wk.locator(`#wk-${p.name.slice(2)}`).fill(v);
   };
   const desktopFrame = async (name: string) => (await (await wk.getByTitle(`${name} at desktop width`).elementHandle())!.contentFrame())!;
-  const rootValue = (frame: import('playwright').Frame, name: string) => frame.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
+  // Each change rebuilds the preview page; a read that lands while the old page goes away counts as "not yet".
+  const rootValue = (frame: import('playwright').Frame, name: string) => frame.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name).catch(() => '');
 
   const pieces = (await (await fetch(`${studio.origin}/api/library`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()).pieces as { id: string; name: string; kind: string }[];
   const proof: Record<string, Record<string, string[]>> = {};

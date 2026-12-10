@@ -87,9 +87,11 @@ interface Props {
   onClose: () => void;
   /** Called after a variant is saved or removed, so the library reloads. */
   onChanged: () => void;
+  /** Adds the piece to the page next to the selected element (Stage 3b), through the reviewed drop-in. Null when there is no selection or preview. */
+  onInsert: ((p: { variantId: string | null; values: Record<string, string> }) => void) | null;
 }
 
-export function Workshop({ piece, version, content, onClose, onChanged }: Props) {
+export function Workshop({ piece, version, content, onClose, onChanged, onInsert }: Props) {
   const defaults = useMemo(() => Object.fromEntries(content.params.map((p) => [p.name, p.default])), [content]);
   const [values, setValues] = useState<Record<string, string>>(defaults);
   const [variants, setVariants] = useState(piece.variants);
@@ -126,6 +128,8 @@ export function Workshop({ piece, version, content, onClose, onChanged }: Props)
         <div className="lib-top">
           <h2 id="workshop-title">Workshop: {piece.name} <small className="hint">v{version}{loaded ? ` · ${loaded}` : ''}</small></h2>
           <span className="spacer" />
+          <button type="button" className="primary" disabled={!onInsert || !valid} title={onInsert ? 'Review it before anything is written' : 'Start the dev server and pick where it goes in your page first'}
+            onClick={() => { const v = loaded ? mine.find((x) => x.name === loaded) : undefined; onInsert?.(v ? { variantId: v.id, values: {} } : { variantId: null, values: Object.fromEntries(changed) }); }}>Add to my page</button>
           <button type="button" disabled={!changed.length} onClick={() => { setValues(defaults); setLoaded(null); setMessage('Back to the defaults.'); }}>Reset to defaults</button>
           <button type="button" onClick={onClose}>Close</button>
         </div>
@@ -168,7 +172,7 @@ export function Workshop({ piece, version, content, onClose, onChanged }: Props)
             </div>
           </section>
         </div>
-        <p className="hint">Previews run with no scripts and nothing loaded from outside. Adding a piece to a page comes next (Stage 3b); nothing here changes your sites.</p>
+        <p className="hint">Previews run with no scripts and nothing loaded from outside. "Add to my page" shows the change for you to approve first; nothing here changes your sites until then.</p>
       </div>
     </div>
   );

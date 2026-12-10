@@ -6,7 +6,7 @@ import { api, session, signIn, ApiError, onSessionLost, SESSION_LOST_MESSAGE } f
 import { projectLabel } from './project-label.ts';
 import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules, type Resized, type ReadyCheck } from './preview-client.ts';
 import { EditSession, type TempEdit } from './edit-session.ts';
-import { AddComponent, type InsertionEntry, type InsertionReview } from './AddComponent.tsx';
+import { AddComponent, type InsertionEntry, type InsertionReview, type PieceToAdd } from './AddComponent.tsx';
 import { OpenLink } from './OpenLink.tsx';
 import { AgentsPanel } from './AgentsPanel.tsx';
 import { LibraryPanel } from './LibraryPanel.tsx';
@@ -100,7 +100,7 @@ export function App() {
   const [errors, setErrors] = useState<{ time: string; text: string; kind: 'browser' | 'security' | 'blocked' }[]>([]);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [tab, setTab] = useState<Tab>('changes');
-  const [addComp, setAddComp] = useState<{ target: { id: string; label: string } | null; initial: InsertionReview | null; prefill?: { code: string; source: string; licence: string } } | null>(null);
+  const [addComp, setAddComp] = useState<{ target: { id: string; label: string } | null; initial: InsertionReview | null; prefill?: { code: string; source: string; licence: string }; piece?: PieceToAdd } | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [insertions, setInsertions] = useState<InsertionEntry[]>([]);
   const [insertCheck, setInsertCheck] = useState<{ ok: boolean; text: string } | null>(null);
@@ -938,8 +938,9 @@ export function App() {
       )}
       {agentsPanel && <AgentsPanel onClose={() => setAgentsPanel(false)} />}
 
-      {libraryOpen && <LibraryPanel selection={selected?.id ? { label: `<${selected.tag}>`, computed: selected.computed, text: selected.text } : null} canUseCode={!!libraryTarget} onClose={() => setLibraryOpen(false)} onOpenPrompts={() => { setLibraryOpen(false); setWorkspace('prompts'); }} onUseStyles={useLibraryStyles} onUseCode={(code, source) => { if (!libraryTarget) return; setLibraryOpen(false); setAddComp({ target: libraryTarget, initial: null, prefill: { code, source, licence: 'Original (yours)' } }); }} />}
-      {addComp && project && <AddComponent projectId={project.id} target={addComp.target} initial={addComp.initial} prefill={addComp.prefill} onClose={() => setAddComp(null)} onApplied={onInserted} />}
+      {libraryOpen && <LibraryPanel selection={selected?.id ? { label: `<${selected.tag}>`, computed: selected.computed, text: selected.text } : null} canUseCode={!!libraryTarget} onClose={() => setLibraryOpen(false)} onOpenPrompts={() => { setLibraryOpen(false); setWorkspace('prompts'); }} onUseStyles={useLibraryStyles} onUseCode={(code, source) => { if (!libraryTarget) return; setLibraryOpen(false); setAddComp({ target: libraryTarget, initial: null, prefill: { code, source, licence: 'Original (yours)' } }); }}
+        onUsePiece={(piece) => { if (!libraryTarget) return; setLibraryOpen(false); setAddComp({ target: libraryTarget, initial: null, piece }); }} />}
+      {addComp && project && <AddComponent projectId={project.id} target={addComp.target} initial={addComp.initial} prefill={addComp.prefill} piece={addComp.piece} onClose={() => setAddComp(null)} onApplied={onInserted} />}
 
       {handoff.open && (
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="handoff-title">

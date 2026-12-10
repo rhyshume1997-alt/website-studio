@@ -28,6 +28,9 @@ export interface InsertionEntry {
   status: string; statusDetail: string; packages: { name: string; version: string }[];
 }
 
+/** A Studio piece from the library (Stage 3b): added as an Astro component, through the same review. */
+export interface PieceToAdd { pieceId: string; name: string; version: number; variantId: string | null; values: Record<string, string> }
+
 interface Props {
   projectId: string;
   /** The selected element the component goes next to; null when reviewing a revert. */
@@ -36,6 +39,8 @@ interface Props {
   initial: InsertionReview | null;
   /** Code to start with, from the owner's library (D-034). */
   prefill?: { code: string; source: string; licence: string };
+  /** A Studio piece to add instead of pasted code. */
+  piece?: PieceToAdd;
   onClose: () => void;
   /** Called after the files were written, with the saved entry. */
   onApplied: (entry: InsertionEntry, review: InsertionReview) => Promise<void>;
@@ -49,7 +54,7 @@ function DiffView({ diff }: { diff: string }) {
   );
 }
 
-export function AddComponent({ projectId, target, initial, prefill, onClose, onApplied }: Props) {
+export function AddComponent({ projectId, target, initial, prefill, piece, onClose, onApplied }: Props) {
   const [code, setCode] = useState(prefill?.code ?? '');
   const [source, setSource] = useState(prefill?.source ?? '');
   const [licence, setLicence] = useState(prefill?.licence ?? '');
@@ -65,9 +70,13 @@ export function AddComponent({ projectId, target, initial, prefill, onClose, onA
     if (!target) return;
     setBusy('Checking the code with the site\'s own parser...'); setError(''); setReview(null); setOkFiles(false); setOkPackages(false);
     try {
-      const r = await api.post<{ insertion: InsertionReview }>(`/api/projects/${projectId}/insert/plan`, {
-        code, targetId: target.id, position, ...(source.trim() ? { source: source.trim() } : {}), ...(licence.trim() ? { licence: licence.trim() } : {}), ...(text.trim() ? { text: text.trim() } : {}),
-      });
+      const r = piece
+        ? await api.post<{ insertion: InsertionReview }>(`/api/projects/${projectId}/insert/piece`, {
+          pieceId: piece.pieceId, version: piece.version, variantId: piece.variantId, values: piece.values, targetId: target.id, position,
+        })
+        : await api.post<{ insertion: InsertionReview }>(`/api/projects/${projectId}/insert/plan`, {
+          code, targetId: target.id, position, ...(source.trim() ? { source: source.trim() } : {}), ...(licence.trim() ? { licence: licence.trim() } : {}), ...(text.trim() ? { text: text.trim() } : {}),
+        });
       setReview(r.insertion);
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   };
@@ -93,26 +102,30 @@ export function AddComponent({ projectId, target, initial, prefill, onClose, onA
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="add-title">
       <div className="modal-body wide">
-        <h2 id="add-title">{initial?.kind === 'revert' ? `Revert: remove ${initial.componentName}` : 'Add a component'}</h2>
+        <h2 id="add-title">{initial?.kind === 'revert' ? `Revert: remove ${initial.componentName}` : piece ? `Add ${piece.name} to the page` : 'Add a component'}</h2>
         {!initial && (
           <>
-            <p className="hint">Paste a React component (one <code>.tsx</code> file), or a whole shadcn-style registry item (JSON with a <code>files</code> list). Studio reads it as text and runs nothing until you approve. Code from 21st.dev: open it while signed in, copy it, and paste it here.</p>
-            <label className="stack">Component code
-              <textarea className="mono" rows={10} value={code} onChange={(e) => setCode(e.target.value)} spellCheck={false} aria-label="Component code" />
-            </label>
-            <div className="row-fields">
-              <label className="stack">Where it came from <small>(optional)</small><input value={source} onChange={(e) => setSource(e.target.value)} aria-label="Where it came from" /></label>
-              <label className="stack">Licence <small>(optional)</small><input value={licence} onChange={(e) => setLicence(e.target.value)} aria-label="Licence" /></label>
-            </div>
+            {piece ? (
+              <p className="hint">Adds the Studio piece <strong>{piece.name}</strong> (v{piece.version}{piece.variantId ? ', your saved variant' : Object.keys(piece.values).length ? `, with ${Object.keys(piece.values).length} changed ${Object.keys(piece.values).length === 1 ? 'value' : 'values'}` : ''}) as an Astro component: its markup and a scoped style. No scripts and no packages. You see every change before anything is written.</p>
+            ) : (<>
+              <p className="hint">Paste a React component (one <code>.tsx</code> file), or a whole shadcn-style registry item (JSON with a <code>files</code> list). Studio reads it as text and runs nothing until you approve. Code from 21st.dev: open it while signed in, copy it, and paste it here.</p>
+              <label className="stack">Component code
+                <textarea className="mono" rows={10} value={code} onChange={(e) => setCode(e.target.value)} spellCheck={false} aria-label="Component code" />
+              </label>
+              <div className="row-fields">
+                <label className="stack">Where it came from <small>(optional)</small><input value={source} onChange={(e) => setSource(e.target.value)} aria-label="Where it came from" /></label>
+                <label className="stack">Licence <small>(optional)</small><input value={licence} onChange={(e) => setLicence(e.target.value)} aria-label="Licence" /></label>
+              </div>
+            </>)}
             <fieldset className="row-fields">
               <legend>Put it {target ? <>next to <code>{target.label}</code></> : ''}</legend>
               {(['before', 'after', 'inside'] as const).map((p) => (
                 <label key={p}><input type="radio" name="position" checked={position === p} onChange={() => setPosition(p)} /> {p === 'before' ? 'Above' : p === 'after' ? 'Below' : 'Inside, at the end'}</label>
               ))}
             </fieldset>
-            <label className="stack">Text between its tags <small>(optional)</small><input value={text} onChange={(e) => setText(e.target.value)} aria-label="Text between its tags" /></label>
+            {!piece && <label className="stack">Text between its tags <small>(optional)</small><input value={text} onChange={(e) => setText(e.target.value)} aria-label="Text between its tags" /></label>}
             <div className="row-actions">
-              <button type="button" className="primary" onClick={() => void check()} disabled={!code.trim() || !!busy || !target}>Check</button>
+              <button type="button" className="primary" onClick={() => void check()} disabled={(!piece && !code.trim()) || !!busy || !target}>Check</button>
               <button type="button" onClick={() => void cancel()}>Close</button>
             </div>
           </>

@@ -142,6 +142,6 @@ test('use its look (D-037): the outer element\'s styles with values filled in, o
   // @media blocks are left out; a background keyword is not turned into a colour.
   const odd = checkStudioPiece({ kind: 'piece', html: '<div class="x">Hi</div>', css: '.x { background: none; color: var(--c); }\n@media (min-width: 600px) { .x { padding: 9px; } }', params: [{ name: '--c', label: 'Text', type: 'colour', group: 'colour', default: '#111111' }] });
   assert.deepEqual(pieceLook(odd), { styles: { color: '#111111' }, notApplied: ['background'] });
-  // Every starter gives at least a colour and a radius or padding to use.
-  for (const p of STARTER_PIECES) { const l = pieceLook(p); assert.ok(l.styles.color && (l.styles['border-radius'] || l.styles.padding), p.name); }
+  // Every starter gives at least one style to use.
+  for (const p of STARTER_PIECES) assert.ok(Object.keys(pieceLook(p).styles).length > 0, `${p.name}: something to use`);
 });

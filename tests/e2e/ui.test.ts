@@ -785,8 +785,22 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
 
   // Studio's own starter pieces: added once, as Studio originals, shown in script-free previews.
   await lib.getByRole('button', { name: 'Add Studio starter pieces' }).click();
-  await lib.getByText(/^Added 4 Studio pieces: Soft card, Pill button, Simple nav bar, Pulse badge\./).waitFor();
-  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 4);
+  await lib.getByText(/^Added 30 Studio pieces: Soft card, Pill button, Simple nav bar, Pulse badge, Feature card, /).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 30);
+  // Stage 2b (D-038): three or more in every category that needs no script; React and shaders come with Stage 3c.
+  const perCategory: Record<string, number> = {};
+  for (const label of ['Cards and boxes', 'Buttons', 'Navigation bars', 'Menus', 'Headers and heroes', 'Footers', 'Forms', 'Carousels', 'Typography', 'Animations', 'React components', 'Shaders and backgrounds']) {
+    await lib.getByLabel('Category filter').selectOption({ label });
+    await page.waitForTimeout(100);
+    perCategory[label] = await lib.locator('.lib-card').count();
+    if (!/React|Shaders/.test(label)) assert.ok(perCategory[label] >= 3, `${label}: ${perCategory[label]} pieces`);
+    if (perCategory[label]) assert.equal(await lib.locator('.lib-card iframe.piece-frame').count(), perCategory[label], `${label}: every card has a live preview`);
+  }
+  evidence.piecesPerCategory = perCategory;
+  await lib.getByLabel('Category filter').selectOption({ label: 'Cards and boxes' });
+  await page.screenshot({ path: join(RUN, '17-collection-cards.png') });
+  await lib.getByLabel('Category filter').selectOption({ index: 0 });
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 30);
   await lib.getByRole('button', { name: 'Add Studio starter pieces' }).click();
   await lib.getByText('You already have all the Studio starter pieces.').waitFor();
   const card = lib.getByRole('article', { name: 'Soft card' });
@@ -847,7 +861,9 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
 
   const pieces = (await (await fetch(`${studio.origin}/api/library`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()).pieces as { id: string; name: string; kind: string }[];
   const proof: Record<string, Record<string, string[]>> = {};
-  for (const name of ['Soft card', 'Pill button', 'Simple nav bar', 'Pulse badge']) {
+  const studioPieces = pieces.filter((x) => x.kind === 'piece').map((x) => x.name);
+  assert.equal(studioPieces.length, 30, 'every Studio starter piece is checked');
+  for (const name of studioPieces) {
     const id = pieces.find((x) => x.name === name)!.id;
     const content = (await (await fetch(`${studio.origin}/api/library/pieces/${id}/versions/1`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()).content as { params: P[] };
     await lib.getByRole('article', { name }).getByRole('button', { name: 'Open in workshop' }).click();

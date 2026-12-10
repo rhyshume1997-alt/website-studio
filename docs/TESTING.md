@@ -1081,7 +1081,10 @@ A run from a git worktree whose `node_modules` was a symlink into another checko
 | --- | --- | --- | --- |
 | `3f3f61e` | pass | fail: e2e 29, 30, 34 | fail: e2e 29, 30, 32, 34 |
 | `3a80bf4` | pass | Phase 0 T16 only; e2e 34/34 | cancelled by the next push |
-| `3ff8283` | pass | PENDING | PENDING |
+| `3ff8283` | pass | cancelled by the next push (docs only) | cancelled by the next push |
+| `7f933fe` (same code as `3ff8283`) | pass: unit 194/194 | pass: Phase 0 16/16, e2e 34/34, isolation 4/4, platform 6/6 | **pass**: unit 194/194, platform 6/6, Phase 0 16/16, e2e 33/34 with 1 skipped (the fake-browser launch test is not run on Windows), isolation 4/4 |
+
+Windows e2e "loop copies" and "delayed preview update", which failed on several earlier PR heads, both passed on `7f933fe`. One run is not proof of reliability. Step 3 asked for five Windows runs; four more are needed.
 
 **Walkthrough** (`test-artifacts/tour/tour2.ts`, git-ignored). Commit `3ff8283`, Linux, Chromium, 1600×1000 plus 390 px, a disposable copy of the synthetic fixture.
 - Launch code sign-in, add project, start dev server.

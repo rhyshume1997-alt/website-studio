@@ -956,6 +956,86 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
   assert.equal(srcHash(), before, 'the project files are unchanged');
 });
 
+test('add a Studio piece (Stage 3b, D-037): from the workshop into the page through the review, found after reload, reverted byte-for-byte', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const lib = page.locator('.library-panel');
+  const wk = page.locator('.workshop');
+  const pageFile = join(WORK, 'src/pages/index.astro');
+  const pageBefore = readFileSync(pageFile, 'utf8');
+  const compDir = join(WORK, 'src/components');
+  const compsBefore = readdirSync(compDir).sort();
+  const insertPiece = async (opts: { radius?: string; variant?: string }) => {
+    await pickInPreview(frame.locator('a.btn'), '<a>');
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
+    await lib.getByRole('button', { name: 'Studio pieces' }).click();
+    await lib.getByRole('article', { name: 'Soft card' }).getByRole('button', { name: 'Open in workshop' }).click();
+    if (opts.radius) await wk.locator('#wk-radius').fill(opts.radius);
+    if (opts.variant) await wk.getByRole('button', { name: `Load ${opts.variant}` }).click();
+    await wk.getByRole('button', { name: 'Add to my page' }).click();
+    await page.getByRole('heading', { name: 'Add Soft card to the page' }).waitFor();
+    await page.getByRole('radio', { name: 'Below' }).check();
+    await page.getByRole('button', { name: 'Check' }).click();
+    await page.waitForSelector('.insert-review', { timeout: 30_000 });
+    assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'nothing written before approval');
+    assert.deepEqual(readdirSync(compDir).sort(), compsBefore, 'no component file before approval');
+  };
+  const approveAndCheck = async (name: string) => {
+    await page.getByLabel(/I have read every new file/).check();
+    await page.getByRole('button', { name: 'Approve and add' }).click();
+    await page.waitForFunction((n) => new RegExp(`${n} was added and Studio found it in the preview`).test(document.body.textContent ?? ''), name, { timeout: 60_000 });
+    await frame.locator('article.ws-soft-card', { hasText: 'Morning sessions' }).waitFor();
+    const file = readFileSync(join(compDir, `${name}.astro`), 'utf8');
+    assert.ok(!/<script|data-ws|studio-/i.test(file), 'no script and no Studio attributes in the new component');
+    assert.match(file, /^---\n\/\/ Soft card v1/, 'provenance comment in the frontmatter');
+    assert.match(readFileSync(pageFile, 'utf8'), new RegExp(`import ${name} from '../components/${name}.astro';`));
+    return file;
+  };
+  const revert = async (name: string) => {
+    await page.getByRole('button', { name: 'Revert' }).first().click();
+    await page.waitForSelector('.insert-review');
+    await page.getByLabel(/I have read every file change/).check();
+    await page.getByRole('button', { name: 'Approve revert' }).click();
+    await page.waitForFunction((n) => new RegExp(`Revert saved: ${n} was removed`).test(document.body.textContent ?? ''), name, { timeout: 60_000 });
+    assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'page byte-for-byte as before');
+    assert.deepEqual(readdirSync(compDir).sort(), compsBefore, 'the new component file is gone');
+  };
+
+  // Changed values: the review shows the new component and the page change; the values go into its scoped style.
+  await insertPiece({ radius: '30px' });
+  const review = await page.locator('.insert-review').textContent() ?? '';
+  assert.match(review, /src\/components\/SoftCard\.astro/);
+  const file = await approveAndCheck('SoftCard');
+  assert.match(file, /--radius: 30px;/);
+  const radius = await frame.locator('article.ws-soft-card').evaluate((e) => getComputedStyle(e).borderTopLeftRadius);
+  assert.equal(radius, '30px', 'the chosen value shows in the real page');
+  await page.screenshot({ path: join(RUN, '15-piece-added-desktop.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(RUN, '15-piece-added-390.png') });
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  evidence.pieceAdded = { component: 'SoftCard', radius, lines: file.split('\n').length };
+  await revert('SoftCard');
+
+  // A saved variant: its name goes into the component name, and its values into the style.
+  await pickInPreview(frame.locator('a.btn'), '<a>');
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await lib.getByRole('button', { name: 'Studio pieces' }).click();
+  await lib.getByRole('article', { name: 'Soft card' }).getByRole('button', { name: 'Open in workshop' }).click();
+  await wk.locator('#wk-bg').fill('#fde68a');
+  await wk.getByLabel('Variant name').fill('Sunny');
+  await wk.getByRole('button', { name: 'Save as variant' }).click();
+  await wk.getByText('Saved the variant "Sunny".').waitFor();
+  await wk.getByRole('button', { name: 'Close' }).click();
+  await lib.getByRole('button', { name: 'Close' }).click();
+  await insertPiece({ variant: 'Sunny' });
+  const variantFile = await approveAndCheck('SoftCardSunny');
+  assert.match(variantFile, /variant "Sunny"/);
+  assert.match(variantFile, /--bg: #fde68a;/);
+  assert.equal(await frame.locator('article.ws-soft-card').evaluate((e) => getComputedStyle(e).backgroundColor), 'rgb(253, 230, 138)');
+  evidence.pieceVariantAdded = 'SoftCardSunny';
+  await revert('SoftCardSunny');
+});
+
 test('emergency stop stops the dev server', async () => {
   const devPort = Number(new URL((await page.locator('iframe[title="Live site preview"]').getAttribute('src'))!).port);
   await page.getByRole('button', { name: 'Emergency stop' }).click();

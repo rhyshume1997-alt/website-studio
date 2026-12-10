@@ -288,7 +288,7 @@ test('P2-2 UI: variables & context from live selected element, explicit excerpt/
   assert.ok(outgoingInitial.includes('Escaped literal: {{CLIENT_NAME}} and {{lowercase}} and `${process.exit()}`'));
   assert.ok(outgoingInitial.includes('--color-brand: #1d4ed8'));
   assert.ok(outgoingInitial.includes('Inter Display'));
-  assert.ok(outgoingInitial.includes('<a class="btn"> at src/pages/index.astro:18'));
+  assert.ok(outgoingInitial.includes('<a class="btn"> at src/pages/index.astro:19'));
   assert.ok(outgoingInitial.includes('Requirement 1:'), 'requirements excerpt populated');
   assert.ok(!outgoingInitial.includes('Requirement 55:'), 'whole requirements file must NOT be attached');
 

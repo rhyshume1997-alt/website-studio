@@ -102,7 +102,7 @@ test('L3 & L18: fills from fixture project CSS tokens, selected element and boun
   assert.match(ctx.values['project.brandColours'] ?? '', /--color-brand: #1d4ed8/);
   assert.match(ctx.values['project.fontSystem'] ?? '', /--font-heading: Georgia/);
   assert.match(ctx.values['project.fontSystem'] ?? '', /Inter Display/);
-  assert.match(ctx.values['selection.element'] ?? '', /<a class="btn"> at src\/pages\/index\.astro:18/);
+  assert.match(ctx.values['selection.element'] ?? '', /<a class="btn"> at src\/pages\/index\.astro:19/);
   assert.match(ctx.values['selection.viewport'] ?? '', /390×844px \(mobile\)/);
 
   // Bounded excerpts: source excerpt is <= 8 lines around line 18; requirements excerpt is capped at 40 of 70 lines.

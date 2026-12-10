@@ -10,7 +10,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync, ex
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { chromium, type Browser, type Page, type Frame } from 'playwright';
@@ -109,9 +109,21 @@ function cleanEnv() {
   for (const k of ['PATH', 'Path', 'SystemRoot', 'HOME', 'USERPROFILE', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA']) if (process.env[k]) env[k] = process.env[k]!;
   return { ...env, ASTRO_TELEMETRY_DISABLED: '1', ASTRO_DISABLE_UPDATE_CHECK: 'true', NO_COLOR: '1', WS_NETGUARD_LOG: join(RUN, 'netguard-build.log') };
 }
-function run(program: string, args: string[], cwd: string) {
-  const r = spawnSync(program, args, { cwd, env: cleanEnv(), encoding: 'utf8', shell: false, timeout: 180_000 });
-  return { code: r.status, out: (r.stdout ?? '') + (r.stderr ?? ''), command: `(in ${cwd}) ${[program, ...args].join(' ')}` };
+// Runs a command without blocking this process. Studio's server runs in this same process, so a
+// blocking spawnSync would freeze it for the whole build, and the next request could then land on a
+// kept-alive connection the server was closing at that moment ("fetch failed" in T15, seen on Linux
+// and Windows). Same arguments, environment and 180 s limit as before.
+function run(program: string, args: string[], cwd: string): Promise<{ code: number | null; out: string; command: string }> {
+  const command = `(in ${cwd}) ${[program, ...args].join(' ')}`;
+  return new Promise((resolve) => {
+    const child = spawn(program, args, { cwd, env: cleanEnv(), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.setEncoding('utf8').on('data', (d: string) => { out += d; });
+    child.stderr.setEncoding('utf8').on('data', (d: string) => { out += d; });
+    const timer = setTimeout(() => child.kill(), 180_000);
+    child.on('error', (e) => { clearTimeout(timer); resolve({ code: null, out: out + String(e), command }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code, out, command }); });
+  });
 }
 const astroBuild = (extra: string[] = []) => run(process.execPath, ['--import', new URL('../../src/service/netguard.mjs', import.meta.url).href, 'node_modules/astro/bin/astro.mjs', 'build', ...extra], WORK);
 
@@ -197,11 +209,11 @@ test('T1 source tags on Astro 7: 10 of 10 sampled elements resolve to the exact 
   record('T1', 'Source tags on Astro 7', { distinctTaggedElements: sample.length, sampled: checks, passed: `${passed}/10`, files: [...new Set(checks.map((c) => c.file))] }, () => assert.equal(passed, 10));
 });
 
-test('T2 production stays clean: build has zero Studio attributes and no bridge', () => {
-  const normal = astroBuild();
+test('T2 production stays clean: build has zero Studio attributes and no bridge', async () => {
+  const normal = await astroBuild();
   const normalScan = scanDist();
   const wrapperRel = readdirSync(join(DATA, 'run', projectId)).find((f) => f.endsWith('.mjs'))!;
-  const viaWrapper = astroBuild(['--config', join('..', 'studio-data', 'run', projectId, wrapperRel), '--outDir', 'dist-wrapper-check']);
+  const viaWrapper = await astroBuild(['--config', join('..', 'studio-data', 'run', projectId, wrapperRel), '--outDir', 'dist-wrapper-check']);
   const wrapperHits = walkFiles(join(WORK, 'dist-wrapper-check')).filter((f) => /\.(html|js)$/.test(f) && /data-ws-id|__WS_CONFIG__|ws-island:|ws-use:/.test(readFileSync(f, 'utf8')));
   record('T2', 'Production stays clean', { command: normal.command, exit: normal.code, distFiles: normalScan.files, hits: normalScan.hits, wrapperBuildExit: viaWrapper.code, wrapperBuildHits: wrapperHits }, () => {
     assert.equal(normal.code, 0, normal.out.slice(-2000));
@@ -476,9 +488,9 @@ test('T13 unsupported elements: loop card "shared", JSON text "read only", hando
   });
 });
 
-test('T14 nothing broke: astro build and the fixture test pass after all edits', () => {
-  const build = astroBuild();
-  const t = run(process.execPath, ['--test', 'tests/build.test.mjs'], WORK);
+test('T14 nothing broke: astro build and the fixture test pass after all edits', async () => {
+  const build = await astroBuild();
+  const t = await run(process.execPath, ['--test', 'tests/build.test.mjs'], WORK);
   const scan = scanDist();
   const html = readFileSync(join(WORK, 'dist/index.html'), 'utf8');
   record('T14', 'Nothing broke', { buildCommand: build.command, buildExit: build.code, testCommand: t.command, testExit: t.code, testSummary: t.out.split('\n').filter((l) => /^# (pass|fail)/.test(l)), studioAttributesInBuild: scan.hits.length }, () => {

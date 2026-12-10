@@ -1131,4 +1131,14 @@ Windows e2e "loop copies" and "delayed preview update", which failed on several 
   The library test (fixed above) passed all five times. Run 4's failure was a different test with the same cause: e2e 13 in `import.test.ts`, where an agent clicks the heading right after its dev server first starts. The inspector never showed `<h1>` (30 s timeout). On a first start the dev server can reload the page once while it prepares packages, and a click that lands mid-reload is lost.
 - **Fix (test harness only, this commit):** that click also tries again, up to 5 times, waiting 6 s each time. No assertion changed. Local Linux, same versions: typecheck pass, `tests/e2e/import.test.ts` 4/4.
 - **Noted:** two lost clicks in ten Windows runs, both right after the preview reloads. Other tests click and wait the same way; only the two that failed were changed. If it happens again, the better fix is in Studio: show that the preview is reloading, and hold the click until it is ready.
-- Windows repeat runs on the new head: recorded below when they finish.
+- Windows repeat runs on `48b861d` (the commit with both fixes), workflow run 48666366027, five attempts (unit / platform / Phase 0 / e2e / isolation):
+
+| Run | Result |
+| --- | --- |
+| 1 | pass: 194 / 6 / 16 / 33 (1 skipped) / 4 |
+| 2 | pass: 194 / 6 / 16 / 33 (1 skipped) / 4 |
+| 3 | pass: 194 / 6 / 16 / 33 (1 skipped) / 4 |
+| 4 | pass: 194 / 6 / 16 / 33 (1 skipped) / 4 |
+| 5 | pass: 194 / 6 / 16 / 33 (1 skipped) / 4 |
+
+  All five passed. This is GitHub's Windows runner, not the owner's PC: Windows support is still not verified until the owner has run `docs/WINDOWS-TESTING.md` (D10).

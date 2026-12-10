@@ -18,6 +18,14 @@ npx playwright install chromium
 
 Put the repository somewhere that is **not** synced by OneDrive (e.g. `C:\Dev\website-studio`), so sync locks don't confuse the lock tests.
 
+**Line endings.** The repository's `.gitattributes` makes Git check out every text file with Unix line endings (LF), even though Git for Windows converts to Windows endings (CRLF) by default. The fixtures and expected outputs need LF. Studio's handling of CRLF files is tested separately, on copies converted at run time. Check your copy before running the suites:
+
+```powershell
+git ls-files --eol | Select-String "w/crlf"
+```
+
+This should print nothing. If it lists files, your copy was cloned before `.gitattributes` was added: make a fresh clone, then follow the set-up steps again. Otherwise 12 unit tests fail for this reason alone.
+
 ## 2. Automated suites
 
 Run each and keep the output. Each command prints pass and fail counts at the end, and the evidence lands in `test-artifacts\`.

@@ -82,7 +82,7 @@ export async function startStudio(opts: StudioOptions) {
   const projectsFile = join(dataDir, 'projects.json');
   const securityLog = join(dataDir, 'security.jsonl');
   const prompts = new PromptStore(join(dataDir, 'prompts'));
-  /** The owner's library (D-034): in Studio's data folder, outside every project and this repository. */
+  /** The owner's library (D-034): in Studio's data folder (git-ignored by default), outside every project. */
   const library = new Library(join(dataDir, 'library'));
   const adapters = new AdapterRegistry(!!opts.testAdapters);
   const devServers = new Map<string, DevServer>();

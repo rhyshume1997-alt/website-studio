@@ -5,7 +5,7 @@
 // written by them) or made new by an agent "in the style of" something the owner pointed at. Nothing
 // is copied from another site, and the library stores no third-party code.
 //
-// Plain files in one folder outside every project and outside this repository:
+// Plain files in one folder in Studio's data folder (.studio-data by default, git-ignored), outside every project:
 //   pieces/<id>/piece.json         name, kind, where it came from, versions (no content)
 //   pieces/<id>/versions/<n>.json  one version's content; written once, never changed
 //   requests/<id>.json             "make me one like this": what the owner pointed at and asked for

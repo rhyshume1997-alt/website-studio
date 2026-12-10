@@ -584,8 +584,13 @@ Chromium-rendered images can still be added later if the live previews prove too
 
 **Who can do it.** One new owner-only route, `POST /api/projects/:id/insert/piece`. It is not open to agent keys. It needs the dev server running, as C3 does.
 
+**Use its look on an existing element (second part of 3b).** In the workshop, **Use its look on the selected element** takes the styles of the piece's outer element, with the values filled in, and hands them to the same path as the Library's "Use as background" (D-034):
+- They become ordinary pending edits on the selected element. Each one goes through the impact check, the browser's confirmation, the destination rule (token first, then the scoped style block, then a named CSS file), the diff review and approval.
+- Only what Studio's inspector edits on an existing element is used: colour, background colour, font family, size and weight, line height, padding and corner radius (`pieceLook()` in `studio-piece.ts`). A `background` shorthand that is a plain colour counts as background colour.
+- Everything else is listed in the workshop as not used, never written another way: borders, shadows, opacity, motion, hover and press rules, styles of inner parts, and layout (display, width, gap).
+- `@media` blocks in the piece are left out.
+
 **Not in 3b:**
-- applying a piece's look to an element that is already on the page (a later step);
 - pieces with scripts (3c);
 - the full piece collection (2b).
 

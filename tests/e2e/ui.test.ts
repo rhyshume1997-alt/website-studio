@@ -965,6 +965,7 @@ test('add a Studio piece (Stage 3b, D-037): from the workshop into the page thro
   const compDir = join(WORK, 'src/components');
   const compsBefore = readdirSync(compDir).sort();
   const insertPiece = async (opts: { radius?: string; variant?: string }) => {
+    if (await frame.locator('vite-error-overlay').count()) assert.fail(`Vite error overlay in the preview: ${(await frame.locator('vite-error-overlay .message-body').textContent())?.slice(0, 600)} @ ${await frame.locator('vite-error-overlay .file').textContent()}`);
     await pickInPreview(frame.locator('a.btn'), '<a>');
     await page.getByRole('button', { name: 'Library', exact: true }).click();
     await lib.getByRole('button', { name: 'Studio pieces' }).click();

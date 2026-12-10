@@ -558,3 +558,34 @@ Chromium-rendered images can still be added later if the live previews prove too
 - inserting a piece into a page (3b);
 - script-enabled shaders (3c);
 - Chromium thumbnails (see above).
+
+## D-037 Stage 3b: add a Studio piece to a page
+
+**What (10 Dec 2026, continuing "Go do it all for me" and "Keep going").** In the workshop, **Add to my page** turns the piece, with the values on screen or a saved variant, into a new Astro component and proposes it through the existing reviewed drop-in (C3, D-031). Nothing is written until the owner approves.
+
+**What is written (`src/core/piece-insert.ts`):**
+- A new file `src/components/<Name>.astro`. The name comes from the piece and the variant in PascalCase, for example `SoftCard` or `SoftCardSunny`.
+  - The frontmatter holds one comment: the piece's name, version, variant, licence and the date it was added. Nothing else of Studio's goes into the project: no Studio attributes, no script, no package.
+  - Then the piece's markup, unchanged.
+  - Then a scoped `<style>`: the values as custom properties on the piece's outer class, then the piece's own CSS.
+- An import and one usage on the page, above, below or inside the selected element. This reuses the C3 placement code (`placeUsage()` in `insert.ts`, split out of `planInsert()` with no change in behaviour; `insert.test.ts` still passes unchanged).
+
+**Checks before anything is proposed:**
+- The piece and every value pass the D-036 checks again on the server.
+- The markup must have exactly one outer element with a plain class (where the values go), and no `{` or `}` (Astro would read them as code).
+- The new component must parse as Astro.
+- The selected element must be in a page or component under `src/` and rendered once (not in a loop, condition or expression).
+- If `src/components/<Name>.astro` already exists, Studio reuses it only when it is byte-for-byte the same; otherwise it refuses and does not overwrite.
+
+**Review, check and revert.** The same InsertionStore as C3:
+- The review lists the new file and the page change.
+- After approval Studio reloads the preview and looks for the piece's outer element. An `.astro` component's usage is not marked in the preview, so the check uses the outer element's ID in the new component's own file.
+- **Revert** removes the component file and puts the page back byte-for-byte (unit test and e2e test).
+
+**Who can do it.** One new owner-only route, `POST /api/projects/:id/insert/piece`. It is not open to agent keys. It needs the dev server running, as C3 does.
+
+**Not in 3b:**
+- applying a piece's look to an element that is already on the page (a later step);
+- pieces with scripts (3c);
+- the full piece collection (2b).
+

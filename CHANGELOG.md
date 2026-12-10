@@ -1,12 +1,19 @@
 # Changelog
 
+## Unreleased: add a Studio piece to a page, Stage 3b (D-037)
+
+- **Add to my page.** Select where it goes in the preview, open a Studio piece in the workshop, then press **Add to my page**. It uses the values on screen, or a saved variant.
+- Studio shows the new component file and the page change for you to approve. Nothing is written until then.
+- The piece becomes a plain Astro component in `src/components/`, with its own scoped style and one comment saying where it came from. No scripts and no packages.
+- After it is added, Studio reloads the preview and checks the piece is there. **Revert** removes it and puts the page back exactly as it was.
+
 ## Unreleased: workshop Stage 3a (D-036)
 
 - **Studio pieces.** A new library kind: plain HTML, scoped CSS and named controls. Previews run with no scripts and load nothing from outside.
 - **Add Studio starter pieces** adds four originals: Soft card, Pill button, Simple nav bar and Pulse badge.
 - **Workshop.** Press **Open in workshop** on a Studio piece. Every control changes the live preview, shown at desktop width and at 390 px. Controls are grouped: corners, spacing, size, colours, border, shadow, text, opacity, hover and press, motion and animation.
 - **Variants.** Save the changed values under a name, load them back, reset to the defaults, or remove them.
-- Adding a piece to a page comes next (Stage 3b).
+- Adding a piece to a page followed in Stage 3b.
 
 ## Unreleased: library Stage 2a (D-035)
 

@@ -287,8 +287,8 @@ pre.code.new-file { max-height: 280px; overflow: auto; white-space: pre; margin:
 .wk-row .wk-value { flex: 0 1 140px; }
 .wk-value[aria-invalid="true"] { border-color: var(--err); }
 .wk-error { color: var(--err); font-size: 0.8rem; margin: 0; }
-.wk-previews { display: grid; gap: 12px; min-width: 0; }
-.wk-pair { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+.wk-previews { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.wk-pair { min-width: 0; display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
 .wk-pair figure { margin: 0; flex: 1 1 360px; min-width: 0; display: grid; gap: 4px; }
 .wk-pair figure.wk-phone { flex: 0 0 auto; max-width: 100%; }
 .wk-pair figcaption { font-size: 0.8rem; color: var(--muted); }

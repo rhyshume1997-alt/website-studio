@@ -594,3 +594,39 @@ Chromium-rendered images can still be added later if the live previews prove too
 - pieces with scripts (3c);
 - the full piece collection (2b).
 
+
+## D-038 Stage 2b: the starter collection
+
+**What (10 Dec 2026, continuing the owner's "Go do these for me, and do this overnight until fully complete").** Studio's starter pieces grow from 4 to 30 (`src/core/starter-collection.ts`): three in every category that needs no script.
+
+| Category | Pieces |
+| --- | --- |
+| Cards and boxes | Soft card, Feature card, Stat card |
+| Buttons | Pill button, Ghost button, Arrow link |
+| Navigation bars | Simple nav bar, Underline nav, Floating nav |
+| Menus | Hover dropdown, Side menu, Tab bar |
+| Headers and heroes | Centred hero, Split hero, Page banner |
+| Footers | Simple footer, Column footer, Sign-off band |
+| Forms | Contact form, Newsletter sign-up, Search field |
+| Carousels | Snap card row, Name strip, Quote slider |
+| Typography | Display heading, Pull quote, Article text |
+| Animations | Pulse badge, Fade-up lines, Shimmer placeholder |
+
+**Same rules as D-036:**
+- Original work, written for Studio. Licence: "Studio original (written for Website Studio)".
+- Static HTML, scoped CSS and declared parameters. Every parameter is used by the CSS.
+- Motion respects `prefers-reduced-motion`.
+- Every piece can be added to a page (D-037) and its look used on an element.
+
+**Choices made here:**
+- **Carousels without scripts.** CSS scroll snapping (Snap card row, Quote slider) and a CSS-only moving strip (Name strip) that pauses on hover. Scripted carousels come with Stage 3c.
+- **Dropdown without scripts.** The Hover dropdown opens on hover and on keyboard focus (`:focus-within`), so it works with a keyboard.
+- **Forms.** No `action` attribute (pieces may not send anything; D-036). The owner, or an agent, wires the form in the project after adding it. The Search field's label is visually hidden, not removed.
+- **Names in pieces** (studios, partners and people in quotes) are made up and generic.
+- **React and shader pieces** need scripts, so they come with Stage 3c (D4). With them the collection reaches about 36, as planned.
+
+**Thumbnails.** Library thumbnails are now drawn at twice the size and scaled to half, so the whole piece shows on its card. The sandbox and CSP are unchanged.
+
+**Tested:**
+- The workshop e2e test now changes **every control on all 30 pieces** (395 controls). Each one changes the preview's computed style at rest, hovered, pressed or with keyboard focus.
+- Each script-free category shows three pieces with live previews.

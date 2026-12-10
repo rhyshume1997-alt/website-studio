@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased: starter collection, Stage 2b (D-038)
+
+- **Add Studio starter pieces** now adds 30 original pieces: three each for cards, buttons, navigation bars, menus, headers and heroes, footers, forms, carousels, typography and animations.
+- Every control on every piece changes the live preview, and every piece can be added to a page or lend its look to an element.
+- Library thumbnails now show the whole piece.
+- React and shader pieces follow with script-enabled previews (Stage 3c).
+
 ## Unreleased: add a Studio piece to a page, Stage 3b (D-037)
 
 - **Add to my page.** Select where it goes in the preview, open a Studio piece in the workshop, then press **Add to my page**. It uses the values on screen, or a saved variant.

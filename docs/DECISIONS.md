@@ -527,7 +527,7 @@ The owner asked on 6 Dec 2026: "allow me to drop in URLs of sites to edit, that 
 - Nothing can run or be fetched, even if a check above missed something.
 - Links in a preview lose their `href` and stay keyboard-focusable. The saved piece keeps them. A srcdoc page resolves `#book` against Studio's own address, and Studio's CSP (`base-uri 'none'`, which srcdoc inherits) rules out a `<base>` tag. So clicking a link replaced the preview with an error page; the new e2e test found this. Forms are already stopped by the sandbox.
 
-**Changed from D3, for the owner to confirm.** D3 said Studio would render thumbnails with its own Chromium. Stage 3a uses the same sandboxed, script-free iframe for thumbnails instead:
+**Changed from D3; confirmed by the owner (10 Dec 2026, in chat: "Whatever works", in reply to "D3 change OK or keep Chromium thumbnails").** D3 said Studio would render thumbnails with its own Chromium. Stage 3a uses the same sandboxed, script-free iframe for thumbnails instead:
 - no extra browser process and no new dependency;
 - thumbnails are always current;
 - the containment is the same.

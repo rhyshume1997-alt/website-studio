@@ -790,7 +790,7 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
   await lib.getByRole('button', { name: 'Add Studio starter pieces' }).click();
   await lib.getByText('You already have all the Studio starter pieces.').waitFor();
   const card = lib.getByRole('article', { name: 'Soft card' });
-  assert.match(await card.locator('.lib-meta').textContent() ?? '', /^Cards · Licence: Studio original \(written for Website Studio\)/);
+  assert.match(await card.locator('.lib-meta').textContent() ?? '', /^Cards and boxes · Licence: Studio original \(written for Website Studio\)/);
   const thumb = card.locator('iframe.piece-frame');
   assert.equal(await thumb.getAttribute('sandbox'), '', 'thumbnail is sandboxed with no permissions');
   assert.match(await thumb.getAttribute('srcdoc') ?? '', /Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"/);

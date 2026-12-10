@@ -652,6 +652,115 @@ test('library (D-034): save from the page, ask for one like it, the answer drops
   assert.ok(!log.includes('pill-shaped') && !log.includes('GlowPill'), 'no content in the log');
 });
 
+test('library (Stage 2a, D-035): search, categories, details, favourites and variants, at desktop and 390 px', async () => {
+  const lib = page.locator('.library-panel');
+  const count = () => lib.locator('.lib-filters .hint').textContent();
+  const api = async (path: string, body?: unknown) => {
+    const r = await fetch(`${studio.origin}${path}`, body === undefined
+      ? { headers: { Authorization: `Bearer ${studio.token}` } }
+      : { method: 'POST', headers: { Authorization: `Bearer ${studio.token}`, 'X-WS-CSRF': studio.csrf, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, data: (await r.json()) as Record<string, unknown> };
+  };
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await lib.getByRole('button', { name: 'All', exact: true }).click();
+  // The previous test saved a text colour, a heading style and the agent's Glow pill.
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 3);
+  assert.equal(await count(), '3 pieces');
+
+  // Search: every word must match.
+  await lib.getByLabel('Search the library').fill('glow');
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 1);
+  assert.equal(await count(), '1 piece');
+  await lib.getByLabel('Search the library').fill('glow nothing-like-this');
+  await lib.getByText('Nothing matches. Try fewer words, or clear the filters.').waitFor();
+  await lib.getByLabel('Search the library').fill('glow');
+
+  // Details: category, tags, licence and source, saved to the library and shown on the card.
+  const pill = lib.getByRole('article', { name: 'Glow pill' });
+  assert.match(await pill.locator('.lib-meta').textContent() ?? '', /No category · Licence: Your own work/, 'fulfilled with the owner key in the previous test, so it is the owner piece');
+  await pill.getByRole('button', { name: 'Edit details' }).click();
+  await pill.getByLabel('Category').selectOption({ label: 'Buttons' });
+  await pill.getByLabel('Tags').fill('Glow, pill, glow');
+  await pill.getByLabel('Source').fill('A portfolio site I liked (described, not copied)');
+  await pill.getByRole('button', { name: 'Save details' }).click();
+  await lib.getByText('Saved the details of Glow pill.').waitFor();
+  await pill.locator('.lib-tag', { hasText: 'pill' }).waitFor();
+  assert.match(await pill.locator('.lib-meta').textContent() ?? '', /^Buttons · Licence: Your own work/);
+  assert.deepEqual(await pill.locator('.lib-tag').allTextContents(), ['glow', 'pill'], 'tags are lower-cased and de-duplicated');
+  // A tag Studio does not keep is refused with a message, and nothing changes.
+  await pill.getByRole('button', { name: 'Edit details' }).click();
+  await pill.getByLabel('Tags').fill('glow, <script>');
+  await pill.getByRole('button', { name: 'Save details' }).click();
+  await lib.getByText(/is not a tag Studio keeps/).waitFor();
+  await pill.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(await pill.locator('.lib-tag').allTextContents(), ['glow', 'pill']);
+
+  // Category filter, then search by tag and by source.
+  await lib.getByLabel('Search the library').fill('');
+  await lib.getByLabel('Category filter').selectOption({ label: 'Buttons' });
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 1);
+  await lib.getByLabel('Category filter').selectOption({ label: 'Typography' });
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 1);
+  assert.match(await lib.locator('.lib-card .lib-meta').first().textContent() ?? '', /^Typography/, 'a heading style is filed under Typography by default');
+  await lib.getByLabel('Category filter').selectOption({ label: 'No category' });
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 1);
+  assert.match(await lib.locator('.lib-card').first().textContent() ?? '', /colour/);
+  await lib.getByRole('button', { name: 'Clear' }).click();
+  await lib.getByLabel('Search the library').fill('portfolio pill');
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 1);
+
+  // Favourites, combined with search.
+  await pill.getByRole('button', { name: 'Add to favourites' }).click();
+  await pill.getByRole('button', { name: 'Remove from favourites' }).waitFor();
+  await lib.getByLabel('Search the library').fill('');
+  await lib.getByRole('button', { name: '★ Favourites' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 1);
+  await lib.getByLabel('Search the library').fill('heading');
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 0);
+  await lib.getByLabel('Search the library').fill('');
+  await lib.getByRole('button', { name: 'All', exact: true }).click();
+
+  // What was saved is in the library files, in format 2.
+  const listed = (await api('/api/library')).data.pieces as { name: string; formatVersion: number; category: string | null; tags: string[]; favourite: boolean; madeFrom: string; id: string; versions: { n: number }[] }[];
+  const saved = listed.find((p) => p.name === 'Glow pill')!;
+  assert.deepEqual({ v: saved.formatVersion, c: saved.category, t: saved.tags, f: saved.favourite, m: saved.madeFrom }, { v: 2, c: 'buttons', t: ['glow', 'pill'], f: true, m: 'A portfolio site I liked (described, not copied)' });
+
+  // Variants are stored, checked values (applied by the Stage 3 workshop); unsafe values are refused.
+  const ok = await api(`/api/library/pieces/${saved.id}/variants`, { name: 'Soft', version: 1, values: { '--radius': '999px', '--glow': '#a7f3d0' } });
+  assert.equal(ok.status, 200);
+  const bad = await api(`/api/library/pieces/${saved.id}/variants`, { name: 'Bad', version: 1, values: { '--radius': '1px; background: url(x)' } });
+  assert.equal(bad.status, 400);
+  await lib.getByRole('button', { name: 'History' }).click();
+  await lib.getByText(/You saved a variant of component Glow pill \(v1\)/).waitFor();
+  await lib.getByRole('button', { name: 'All', exact: true }).click();
+
+  // 390 px: one column, nothing wider than the screen, and the filters still usable.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(RUN, '13-library-390.png') });
+  const fit = await page.evaluate(() => {
+    const panel = document.querySelector('.library-panel') as HTMLElement;
+    const cards = [...document.querySelectorAll('.library-panel .lib-card')].map((c) => (c as HTMLElement).getBoundingClientRect());
+    return { overflow: panel.scrollWidth - panel.clientWidth, columns: new Set(cards.map((r) => Math.round(r.left))).size, widest: Math.max(...cards.map((r) => r.right)) };
+  });
+  assert.equal(fit.overflow, 0, 'no sideways scrolling in the Library at 390 px');
+  assert.equal(fit.columns, 1, 'one column of cards at 390 px');
+  assert.ok(fit.widest <= 390, `cards fit the screen (${fit.widest})`);
+  await lib.getByLabel('Search the library').fill('pill');
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 1);
+  evidence.library2a = { fit390: fit };
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await lib.getByLabel('Search the library').fill('');
+  await page.screenshot({ path: join(RUN, '13-library-desktop.png') });
+
+  // One Library window: its Prompts button opens the prompt library.
+  await lib.getByRole('button', { name: 'Prompts', exact: true }).click();
+  await page.waitForSelector('.app.app-prompts');
+  assert.equal(await lib.count(), 0, 'the Library window closed');
+  await page.getByRole('button', { name: 'Editor', exact: true }).click();
+  await page.waitForSelector('.app:not(.app-prompts)');
+});
+
 test('emergency stop stops the dev server', async () => {
   const devPort = Number(new URL((await page.locator('iframe[title="Live site preview"]').getAttribute('src'))!).port);
   await page.getByRole('button', { name: 'Emergency stop' }).click();

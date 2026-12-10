@@ -171,6 +171,17 @@ pre.code.new-file { max-height: 280px; overflow: auto; white-space: pre; margin:
 .lib-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .lib-list { list-style: none; padding: 0; margin: 8px 0; }
 .lib-list li { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.lib-filters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.lib-filters input[type="search"] { flex: 1 1 220px; min-width: 0; }
+.lib-meta { color: var(--muted); font-size: 11px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.lib-tags { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.lib-tag { border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
+.lib-details { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
+.lib-details input, .lib-details select { width: 100%; }
+@media (max-width: 600px) {
+  .library-panel .lib-top { flex-wrap: wrap; }
+  .lib-grid { grid-template-columns: 1fr; }
+}
 
 /* Prompt library workspace */
 .app.app-prompts { grid-template-columns: 1fr; grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: 'top' 'notice' 'prompts'; }

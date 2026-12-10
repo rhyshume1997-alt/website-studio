@@ -1105,3 +1105,15 @@ Windows e2e "loop copies" and "delayed preview update", which failed on several 
 - **Fix (test harness only, owner approved):** the build helper now uses a non-blocking `spawn` with the same arguments, environment and 180 s limit. No assertion changed, and no retry was added.
 - Local Linux, Node v22.23.5, `npm run test:phase0` twice: 16/16 both times. T2 builds exit 0 (9 files); T14 build exit 0 and fixture tests 2/2.
 - Windows repeat runs on the new head: see below as they finish.
+
+## Library Stage 2a (D-035), branch `claude/stage2a-library`, 10 Dec 2026
+
+Linux, Node v22.23.5, Playwright 1.63.0 Chromium, 1600×1000 @2x and 390×844.
+
+| Check | Result |
+| --- | --- |
+| `tests/unit/library-stage2a.test.ts` | 6/6: categories and defaults, tags, details and secrets, format 1 → 2 migration (no rewrite on read, hashes intact, newer format refused), variants (checks, duplicates, removal, owner-only log), search |
+| `tests/e2e/ui.test.ts` "library (Stage 2a)" | pass, in the real interface: search (one word, every word, no match), Edit details (category, tags, source) saved to format 2, refused tag with message and no change, category filter (Buttons, Typography, No category), search by source, favourites with search, variant saved through the API and refused for an unsafe value, History shows it, 390 px (no sideways scroll, one column, cards fit), Prompts button opens the prompt library |
+| Screenshots | `13-library-desktop.png`, `13-library-390.png` in the run folder |
+
+The full chain is in the PR description. Found by the test and fixed: History and Requests did not show changes made while the Library window was open. They now reload when opened.

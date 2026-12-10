@@ -9,9 +9,11 @@ import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { startStudio } from './server.ts';
+import { buildInfo, describeBuild } from './build-info.ts';
 import { findBrowser, openAppWindow } from './desktop.ts';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const build = buildInfo(repoRoot);
 const args = process.argv.slice(2);
 const arg = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 
@@ -24,7 +26,7 @@ const agents = args.includes('--agents');
 
 let studio: Awaited<ReturnType<typeof startStudio>>;
 try {
-  studio = await startStudio({ port, dataDir, uiDir: join(repoRoot, 'ui', 'dist'), libraryDir, repoRoot, testAdapters: process.env.WS_TEST_ADAPTERS === '1', agents });
+  studio = await startStudio({ port, dataDir, uiDir: join(repoRoot, 'ui', 'dist'), libraryDir, repoRoot, build, testAdapters: process.env.WS_TEST_ADAPTERS === '1', agents });
 } catch (e) {
   if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') {
     console.error(`Port ${port} is already in use. Website Studio may already be running: use its window, or close it first.`);
@@ -55,6 +57,7 @@ if (appWindow) {
 }
 console.log(opened ? `If you close the Studio window, open this address in your browser: ${studio.url}` : `Open: ${studio.url}`);
 console.log('(The part after # is your session key. It changes every time Studio starts. Do not share it.)');
+console.log(`Studio code: ${describeBuild(build)}`);
 console.log(`Data folder: ${studio.dataDir}`);
 if (studio.agentFile) console.log(`Agent access is on. Agents read their own session key from ${studio.agentFile} and can only work on copies in your StudioWork folder.`);
 console.log(`Prompt library folder: ${studio.libraryDir}`);

@@ -92,6 +92,8 @@ export function App() {
   const [agentFolder, setAgentFolder] = useState<string | null>(null);
   /** The owner's view when agent access is on: the Agents button and panel. */
   const [agentsOn, setAgentsOn] = useState(false);
+  /** Which copy of Studio is running, so the owner can check a shortcut opens the expected checkout. */
+  const [build, setBuild] = useState<{ folder: string; branch: string; commit: string; changedFiles: number | null } | null>(null);
   const [agentsPanel, setAgentsPanel] = useState(false);
   const [verify, setVerify] = useState<VerifyResult[] | null>(null);
   const [changes, setChanges] = useState<ChangeView[]>([]);
@@ -137,7 +139,7 @@ export function App() {
       if (problem) { setReady(problem); return; }
       const s = await session();
       if (s.role === 'agent') setAgentFolder(s.workFolder ?? '');
-      else setAgentsOn(s.agents);
+      else { setAgentsOn(s.agents); setBuild(s.build ?? null); }
       const list = await loadProjects();
       if (list.length) setProjectId(list[0].id); else setAdding(true);
       setReady('ok');
@@ -607,7 +609,8 @@ export function App() {
   return (
     <div className={workspace === 'prompts' ? 'app app-prompts' : 'app'}>
       <header className="top">
-        <strong className="brand">Website Studio</strong>
+        <strong className="brand" title={build ? `Running from ${build.folder}` : undefined}>Website Studio</strong>
+        {build && <span className="build-tag" aria-label="Running version" title={`Running from ${build.folder}`}>{build.branch} · {build.commit.slice(0, 7)}{build.changedFiles ? ` · ${build.changedFiles} changed` : ''}</span>}
         <div className="seg" role="group" aria-label="Workspace">
           <button type="button" aria-pressed={workspace === 'editor'} onClick={() => setWorkspace('editor')}>Editor</button>
           <button type="button" aria-pressed={workspace === 'prompts'} onClick={() => setWorkspace('prompts')}>Prompts</button>

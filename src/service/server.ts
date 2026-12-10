@@ -7,6 +7,7 @@ import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, rmSync } from 'node:fs';
 import { join, extname, resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { BuildInfo } from './build-info.ts';
 import { canonicalRoot, isInside, resolveInside, defaultUserLibraryDir, pathsOverlap, validateLibraryDir, PathRefused } from '../core/paths.ts';
 import { ProjectFiles, detectAstroProject } from '../core/project.ts';
 import { indexAstro } from '../core/astro-source.ts';
@@ -55,6 +56,8 @@ import { LaunchCodes } from './launch.ts';
 
 export interface StudioOptions {
   port: number; dataDir: string; uiDir: string; testAdapters?: boolean; launchCodes?: LaunchCodes; libraryDir?: string; repoRoot?: string;
+  /** Which copy of Studio is running (folder, branch, commit), shown in the interface. */
+  build?: BuildInfo;
   /** Agent access (D-033): a second session key for AI agents, written to agent-access.json in the data folder. Agents may only work on copies in the import folder. */
   agents?: boolean;
   /** Test seam: replaces npm for component insertions (lookups and installs). Production passes nothing. */
@@ -347,7 +350,7 @@ export async function startStudio(opts: StudioOptions) {
   const routes: { method: string; re: RegExp; handler: Handler }[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, re: new RegExp(`^${path.replace(/:\w+/g, '([A-Za-z0-9_-]{1,64})')}$`), handler });
 
-  route('GET', '/api/session', ({ who }) => ({ csrf, version: '0.1.0', node: process.version, platform: process.platform, sandbox: SANDBOX_STATUS, role: who, workFolder: who === 'agent' ? importer.parent : null, agents: !!agentToken, libraryDir: promptLibrary.root }));
+  route('GET', '/api/session', ({ who }) => ({ csrf, version: '0.1.0', node: process.version, platform: process.platform, sandbox: SANDBOX_STATUS, role: who, workFolder: who === 'agent' ? importer.parent : null, agents: !!agentToken, libraryDir: promptLibrary.root, build: who === 'owner' ? (opts.build ?? null) : null }));
 
   route('GET', '/api/projects', ({ who }) => ({ projects: loadProjects().filter((p) => who === 'owner' || inAgentScope(p.root)).map(({ astroBin: _b, ...p }) => p) }));
 

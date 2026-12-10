@@ -86,8 +86,8 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, opt
   return data as T;
 }
 
-export async function session(): Promise<{ csrf: string; version: string; node: string; platform: string; sandbox: { available: boolean; reason: string }; role: 'owner' | 'agent'; workFolder: string | null; agents: boolean }> {
-  const s = await call<{ csrf: string; version: string; node: string; platform: string; sandbox: { available: boolean; reason: string }; role: 'owner' | 'agent'; workFolder: string | null; agents: boolean }>('GET', '/api/session');
+export async function session(): Promise<{ csrf: string; version: string; node: string; platform: string; sandbox: { available: boolean; reason: string }; role: 'owner' | 'agent'; workFolder: string | null; agents: boolean; build?: { folder: string; branch: string; commit: string; changedFiles: number | null } | null }> {
+  const s = await call<{ csrf: string; version: string; node: string; platform: string; sandbox: { available: boolean; reason: string }; role: 'owner' | 'agent'; workFolder: string | null; agents: boolean; build?: { folder: string; branch: string; commit: string; changedFiles: number | null } | null }>('GET', '/api/session');
   csrf = s.csrf;
   return s;
 }

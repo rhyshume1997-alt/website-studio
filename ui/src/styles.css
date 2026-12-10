@@ -264,9 +264,10 @@ pre.code.new-file { max-height: 280px; overflow: auto; white-space: pre; margin:
 .build-tag { font-size: 11px; color: var(--muted); font-family: var(--mono, ui-monospace, monospace); }
 
 /* Studio pieces and the visual workshop (Stage 3a, D-036). Previews are sandboxed iframes. */
-.piece-frame { display: block; width: 100%; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+.piece-frame { display: block; box-sizing: content-box; width: 100%; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
 .lib-preview.lib-piece { padding: 0; }
 .lib-preview.lib-piece .piece-frame { border: 0; pointer-events: none; }
+.wk-pair figure:not(.wk-phone) .piece-frame { box-sizing: border-box; }
 .modal-body.workshop { width: min(1400px, 98vw); max-height: 94vh; overflow: auto; }
 .wk-layout { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 14px; align-items: start; }
 .wk-controls { display: grid; gap: 8px; max-height: 78vh; overflow: auto; padding-right: 4px; }

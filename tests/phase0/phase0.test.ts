@@ -609,7 +609,12 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
     assert.equal(buildNet, '');
     assert.equal(isRepo, false);
     // packages.ts (C3, D-031) runs npm only: the Node that runs Studio with npm's own CLI file, no shell.
-    assert.deepEqual(spawners, ['src/service/desktop.ts', 'src/service/devserver.ts', 'src/service/importer.ts', 'src/service/packages.ts']);
+    assert.deepEqual(spawners, ['src/service/build-info.ts', 'src/service/desktop.ts', 'src/service/devserver.ts', 'src/service/importer.ts', 'src/service/packages.ts']);
+    // build-info.ts reads which checkout is running: one spawnSync of git, no shell, read-only
+    // commands only (rev-parse and status), so nothing in the Studio checkout is changed.
+    const biSrc = readFileSync(join(REPO, 'src/service/build-info.ts'), 'utf8');
+    assert.deepEqual(biSrc.match(/\bspawn\w*\(.*$/gm), ["spawnSync(git, ['-C', repoRoot, ...args], { encoding: 'utf8', shell: false, timeout: 3000, windowsHide: true });"]);
+    assert.deepEqual(biSrc.match(/run\(\[[^\]]*\]\)/g), ["run(['rev-parse', '--short=10', 'HEAD'])", "run(['rev-parse', '--abbrev-ref', 'HEAD'])", "run(['status', '--porcelain', '--untracked-files=no'])"]);
     const pkgSrc = readFileSync(join(REPO, 'src/service/packages.ts'), 'utf8');
     assert.deepEqual(pkgSrc.match(/\bspawn\(.*$/gm), ["spawn(process.execPath, [cli, ...args], { cwd: root, env: npmEnv(), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });"]);
     assert.match(pkgSrc, /join\(dir, 'node_modules', 'npm', 'bin', 'npm-cli\.js'\)/);

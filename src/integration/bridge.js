@@ -710,6 +710,9 @@
       }
       case 'ready-check': {
         const ok = Array.isArray(m.checks) && m.checks.length >= 1 && m.checks.length <= 50 && m.checks.every(validReadyCheck);
+        // Same wait as the value checks: judge the stylesheets the page ends up with, not the inline
+        // copies Astro's module scripts are about to replace (see pageSettled).
+        if (ok) await pageSettled();
         reply('ready-check-result', { results: ok ? m.checks.map((c) => readyCheck(c)) : null });
         break;
       }

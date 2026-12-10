@@ -548,7 +548,7 @@ export default function LikeButton({ label = 'Like' }: { label?: string }) {
   await frame.locator('button.like-btn').click();
   await frame.locator('button.like-btn', { hasText: 'Like: 1' }).waitFor({ timeout: 15_000 });
   await page.screenshot({ path: join(RUN, '11-component-added.png') });
-  await page.getByRole('button', { name: /^Edit/ }).click();
+  await page.getByRole('button', { name: /^Edit E$/ }).click();
 
   // Revert: the page and the new file go back exactly as before.
   await page.getByRole('button', { name: 'Revert' }).first().click();

@@ -1116,4 +1116,17 @@ Linux, Node v22.23.5, Playwright 1.63.0 Chromium, 1600×1000 @2x and 390×844.
 | `tests/e2e/ui.test.ts` "library (Stage 2a)" | pass, in the real interface: search (one word, every word, no match), Edit details (category, tags, source) saved to format 2, refused tag with message and no change, category filter (Buttons, Typography, No category), search by source, favourites with search, variant saved through the API and refused for an unsafe value, History shows it, 390 px (no sideways scroll, one column, cards fit), Prompts button opens the prompt library |
 | Screenshots | `13-library-desktop.png`, `13-library-390.png` in the run folder |
 
-The full chain is in the PR description. Found by the test and fixed: History and Requests did not show changes made while the Library window was open. They now reload when opened.
+Full chain on commit `4e71a58` (`npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform`), Linux, same versions:
+
+| Check | Result |
+| --- | --- |
+| typecheck, licences, build:ui | pass |
+| unit | 200/200 |
+| Phase 0 | 16/16 |
+| e2e | 35/35 |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+GitHub CI: NOT RUN for this branch. CI runs only on pull requests to `main`, and this PR is based on `claude/integrated-candidate`. Windows: NOT RUN for the same reason.
+
+Found by the test and fixed: History and Requests did not show changes made while the Library window was open. They now reload when opened.

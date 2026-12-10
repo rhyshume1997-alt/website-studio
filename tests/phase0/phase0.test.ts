@@ -6,10 +6,11 @@
 import '../../src/service/netguard.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, statSync, symlinkSync, appendFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync, statSync, symlinkSync, appendFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { chromium, type Browser, type Page, type Frame } from 'playwright';
@@ -20,6 +21,7 @@ const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const RUN = join(REPO, 'test-artifacts', `phase0-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 const WORK = join(RUN, 'astro-basic');
 const DATA = join(RUN, 'studio-data');
+const LIB_DIR = mkdtempSync(join(tmpdir(), 'ws-phase0-lib-'));
 const SERVICE_NETLOG = join(RUN, 'netguard-service.log');
 process.env.WS_NETGUARD_LOG = SERVICE_NETLOG;
 const PAGE_FILE = join(WORK, 'src/pages/index.astro');
@@ -107,9 +109,21 @@ function cleanEnv() {
   for (const k of ['PATH', 'Path', 'SystemRoot', 'HOME', 'USERPROFILE', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA']) if (process.env[k]) env[k] = process.env[k]!;
   return { ...env, ASTRO_TELEMETRY_DISABLED: '1', ASTRO_DISABLE_UPDATE_CHECK: 'true', NO_COLOR: '1', WS_NETGUARD_LOG: join(RUN, 'netguard-build.log') };
 }
-function run(program: string, args: string[], cwd: string) {
-  const r = spawnSync(program, args, { cwd, env: cleanEnv(), encoding: 'utf8', shell: false, timeout: 180_000 });
-  return { code: r.status, out: (r.stdout ?? '') + (r.stderr ?? ''), command: `(in ${cwd}) ${[program, ...args].join(' ')}` };
+// Runs a command without blocking this process. Studio's server runs in this same process, so a
+// blocking spawnSync would freeze it for the whole build, and the next request could then land on a
+// kept-alive connection the server was closing at that moment ("fetch failed" in T15, seen on Linux
+// and Windows). Same arguments, environment and 180 s limit as before.
+function run(program: string, args: string[], cwd: string): Promise<{ code: number | null; out: string; command: string }> {
+  const command = `(in ${cwd}) ${[program, ...args].join(' ')}`;
+  return new Promise((resolve) => {
+    const child = spawn(program, args, { cwd, env: cleanEnv(), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.setEncoding('utf8').on('data', (d: string) => { out += d; });
+    child.stderr.setEncoding('utf8').on('data', (d: string) => { out += d; });
+    const timer = setTimeout(() => child.kill(), 180_000);
+    child.on('error', (e) => { clearTimeout(timer); resolve({ code: null, out: out + String(e), command }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code, out, command }); });
+  });
 }
 const astroBuild = (extra: string[] = []) => run(process.execPath, ['--import', new URL('../../src/service/netguard.mjs', import.meta.url).href, 'node_modules/astro/bin/astro.mjs', 'build', ...extra], WORK);
 
@@ -119,7 +133,7 @@ function scanDist(): { files: number; hits: string[] } {
   for (const f of files) {
     if (!/\.(html|js|css|mjs)$/.test(f)) continue;
     const t = readFileSync(f, 'utf8');
-    for (const needle of ['data-ws-id', 'ws-island:', '__WS_CONFIG__', '__wsBridge', 'website-studio', 'ws-studio-overlay']) if (t.includes(needle)) hits.push(`${f.slice(WORK.length + 1)}: ${needle}`);
+    for (const needle of ['data-ws-id', 'ws-island:', 'ws-use:', '__WS_CONFIG__', '__wsBridge', 'website-studio', 'ws-studio-overlay']) if (t.includes(needle)) hits.push(`${f.slice(WORK.length + 1)}: ${needle}`);
   }
   return { files: files.length, hits };
 }
@@ -131,7 +145,7 @@ before(async () => {
   cpSync(FIX, WORK, { recursive: true, filter: (s) => !/^[\\/](dist|\.astro)([\\/]|$)/.test(s.slice(FIX.length)) });
   writeFileSync(SERVICE_NETLOG, '');
   assert.ok(existsSync(join(REPO, 'ui/dist/harness.html')), 'Run npm run build:ui first');
-  studio = await startStudio({ port: 0, dataDir: DATA, uiDir: join(REPO, 'ui/dist'), testAdapters: true });
+  studio = await startStudio({ port: 0, dataDir: DATA, libraryDir: LIB_DIR, uiDir: join(REPO, 'ui/dist'), testAdapters: true });
   writeFileSync(join(DATA, 'netguard.log'), '');
   csrf = (await ok<{ csrf: string }>('GET', '/api/session')).csrf;
   const insp = await ok<{ ok: boolean; proposedCommand: string; safety: { blocking: number; warnings: number; warningsHash: string; findings: { kind: string }[] } }>('POST', '/api/projects/inspect', { path: WORK });
@@ -166,6 +180,7 @@ after(async () => {
   writeFileSync(join(RUN, 'phase0-results.json'), JSON.stringify({ meta, results }, null, 2));
   await browser?.close();
   await studio?.close();
+  rmSync(LIB_DIR, { recursive: true, force: true });
   console.log(`\nEvidence: ${join(RUN, 'phase0-results.json')}`);
   for (const [id, r] of Object.entries(results)) console.log(`${id} ${r.result} ${r.name}`);
 });
@@ -194,12 +209,12 @@ test('T1 source tags on Astro 7: 10 of 10 sampled elements resolve to the exact 
   record('T1', 'Source tags on Astro 7', { distinctTaggedElements: sample.length, sampled: checks, passed: `${passed}/10`, files: [...new Set(checks.map((c) => c.file))] }, () => assert.equal(passed, 10));
 });
 
-test('T2 production stays clean: build has zero Studio attributes and no bridge', () => {
-  const normal = astroBuild();
+test('T2 production stays clean: build has zero Studio attributes and no bridge', async () => {
+  const normal = await astroBuild();
   const normalScan = scanDist();
   const wrapperRel = readdirSync(join(DATA, 'run', projectId)).find((f) => f.endsWith('.mjs'))!;
-  const viaWrapper = astroBuild(['--config', join('..', 'studio-data', 'run', projectId, wrapperRel), '--outDir', 'dist-wrapper-check']);
-  const wrapperHits = walkFiles(join(WORK, 'dist-wrapper-check')).filter((f) => /\.(html|js)$/.test(f) && /data-ws-id|__WS_CONFIG__|ws-island:/.test(readFileSync(f, 'utf8')));
+  const viaWrapper = await astroBuild(['--config', join('..', 'studio-data', 'run', projectId, wrapperRel), '--outDir', 'dist-wrapper-check']);
+  const wrapperHits = walkFiles(join(WORK, 'dist-wrapper-check')).filter((f) => /\.(html|js)$/.test(f) && /data-ws-id|__WS_CONFIG__|ws-island:|ws-use:/.test(readFileSync(f, 'utf8')));
   record('T2', 'Production stays clean', { command: normal.command, exit: normal.code, distFiles: normalScan.files, hits: normalScan.hits, wrapperBuildExit: viaWrapper.code, wrapperBuildHits: wrapperHits }, () => {
     assert.equal(normal.code, 0, normal.out.slice(-2000));
     assert.equal(normalScan.hits.length, 0);
@@ -216,7 +231,7 @@ test('T3 select the heading: file, line, tag h1, label "editable text"', async (
   const { inspection } = await ok<{ inspection: any }>('POST', `/api/projects/${projectId}/inspect`, { id: sel.id });
   record('T3', 'Select the heading', { selectedId: sel.id, file: inspection.file, line: inspection.line, tag: inspection.tag, label: inspection.label }, () => {
     assert.equal(inspection.file, 'src/pages/index.astro');
-    assert.equal(inspection.line, 16);
+    assert.equal(inspection.line, 17);
     assert.equal(inspection.tag, 'h1');
     assert.equal(inspection.label, 'editable text');
   });
@@ -473,9 +488,9 @@ test('T13 unsupported elements: loop card "shared", JSON text "read only", hando
   });
 });
 
-test('T14 nothing broke: astro build and the fixture test pass after all edits', () => {
-  const build = astroBuild();
-  const t = run(process.execPath, ['--test', 'tests/build.test.mjs'], WORK);
+test('T14 nothing broke: astro build and the fixture test pass after all edits', async () => {
+  const build = await astroBuild();
+  const t = await run(process.execPath, ['--test', 'tests/build.test.mjs'], WORK);
   const scan = scanDist();
   const html = readFileSync(join(WORK, 'dist/index.html'), 'utf8');
   record('T14', 'Nothing broke', { buildCommand: build.command, buildExit: build.code, testCommand: t.command, testExit: t.code, testSummary: t.out.split('\n').filter((l) => /^# (pass|fail)/.test(l)), studioAttributesInBuild: scan.hits.length }, () => {
@@ -593,7 +608,9 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
     return !['127.0.0.1', 'localhost'].includes(host);
   });
   const isRepo = existsSync(join(WORK, '.git'));
-  // Static check: Studio's source never runs git and only spawns node (dev server) or taskkill.
+  // Static check: Studio's source only spawns node (dev server, and npm's CLI for C3 package installs), taskkill,
+  // the browser for the desktop app window (D-029), and git in importer.ts (D-032) for exactly two commands:
+  // a shallow clone into a new folder, and removing that copy's remote.
   const srcFiles = walkFiles(join(REPO, 'src')).filter((f) => /\.(ts|mjs|js)$/.test(f));
   const spawners = srcFiles.filter((f) => /child_process/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1).replace(/\\/g, '/')); // same answer on Windows
   const gitUse = srcFiles.filter((f) => /spawn\(\s*['"]git|exec\w*\(\s*['"]git|['"]push['"]/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(REPO.length + 1).replace(/\\/g, '/'));
@@ -603,7 +620,29 @@ test('T16 no outside effects: no git remotes or push, only localhost traffic', (
     assert.equal(svcNet, '');
     assert.equal(buildNet, '');
     assert.equal(isRepo, false);
-    assert.deepEqual(spawners, ['src/service/devserver.ts']);
-    assert.deepEqual(gitUse, []);
+    // packages.ts (C3, D-031) runs npm only: the Node that runs Studio with npm's own CLI file, no shell.
+    assert.deepEqual(spawners, ['src/service/build-info.ts', 'src/service/desktop.ts', 'src/service/devserver.ts', 'src/service/importer.ts', 'src/service/packages.ts']);
+    // build-info.ts reads which checkout is running: one spawnSync of git, no shell, read-only
+    // commands only (rev-parse and status), so nothing in the Studio checkout is changed.
+    const biSrc = readFileSync(join(REPO, 'src/service/build-info.ts'), 'utf8');
+    assert.deepEqual(biSrc.match(/\bspawn\w*\(.*$/gm), ["spawnSync(git, ['-C', repoRoot, ...args], { encoding: 'utf8', shell: false, timeout: 3000, windowsHide: true });"]);
+    assert.deepEqual(biSrc.match(/run\(\[[^\]]*\]\)/g), ["run(['rev-parse', '--short=10', 'HEAD'])", "run(['rev-parse', '--abbrev-ref', 'HEAD'])", "run(['status', '--porcelain', '--untracked-files=no'])"]);
+    const pkgSrc = readFileSync(join(REPO, 'src/service/packages.ts'), 'utf8');
+    assert.deepEqual(pkgSrc.match(/\bspawn\(.*$/gm), ["spawn(process.execPath, [cli, ...args], { cwd: root, env: npmEnv(), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });"]);
+    assert.match(pkgSrc, /join\(dir, 'node_modules', 'npm', 'bin', 'npm-cli\.js'\)/);
+    // importer.ts (D-032) runs git with no shell for a clone and "remote remove origin" only; nothing in src/ pushes.
+    assert.deepEqual(gitUse, ['src/service/importer.ts']);
+    const impSrc = readFileSync(join(REPO, 'src/service/importer.ts'), 'utf8');
+    assert.deepEqual(impSrc.match(/\bspawn\(.*$/gm), ["spawn('git', args, { cwd, env: gitEnv(isolated), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });"]);
+    assert.deepEqual(impSrc.match(/runGit\(|tools\.git\(/g), ['runGit(', 'runGit(', 'tools.git(', 'tools.git(']);
+    assert.match(impSrc, /export const REMOVE_REMOTE_ARGS = \['remote', 'remove', 'origin'\];/);
+    assert.doesNotMatch(impSrc, /['"](push|fetch|pull|config|submodule|reset|checkout)['"]/);
+    // desktop.ts (D-029) starts only the user's Chrome or Edge for the app window: an argument
+    // list, never a shell, and only after an explicit --app.
+    const desktopSrc = readFileSync(join(REPO, 'src/service/desktop.ts'), 'utf8');
+    assert.equal((desktopSrc.match(/\bspawn\(/g) ?? []).length, 1, 'one spawn call in desktop.ts');
+    assert.match(desktopSrc, /spawn\(browser, appWindowArgs\(launchUrl\), \{ shell: false,/);
+    assert.doesNotMatch(desktopSrc, /(?<![.\w])exec(Sync|File|FileSync)?\(/, 'no child_process exec (a RegExp .exec() is fine)');
+    assert.doesNotMatch(desktopSrc, /import \{[^}]*\bexec/, 'exec is not imported');
   });
 });

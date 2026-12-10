@@ -320,3 +320,146 @@ Phase 1 is closed as an experimental release. Its editor and safety protections 
 - The owner approved automated testing on free standard runners as Phase 2 decision 10, with amendment 1.
 - This implementation awaits review in PR #3.
 - Making the Linux checks required is a repository setting for the owner.
+
+**Accepted by the owner on 1 Dec 2026** (independent technical verdict: MERGE).
+- PR #3 was merged at the reviewed head `659aeaf`, giving merge commit `9b6b503`.
+- On `main` after the merge, both Linux checks passed on GitHub (run 46600416464): unit 77, Phase 0 16, end-to-end 15, isolation 4, platform 6.
+- Windows, recorded separately (reporting only; run 46600416092): every suite passed. Its intermittent verification finding is being investigated separately.
+
+## D-028 Saving and checking are separate; wait for evidence before checking (Windows reliability)
+
+**Problem:** on GitHub's Windows runner, the check after a save sometimes reported "Mismatch" although the file was saved correctly (end-to-end "loop copies", in 3 of the 11 complete Windows runs before the fix).
+
+**Cause, established from GitHub's Windows runs** (temporary measurement-only test, PR #6, since removed):
+- After the save, the dev server's file watcher reported a normal `change`.
+- The page HTML was rebuilt with the new CSS within about 100–800 ms.
+- But the dev server kept serving its **old cached client style module** for that component: HTTP 304, old CSS, for 20 s and more, until the next change to the file. The browser applies that module over the HTML, so it showed the old value.
+- It happened near page loads or the first save after start, in 5 of about 120 Windows saves measured. It was not seen in any of about 120 Linux saves on GitHub.
+- Calling the new sync endpoint, which drops the cached modules for that one file, made the fresh CSS available within 2–3 ms in both cases tested on Windows.
+- The previous code waited a fixed 700 ms, reloaded and checked, up to three times. That couldn't detect or recover from this state, so it reported a mismatch.
+- A separate finding: Studio's temporary save file is created next to the target (for example in `src/pages/`), and Astro's route watcher sometimes logs an `ENOENT` error for it once it has been renamed away. That error was not present in the failing cases. It is left for a separate change.
+
+**Decision:**
+1. **Saving and checking are separate.** A save is reported as saved. The check runs only once the preview is shown to have the saved change: each saved CSS declaration in the loaded stylesheet, or the new content hash on the file's elements.
+2. **Waiting:** if a reload still shows the previous version, Studio asks the dev server to drop its cached modules for exactly the saved files (dev-only, secret-token endpoint, writes nothing), then reloads and checks again. The wait is paced and bounded at 15 s. There is no fixed delay before checking, and the value is never re-checked until it happens to pass.
+3. **Three outcomes:**
+   - **verified;**
+   - **mismatch:** the preview had the saved change but renders a different value. This is genuine and never hidden.
+   - **not verified:** the preview never showed the saved change within the bound. The save is kept.
+
+**Limits:**
+- The sync works on the dev server Studio started. A site run some other way is not covered.
+- The 15 s bound is fixed.
+- Windows stays reporting-only until reviewed.
+
+**Integrated (10 Dec 2026):** in the combined candidate, the separate secret-token sync endpoint from PR #6 is not used. The settle step from the stale-CSS work (`src/integration/settle.ts`) already runs after every save; when the preview still lacks the change, the UI's recovery call (`/api/projects/:id/dev/sync`) runs that same settle step again. One cache-clearing mechanism, not two. The three outcomes and the read-only readiness check are kept as decided here.
+
+## D-029 Desktop app window with a one-time launch code
+
+**Decision:** Studio can open in its own app window, from a desktop shortcut, already signed in. It stays a local browser app (D-001): no Electron, Tauri or new packages.
+- `npm start -- --app` (or `npm run app`) finds Chrome or Edge and opens `<origin>/#launch=<code>` with `--app=`. The browser is started with `spawn` and an argument list, never a shell, and detached. `WS_BROWSER` chooses the browser. If none is found, Studio prints the usual address.
+- Browsers are looked for in known places: on Windows, Program Files, Program Files (x86) and LocalAppData; on macOS, `/Applications` and `~/Applications`; on Linux, `google-chrome`, `chromium` and `microsoft-edge` (and their `-stable` and `-browser` names) on `PATH`.
+- `npm run desktop-shortcut` writes a launcher to the Desktop, or to `--dir <folder>`: `Website Studio.cmd` on Windows, `Website Studio.command` on macOS, `website-studio.desktop` on Linux. It runs the current Node (`process.execPath`) on `src/service/main.ts` with `--app`. On Windows the Desktop folder comes from the registry's User Shell Folders, so a OneDrive Desktop is found. The script refuses folders that look like a project, so it never writes into a client project.
+- A web app manifest and an original icon (SVG, with 192 and 512 pixel PNGs rendered by the existing Playwright) are served with the interface.
+
+**Security reasoning:**
+- Studio keeps making a new session key on every start.
+- Putting the key on the browser's command line would expose it: other programs, and on a shared Linux or macOS machine other users, can read command lines with `ps`, and they stay readable for as long as the browser runs.
+- Instead the service makes a single-use launch code at start: 32 random bytes, expiring after 60 seconds.
+- `POST /api/launch {code}` swaps a valid code for the session key once. Only a hash of the code is kept, and comparison is in constant time on equal-length hashes.
+- The route keeps the Host, Origin and cross-site checks. It is the only API route that doesn't need the session key and CSRF token, because the code takes their place.
+- Wrong, reused and expired codes are refused and logged as security events.
+- The page removes the code from the address bar before anything else, so it doesn't stay in history.
+
+**Alternatives:**
+- Session key on the command line: simpler, but readable by other users for as long as the window is open.
+- A cookie set by a first request: needs cookie handling that Studio has avoided so far (credentials are always `omit`).
+- An installed progressive web app: depends on the browser's install flow and still needs a way to sign in.
+- Electron or Tauri: rejected in D-001.
+
+**Trade-offs:**
+- **Race window:** for the moment between the browser starting and the page using the code, another local user could race to use it first. If they win, the window says it has already been used, so it can't go unnoticed. Recorded under known gaps in SECURITY.md.
+- **Terminal output:** the terminal still prints the full `#token=` address, as before, so the owner can reopen Studio if the window is closed.
+- **Profile:** the app window uses the normal browser profile and its extensions.
+- **No icon on Windows:** a `.cmd` file can't carry its own icon. A `.lnk` would need PowerShell or COM, which this change avoids.
+- **Moving things:** if the repository moves or Node is updated, the shortcut must be made again.
+
+**Approval:** awaiting independent review and the owner. Windows remains unverified until the owner has run WINDOWS-TESTING.md.
+
+## D-030 Component drop-in: build C1 and C2 before the rest of Phase 2
+
+**Decision:** the owner answered decision 1 of `COMPONENT-DROPIN-PLAN.md` on 5 Dec 2026 with "yes build". Slices C1 (select and edit component usages) and C2 (Tailwind class edits) come before the remaining Phase 2 slices, P2-3 and P2-4. The open prompt-library PRs (P2-1, P2-2) are unaffected.
+
+**How it is built:** one slice at a time, each with a stop for the owner's review. C1 first.
+
+**Still open:** decisions 2 to 6 of the plan. C1 needs none of them: it never adds a `client:` directive (decision 6 is followed by default) and never inserts code. C2 needs decision 3 (whether Studio supports Tailwind class edits), which is to be confirmed before C2 starts.
+
+## D-031 Component drop-in: owner answers to decisions 2, 4 and 6, and a test-site licence exception
+
+The owner answered these in the app on 6 Dec 2026.
+
+- **Decision 2 (trust): yes.** After the owner approves an insertion, the inserted component runs in the project's dev server with the same trust as the site's own code. Before approval, Studio shows every new file in full, every package with its exact version and licence, and the static check from section 4 (C3).
+- **Decision 4 (sources): paste, or a link the owner gives.** Account-gated code (for example 21st.dev) is pasted by the owner. Studio fetches a public shadcn-format registry file only from a URL the owner gives. Paid tools stay off.
+- **Decision 6 (hydration): only when the component needs it.** Studio adds a `client:` directive only when the pasted component plainly needs to run in the browser (for example it uses React state, effects or event handlers). The directive is shown in the review before approval. Studio never adds one just to make a component editable.
+- **Licence exception, fixture only:** `graceful-fs` (BlueOak-1.0.0), an indirect dependency of the synthetic test site, is allowed. Studio's own direct dependencies stay MIT, Apache-2.0, BSD or ISC.
+
+**Decision 3:** the owner's message of 6 Dec 2026 ("keep going til fully complete, make this a seamless app…") was read as a yes to Tailwind class edits (C2). An explicit confirmation is asked for on the C2 pull request. The second half of decision 3 (theme and utilities only, no preflight, when Studio adds Tailwind in C3) is still open.
+
+**Still open:** decision 5 (reading props from a component's `.tsx` file). C3 does not need it.
+
+## D-032 Open an existing site from a link
+
+The owner asked on 6 Dec 2026: "allow me to drop in URLs of sites to edit, that currently exist too". Asked what a link should do, the owner chose all three options offered:
+
+- **A GitHub repository link.** Studio makes a new, isolated copy following `ISOLATION.md`: a shallow clone with git (the owner's normal git sign-in, so private repositories work), the push link removed, env files, keys, credential files and deploy links left out, and dependencies installed with `--ignore-scripts`. The copy then goes through the normal check and approval. The original repository is never changed.
+- **A live website address, linked to its repository.** Studio asks once which GitHub repository the site is built from, remembers that in its data folder, and then does the same as above.
+- **Any website, rebuilt.** For a site with no code the owner holds, Studio reads up to 30 public pages in Playwright's Chromium and rebuilds them as a new Astro project (pages, a shared layout, a shared header and footer when they match on every page, the stylesheets and the images and fonts they use). Scripts and inline event handlers are left out. The owner must tick that they own the site or have the owner's permission to copy it.
+
+**Consequences:**
+- Studio now runs git, in `src/service/importer.ts` only, for two commands: the clone and `git remote remove origin` in the new copy. It never pushes. T16 pins this.
+- git and npm run outside the network guard. The rebuild's browser is not a Node process, so it is not covered by the guard either; it is held to GET and HEAD requests to public addresses, with analytics refused.
+- Copies go in `StudioWork` in the owner's home folder, never inside Studio's own folders.
+- A copy is a new project. Studio does not push changes back to the repository or the live site; publishing stays a separate step for the owner.
+
+## D-033 Agent access: AI agents open, edit and approve copies in StudioWork
+
+**Decision (owner, 6 Dec 2026):** AI agents may use Studio and approve their own changes, but only on copies inside the import folder (`StudioWork` in the owner's home folder by default, D-032). The owner's other projects stay owner-only.
+- Off unless Studio is started with `--agents` (`npm start -- --agents`, or a launcher made with `npm run desktop-shortcut -- --agents`).
+- With `--agents`, Studio makes a second session key at each start, separate from the owner's, and writes `{ url, workFolder, startedAt, pid }` to `agent-access.json` in its data folder. The file is removed when Studio stops, and a stale one is removed at start.
+- An agent opens that address in a browser and uses the normal interface: open a site from a link, approve the folder, start the preview, edit, review the diff and approve. The interface shows an "Agent session" banner.
+- **The agent's copies only.** A copy is a folder Studio itself made by importing, recorded in `import-copies.json` in the data folder when the import finishes, with who started it, where it came from and the folder's identity (device, file number and creation time: Linux gives a new folder the file number of one just deleted, so the number alone would not tell them apart; records from before the creation time was added compare on device and file number). A folder merely placed inside StudioWork does not count, and nor does a different folder later put at the same path. Copies an agent made are the agent's; the owner's own imports stay owner-only unless the owner shares one ("Let agents use it"). With the agent key, the service refuses (403 `agent_scope`) any project route for a project outside those copies, and checking or approving any folder that is not inside one. The project list only shows them, and agents only see and finish their own imports.
+- **Running a copy's code (owner decision, 6 Dec 2026: "Both combined").** Starting a copy's dev server runs that site's own code with the owner's account permissions. So an agent's copy may only be approved and started if it came from a source on the owner's list (a GitHub account or repository, in the Agents panel) or the owner has allowed it there. Anything else is recorded as waiting: its packages are not installed (its `package.json` decides what npm downloads), and the agent can look at it, but approving or starting it is refused with 403 `agent_needs_owner`. When the owner allows it, Studio installs its packages (scripts never run) and then agents may run it. A site an agent rebuilds from its live pages may run if `rebuiltCodeProblems` finds only Studio's own generated code: fixed frontmatter, only Studio's own expressions, no script except JSON-LD data, no components or directives from the page, and no file Studio does not write. Each `.astro` file is checked twice: with patterns on the text, and by walking the tree Astro's own parser builds, which allows only known node types (deny by default). Otherwise it waits like any other, and gets no packages either. Whether a copy may run is decided once per import, before packages are installed, and the copy is recorded with that decision (it still waits if its source was taken off the list meanwhile). When the owner allows a waiting copy, Studio checks the folder's identity and that the install folder, with links resolved, is inside it, both before installing and again before letting agents run it. Withdrawing a copy stops its preview, and taking a source off the list puts copies allowed through it back to waiting and stops them. Agents cannot add components or packages, which would be new code; only the owner can.
+- **Deny by default.** Agents may only use the routes on a fixed list: the session, the project list, checking and approving, imports, the preview and its logs, proposing, applying, discarding and reverting changes, discarding and reverting insertions, and the emergency stop. Anything else (the security log, prompts, adapters, handoff, the sandbox, linking a site to a repository, planning a component, the agent settings) is refused with 403 `agent_not_allowed`, and new routes stay owner-only until they are added to the list.
+- **Agent imports never use the owner's GitHub sign-in.** Agent clones run git with an empty home folder and no system or global git settings, and the credential helper cleared, so no stored sign-in, credential helper or URL rewrite of the owner's applies. Agents can only copy public repositories.
+- **Emergency stop.** An agent's stop only stops dev servers of copies, never the owner's other projects.
+- **Logging.** Every agent POST is logged to `security.jsonl` as soon as its key is checked, before the CSRF token or body are read (`agent-request`), and again with its outcome (`agent-action`, or `agent-request-failed` with the error code), under one request number. Refusals are logged as `agent-scope-refused`, `agent-not-allowed` or `agent-needs-owner`; the owner's choices as `agent-sources-changed`, `agent-copy-allowed` and `agent-copy-withdrawn`. Security events sent from an agent's page are logged as `agent-ui`, so they cannot pass for Studio's own. Keys are redacted from logs as before.
+- Several agents can share one Studio: dev servers already run per project, each on its own port.
+
+**Security reasoning:**
+- A separate key means the owner's key never has to be handed to an agent, and the service knows which requests came from an agent.
+- The boundary is the copies Studio made, not the folder they sit in. Everything there was made by Studio from a link, without its push link or secret files, so an agent's mistakes stay in a throwaway copy.
+- The key is on disk while Studio runs. Anything running as the owner's user account can read it, but such a program can already read and change the owner's files directly, so this adds little. On Windows the data folder sits in the owner's profile, which other accounts cannot read by default; on macOS and Linux the file is created with mode 600.
+- Approvals still go through every existing check: re-parse before proposing, impact, base-hash checks, check after reload.
+
+**Alternatives:**
+- Agents only prepare changes and the owner approves: safer, but not hands-off, which is what the owner asked for.
+- A separate HTTP API for agents without the interface: Studio's check after reload happens in the browser, so agents would skip it.
+- Handing agents the owner's key: no boundary and no record of who did what.
+
+**Trade-offs:**
+- One agent key per Studio start, shared by every agent using that Studio. The log records agent actions, not which agent.
+- **Code from a listed or allowed source still runs without a sandbox.** The list and the owner's OK decide whose code runs; they do not contain it. The source list is by account or repository, not pinned to a version, so a listed repository's later changes are trusted too. An approval trusts the copy's folder, not a reviewed version of its files.
+- **npm for listed sources.** A listed source's packages are installed straight away, with npm's own settings, so its `package.json` decides what is downloaded (scripts never run).
+- **Open, from the reviews:** a removed secret file can still be in the copy's `.git` history; the import's own git, npm and Playwright network use is not covered by the network guard; the preview's private-address check happens after the connection; folder reservation is in memory only and checks are not atomic against a program changing folders at the same time.
+
+**Approval:** decided by the owner in chat on 6 Dec 2026 ("Agents approve"). Reviewed by ChatGPT and Grok on 6 Dec 2026 (PR 17), five times; both approved `30b6d27` for merge as an experimental local editor used with agents, with no P0 or P1 left. The route list, copy record, anonymous agent clones, scoped stop and logging before and after came from the first review; the isolated git settings, folder identity, own imports only, agent-ui events and logging before the CSRF check from the second; packages only after the owner allows a copy, the rebuilt-code check, and stopping withdrawn copies from the third; the check with Astro's parser (the owner's choice, 6 Dec 2026: "Astro's parser"), one decision per import and re-checking the folder around a deferred install from the fourth. On running imported code, Grok chose owner approval and ChatGPT a source list with owner approval for anything else; the owner chose both combined. The open items above remain.
+
+## D-034 Library: the owner's own pieces, and originals made by agents
+
+**Decision (owner, 7 Dec 2026: "A: originals only"; then "if i see a button or animation and i want it, i want to be able to use it").** Studio keeps a library of colours, fonts, heading styles, components, animations and shaders. The owner sees something they like, points at it, and gets a piece they can use. Nothing is copied from another site: a piece is either the owner's own (saved from their site or written by them) or made new by an agent in the style the owner pointed at.
+- **Where.** `library/` in Studio's data folder (`.studio-data` by default, which git ignores, so nothing in it is ever committed), outside every project. Plain files, no database: `pieces/<id>/piece.json` (name, kind, where it came from, versions), `pieces/<id>/versions/<n>.json` (one version's content, written once and never changed, with its hash in `piece.json`; a version changed outside Studio is refused), `requests/<id>.json`, and `log.jsonl` (who did what: ids, kinds and version numbers, never content). Writes go through a temporary file and a rename. Every file has a format version; a newer one is refused, never overwritten.
+- **Checked on the way in.** Colours must be a hex value, a colour function with plain numbers, or a colour name. Font and heading styles keep a fixed list of properties, each a plain value (no `; { } < > \`, comments, `url()` or `@import`). Code is kept as text, up to 100,000 characters. Anything that looks like a secret is refused. Ids are checked, so no path can leave the folder.
+- **Nothing in the library runs.** Colours, fonts and heading styles become ordinary style edits on the selected element, shown in the preview and approved or discarded as usual. Components, animations and shaders go through the reviewed drop-in (D-031): Studio parses the code, shows every file, package and warning, and writes nothing until the owner approves; it can be reverted byte for byte. There is no separate preview that runs a piece on its own, because no sandbox has been proven (Phase 2 amendment A4): "See it in my page" is the drop-in.
+- **Make me one like this.** The owner gives a link or a description, and what they want. Studio stores the request and does not fetch the link. An agent with the agent key (D-033) can list open requests, read one with instructions (originals only, one React file, no packages beyond React, no network requests, respect reduced motion) and answer it; the answer becomes a piece marked as made by an agent. The owner can ask again ("Not quite"), and the next answer becomes a new version. Without an agent, **Copy for an agent** gives the same instructions to paste into any AI chat, and **Add my own** saves the answer.
+- **Agent access.** Only `GET /api/library/requests` (open requests only), `GET /api/library/requests/:id` and `POST /api/library/requests/:id/fulfil` are on the agent list. Agents cannot read the library, save, change or remove pieces, or cancel requests, and they add versions only to pieces an agent made. Each answer is logged as `library-fulfil` with ids only. Using a piece in a page stays owner-only, as before.
+- **Not done.** Pieces are not shared between computers. There is no search yet. Shaders are stored and dropped in like components; nothing checks that a shader works before it is added.

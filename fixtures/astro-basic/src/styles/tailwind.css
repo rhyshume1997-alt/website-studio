@@ -1,0 +1,5 @@
+/* Tailwind for the Tailwind test page only (slice C2). The base reset (preflight) is left out,
+   so the rest of the fixture keeps its own styles. */
+@layer theme, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);

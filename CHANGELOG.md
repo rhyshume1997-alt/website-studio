@@ -1,5 +1,89 @@
 # Changelog
 
+## Unreleased: library (D-034)
+
+- **Library.** A new **Library** button keeps your colours, fonts, heading styles, components, animations and shaders, with every version and a history of what happened.
+- **Save from your site.** Pick something in your page, open the library and press **Text colour**, **Background**, **Font** or **Heading style**.
+- **Make me one like this.** Paste a link or describe what you saw, and say what you want. An agent makes a new one in that style; nothing is copied. Or press **Copy for an agent**, paste it into any AI chat, and save the answer with **Add my own**.
+- **Use it.** Colours, fonts and heading styles go onto the selected element as normal changes you approve. Components go through the reviewed drop-in (**See it in my page**), so you see them in your page and can undo them.
+- **Tests:** `tests/unit/library.test.ts` (8), a library e2e test in `tests/e2e/ui.test.ts`, and agent access checks in `tests/e2e/import.test.ts`.
+
+## Unreleased: agent access (D-033)
+
+- **AI agents can use Studio.** Start Studio with `--agents` (or make a launcher with `npm run desktop-shortcut -- --agents`). Agents read their own session key from `agent-access.json` in the data folder and use the normal interface. See `docs/AGENTS.md`.
+- **Kept to StudioWork.** With the agent key, Studio only allows copies inside the import folder. Agents can open sites from links, edit them and approve their own changes there. Other projects are refused and hidden.
+- **Logged.** Every agent change is in `security.jsonl` as `agent-action`. The interface shows an "Agent session" banner.
+- **Your OK before an agent's copy runs.** The new **Agents** panel lists the GitHub accounts or repositories whose code agents may run without asking. A copy an agent makes from anywhere else gets no packages and waits there for **Allow its code to run**, which installs them. Rebuilt sites run if Studio's check, which also uses Astro's own parser, finds only its own generated code. Withdrawing a copy stops its preview. A Studio window left open while Studio restarts now says so plainly. Agents can't add components or packages.
+- **Tighter after two external reviews.** Agents only use a fixed list of routes, only their own copies and imports, never your git settings or sign-in, and every request is logged before and after.
+- **Fix:** GitHub links to a branch with a slash in its name (`/tree/feature/new-look/...`) now work. Studio tries each reading of the link.
+- **Tests:** `tests/unit/agents.test.ts` (3), 2 new tests in `tests/unit/import.test.ts`, and an e2e test where an agent edits a rebuilt copy and approves it.
+
+## Unreleased: slice C2, Tailwind class edits
+
+- **Edit Tailwind classes.** In a project that uses Tailwind (it's listed in `package.json` and a CSS file imported by a page imports it), the inspector shows a "Tailwind classes" field for elements and component usages whose plain `class` or `className` string already uses Tailwind utilities. For example, swap `rounded-md` for `rounded-none`, or `px-4` for `px-8`.
+- **Whole words only, no CSS written.** The class string is replaced in the source. Any class can be removed. Added classes must be on Studio's list of Tailwind utilities: spacing, sizing, radius, colour, font size and weight, border, shadow, opacity and simple layout, with breakpoint and hover prefixes, and arbitrary values limited to colours and plain lengths (`bg-[#1d3557]`, `p-[12px]`). Anything else is refused with the class named.
+- **Shown after approval.** Tailwind only builds CSS for classes in saved files, so class edits are not previewed. After approval and reload, Studio checks that the element (or the component's first rendered element) has the new classes and not the removed ones.
+- **Not offered:** expressions (`class={...}`), `class:list`, loops and conditions, islands (use their `className` prop), and elements with no Tailwind utility yet (Studio can't tell whether that page loads Tailwind).
+- **Fixture:** gains Tailwind 4.3.5 (`tailwindcss` and `@tailwindcss/vite`, MIT, exact pins, installed with `--ignore-scripts`) and a `/tailwind` page. Tailwind's theme and utility layers only, no preflight, so the other pages are unchanged. New indirect licence: `graceful-fs@4.2.12` (BlueOak-1.0.0, fixture only) added to the exception list for owner approval.
+- **Tests:** `tests/unit/tailwind.test.ts` (6) and an e2e test that swaps classes on a link and a component usage, approves, and checks the new computed radius and padding after reload.
+
+## Unreleased: drag handles for width and padding
+
+- **Drag to resize.** In Edit mode the selected element gets two handles: the right edge changes its width, the bottom edge its top and bottom padding. The size shows while you drag, and the files are not touched.
+- **Same safety as typing a value.** Releasing a handle makes an ordinary temporary style edit, with the same destination as the inspector (token, rule, variant or breakpoint), the same browser confirmation, diff, approval and check after reload. Handles only appear for properties Studio can edit on that element, and never on components or islands.
+- **Messages:** the preview sends `resized` (property and a plain px value only) and Studio sends `grips` (which handles to show). Both are checked on arrival; `tests/unit/messages.test.ts` covers the `resized` checks.
+- **Tests:** 2 new unit tests and an e2e test that drags both handles on the fixture's button, approves, and checks both after reload.
+
+## Unreleased: slice C1, select and edit component usages
+
+- **Select a dropped-in component.** A component used in an `.astro` page without a `client:` directive (for example a React UI component from a registry) is now selectable in the preview. Clicking what it renders selects the usage, `<Badge>` say, instead of the section around it.
+- **Edit the usage, not the component.** Existing plain string props (including `className` and colour props) and plain text between the tags can be changed, with the usual diff, approval and check after reload. Adding props, CSS edits on the usage and edits inside the component's own file are refused and left to an agent.
+- **How it works:** the dev-only integration wraps each such usage in `<!--ws-use:ID-->` and `<!--/ws-use:ID-->` comments. Nothing is passed into the component and nothing reaches a production build (checked by Phase 0 T2). Usages it can't safely mark are left alone (ARCHITECTURE.md lists the rules).
+- **Tests:** `tests/unit/components.test.ts` (6 tests) and one new end-to-end test. The fixture gains `Badge.tsx`, a server-rendered component, so five assertions in existing tests now expect line numbers in `index.astro` to be one higher (the new import adds a line). `ws-use:` is added to Phase 0's checks that builds contain no Studio markers.
+
+## Unreleased (5 Dec 2026), desktop app window (D-029), branch `claude/desktop-app`
+
+- **Desktop app:** `npm run app` (or `npm start -- --app`) opens Studio in its own Chrome or Edge window, already signed in. If neither browser is found, Studio prints the usual address. `WS_BROWSER` chooses the browser.
+- **Desktop shortcut:** `npm run desktop-shortcut` writes a launcher to your Desktop (`Website Studio.cmd`, `Website Studio.command` or `website-studio.desktop`). `--dir <folder>` puts it somewhere else. On Windows the Desktop folder comes from the registry, so a OneDrive Desktop is found.
+- **One-time launch code:** the window gets a single-use code that expires after 60 seconds, never the session key. The new `POST /api/launch` swaps it once. Wrong, reused and expired codes are refused and logged as security events. If a code has already been used, the window says so in plain words and tells you to start Studio again from the shortcut.
+- **Web app manifest and icon:** `manifest.webmanifest`, an original SVG icon, and 192 and 512 pixel PNGs (`node scripts/render-icons.ts`).
+- **README:** the Windows steps now check out `main` instead of an old branch. There is a new "Desktop app" section.
+- **Tests:** `tests/unit/desktop.test.ts` (unit) and `tests/e2e/launch.test.ts`, now part of `npm run test:e2e`.
+
+## Phase 2 (in progress, not released)
+
+### P2-2 Prompt variables and context (branch `ag/p2-2-variables-context`, Checkpoint A)
+
+- **Variable engine & context extractor (`src/core/prompt-vars.ts`):**
+  - strict single-pass `{{UPPER_SNAKE_CASE}}` syntax with `{{!NAME}}` literal escaping; preserves code braces, `${...}`, `{{lowercase}}`, `{{ spaced }}` and prototype probes verbatim (no `eval`, no template engine, no recursive expansion);
+  - active-project context extraction: `CLIENT_NAME`, `FRAMEWORK`, `BUSINESS_TYPE`, `WEBSITE_URL`, `REPOSITORY`, CSS `:root` colour tokens (`BRAND_COLOURS`), typography tokens and `@font-face` rules (`FONT_SYSTEM`), bounded `APPROVED_REQUIREMENTS` excerpt, and `TEST_RESULTS`;
+  - selected-element context extraction (re-derived from disk, bound to `projectId` and refusing cross-project selection payloads): `SELECTED_ELEMENT`, bounded `SOURCE_CODE` excerpt, `VIEWPORT` and local `SCREENSHOT_REFERENCE`;
+  - secret refusal on variable values (`400 secret_refused`, reusing safety-scan patterns, never repeating the matched value);
+  - explicit review gate with **required `expectedOutgoingHash`** enforced in both UI and service (`POST /api/prompts/:id/copy-record`), recomputing and verifying the exact outgoing prompt on the server before returning it;
+  - metadata-only context manifests recorded in `library/manifests.jsonl` (never bodies or filled values), strictly filtered by active project on `GET /api/prompts/:id/manifests` so global prompts never leak another project's context metadata;
+  - per-revision frozen variable definitions used when filling approved revisions;
+  - switching projects immediately aborts in-flight fill, manifest, inspect, detail and search requests and clears selection, excerpts, manual values and review acknowledgements.
+- **Interface (`ui/src/PromptFillPane.tsx`, `ui/src/App.tsx`):**
+  - **Use & fill** tab in the Prompt Library, **Use with prompt** shortcut in the Editor inspector, project context settings modal, live exact outgoing prompt preview, per-excerpt review cards, scoped copy manifest history, and honest clipboard feedback distinguishing a recorded manifest from confirmed clipboard copy (with a manual copy box and **Select all text** fallback when clipboard access is unavailable).
+- **Tests:** `tests/unit/prompt-vars.test.ts` (L3, L4, L16, L18, L19 + Priority 3/4/5) and P2-2 real-browser E2E in `tests/e2e/prompts.test.ts` (L3, L4, L17, L18, delayed async races, clipboard failure & success).
+
+### P2-1 Prompt library (branch `ag/p2-1-prompt-library`)
+
+- **Plain-file prompt library (`src/core/prompt-library.ts`, `src/core/paths.ts`):**
+  - private OS user application data folder by default outside this repository (`%LOCALAPPDATA%\WebsiteStudio\library`, `~/Library/Application Support/WebsiteStudio/library`, `$XDG_DATA_HOME/website-studio/library`), configurable via `--library-dir`, `WS_LIBRARY_DIR` or UI, with identical canonical bidirectional overlap + symlink + Windows case-insensitive validation across startup, env, settings, UI changes and subsequent project approvals;
+  - versioned metadata (`formatVersion: 3`, deterministic migration from `v1` and `v2`, future versions refused);
+  - in-memory search index rebuilt from files on startup (no database);
+  - full prompt metadata (§17), categories, tags, favourites, duplication, Markdown round-trip export/import (`studio-prompt` JSON header requiring verified `sha256`, and plain Markdown) and project-scoped collection export with scope preview;
+  - immutable, hash-locked approved revisions freezing both body SHA-256 and per-revision variable definitions (editing either creates a new draft revision; direct overwrite refused; all approved revisions verified on load and before mutations; orphan files cleaned up on partial write failure);
+  - per-prompt file locking and required `expectedHash` (plus optional `expectedRevisionHash`) on all mutations;
+  - service-enforced project scope on every list, read, write, compare and export endpoint, plus explicit confirmation and reviewed body hash required to convert or duplicate a project prompt into Global scope;
+  - metadata-only audit log (`library/log.jsonl`) — never records prompt bodies or filled values;
+  - full-library backup clearly distinguished from project-scoped export with explicit multi-project privacy warning and strict library schema allowlist; safe staged restoration defaulting to `empty-only`, recognising identical entries without rewriting, never silently overwriting approved revisions, and rolling back cleanly on interruption.
+- **Interface (`ui/src/PromptLibraryView.tsx`):**
+  - **Editor** / **Prompts** workspace switcher in the header, standalone usability without a project, light and dark modes, revision comparison diff view, import/export, project→global confirmation, and full-library backup/restore modals with async request cancellation on project switch.
+- **Tests:** `tests/unit/prompt-library.test.ts` (L1, L2, L5, L13, L16, L19, L20, L21, L22), `tests/unit/library-safety.test.ts` (Priorities 1, 2, 3, 5) and `tests/e2e/prompts.test.ts` (real-browser E2E, added to `npm run test:e2e`).
+- **Docs:** added `docs/PROMPTS.md` (including remaining storage limitations); updated `docs/ARCHITECTURE.md` and `docs/SECURITY.md`.
+
 ## 0.4.0 (30 Nov 2026), final merge conditions, not released
 
 - **Tidy CSS:**

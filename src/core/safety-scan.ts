@@ -28,6 +28,12 @@ const BLOCK_FILES: [RegExp, string][] = [
 ];
 const ENV_TEMPLATES = /^\.env\.(example|sample|template|dist)$/i;
 
+/** Why a file with this name blocks approval (env file, key, credentials), or null. Used by imports to leave such files out of a new copy. */
+export function secretFileReason(name: string): string | null {
+  if (ENV_TEMPLATES.test(name)) return null;
+  return BLOCK_FILES.find(([re]) => re.test(name))?.[1] ?? null;
+}
+
 const SECRET_PATTERNS: [RegExp, string][] = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'Private key'],
   [/\bAKIA[0-9A-Z]{16}\b/, 'AWS access key'],
@@ -39,6 +45,10 @@ const SECRET_PATTERNS: [RegExp, string][] = [
   [/service_role/, 'Supabase service-role key reference'],
   [/_authToken\s*=/, 'npm auth token'],
 ];
+/** The kind of secret a text seems to hold (a private key, a live API key, a token), or null. */
+export function secretIn(text: string): string | null {
+  return SECRET_PATTERNS.find(([re]) => re.test(text))?.[1] ?? null;
+}
 const WARN_PATTERNS: [RegExp, string, string][] = [
   [/<form\b[^>]*\baction\s*=\s*["']https?:\/\//i, 'live-form', 'Form posts to an outside address'],
   [/\b(formspree\.io|getform\.io|usebasin\.com|web3forms\.com|formsubmit\.co|list-manage\.com|hsforms\.(com|net)|api\.emailjs\.com|forms\.hubspot\.com)\b/i, 'live-form', 'Form or mailing-list service'],
@@ -55,6 +65,27 @@ const REMOTE_PACKAGES: [RegExp, string][] = [
   [/^(@supabase\/supabase-js|firebase|firebase-admin|stripe|@stripe\/stripe-js|@sendgrid\/mail|resend|nodemailer|@sanity\/client|contentful|@prismicio\/client|airtable|@notionhq\/client|@vercel\/kv|@upstash\/redis|mongodb|pg|mysql2|@prisma\/client)$/, 'Package that talks to a remote service'],
 ];
 const DATA_FILES = /\.(csv|tsv|xlsx?|ods|sqlite3?|db|sql|mbox|eml|vcf|bak|dump)$/i;
+
+export interface SecretMatch { kind: string; detail: string }
+
+const VALUE_SECRET_PATTERNS: [RegExp, string, string][] = [
+  ...SECRET_PATTERNS.map(([re, what]): [RegExp, string, string] => [re, 'secret', what]),
+  [/\b(secret|api[_-]?key|access[_-]?token|password|client[_-]?secret)\s*[:=]\s*["']?[^\s"']{12,}["']?/i, 'possible-secret', 'Looks like a hard-coded secret or credential'],
+  [/\bBearer\s+[A-Za-z0-9._-]{24,}\b/, 'bearer-token', 'Bearer token'],
+];
+
+/**
+ * Checks a single text value (such as a prompt variable value or default) against Studio's
+ * secret patterns. Never returns or repeats the matched value itself.
+ * Note: pattern-based detection is an extra protection, not a guarantee.
+ */
+export function scanTextForSecrets(text: string): SecretMatch[] {
+  const matches: SecretMatch[] = [];
+  for (const [re, kind, detail] of VALUE_SECRET_PATTERNS) {
+    if (re.test(text)) matches.push({ kind, detail });
+  }
+  return matches;
+}
 
 /**
  * Findings are shown on screen and kept in logs, so they never repeat a value that could be secret
@@ -129,7 +160,7 @@ export function scanProject(root: string): SafetyReport {
     const cfg = join(d, '.git', 'config');
     if (existsSync(cfg) && statSync(cfg).isFile()) {
       const m = /\[remote "([^"]+)"\][^[]*url\s*=\s*(\S+)/.exec(readFileSync(cfg, 'utf8'));
-      if (m) add('warn', 'git-remote', join(d, '.git'), null, `${d === root ? 'This folder is' : `This folder is inside ${basename(d)}, which is`} a git repository with remote "${m[1]}". Studio never runs git, but use an isolated copy without remotes so nothing can be pushed by mistake.`);
+      if (m) add('warn', 'git-remote', join(d, '.git'), null, `${d === root ? 'This folder is' : `This folder is inside ${basename(d)}, which is`} a git repository with remote "${m[1]}". Studio never pushes, but use an isolated copy without remotes so nothing can be pushed by mistake.`);
       break;
     }
     const up = dirname(d);

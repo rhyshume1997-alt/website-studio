@@ -83,7 +83,7 @@ cd website-studio
 ```
 
 ```powershell
-git checkout claude/hopeful-knuth-i24tzf
+git checkout main
 ```
 
 ```powershell
@@ -129,6 +129,32 @@ npm test; npm run test:platform; npm run test:phase0; npm run test:e2e; npm run 
 | Blank preview or "dev server exited" | Open the **Dev server output** tab. Usually the project's dependencies aren't installed: run `npm ci` in the project. |
 | "Session key out of date" | Studio was restarted. Use the new address it printed. |
 
+## Desktop app
+
+Studio can open in its own window, like an installed app, and sign you in without copying an address. It needs Google Chrome or Microsoft Edge. No extra software is installed.
+
+1. Do the setup above once (`npm ci --ignore-scripts` and `npm run build:ui`).
+2. Make a desktop shortcut:
+
+```bash
+npm run desktop-shortcut
+```
+
+3. Double-click **Website Studio** on your Desktop. A terminal window opens and starts Studio, then Studio opens in its own window, already signed in.
+
+Keep the terminal window open while you work: closing it stops Studio and any dev server it started.
+
+What the shortcut is on each system:
+- **Windows:** `Website Studio.cmd`. If your Desktop is in OneDrive, it goes there.
+- **macOS:** `Website Studio.command`.
+- **Linux:** `website-studio.desktop`. Some desktops ask you to right-click it once and choose **Allow Launching**.
+
+To put the shortcut somewhere else, run `npm run desktop-shortcut -- --dir <folder>`. It refuses to write into a project folder. If you move this repository or update Node, make the shortcut again.
+
+Without a shortcut, `npm run app` does the same from a terminal. If Chrome or Edge isn't found, Studio prints the usual address instead. To choose the browser yourself, set `WS_BROWSER` to its full path.
+
+**How sign-in stays safe:** the window is opened with a one-time launch code, not your session key. The code works once, within 60 seconds, and the page swaps it for the session key straight away. This matters because other programs, and other users on a shared computer, can see a program's command line. Details are in [docs/SECURITY.md](docs/SECURITY.md) and DECISIONS D-029. If the window says it has already been used, close it and start Studio again from the shortcut.
+
 ## Stopping
 
 Press **Ctrl+C** in the terminal running Studio. This also stops any dev server it started. The **Emergency stop** button stops dev servers without closing Studio.
@@ -137,11 +163,13 @@ Press **Ctrl+C** in the terminal running Studio. This also stops any dev server 
 
 | Command | What it does |
 | --- | --- |
-| `npm start` | Starts Studio on 127.0.0.1:4317. Options: `--port`, `--data-dir`. |
+| `npm start` | Starts Studio on 127.0.0.1:4317. Options: `--port`, `--data-dir`, `--library-dir` (prompt library), `--app`. |
+| `npm run app` | Starts Studio and opens it in its own Chrome or Edge window (the same as `npm start -- --app`). |
+| `npm run desktop-shortcut` | Writes a launcher to your Desktop. `--dir <folder>` chooses another place. |
 | `npm run build:ui` | Builds the interface into `ui/dist`. |
 | `npm test` | Engine unit tests. |
 | `npm run test:phase0` | Phase 0 acceptance tests T1 to T16, against a fresh copy of the fixture. |
-| `npm run test:e2e` | The Phase 1 workflow through the real interface. |
+| `npm run test:e2e` | Phase 1 editor and Phase 2 prompt library workflows through the real interface. |
 | `npm run test:isolation` | Safety scan and blocking of outside requests, on a deliberately risky synthetic copy. |
 | `npm run test:platform` | Spaces and accents in paths, CRLF, simultaneous saves, emergency stop, restart persistence (the Windows-focused suite). |
 | `npm run typecheck` | TypeScript check. |
@@ -151,14 +179,14 @@ Press **Ctrl+C** in the terminal running Studio. This also stops any dev server 
 
 | Path | Contents |
 | --- | --- |
-| `src/core/` | Source engine: parsing, value tracing, edits, diffs, change log, path safety, handoff, gates |
+| `src/core/` | Source engine: parsing, value tracing, edits, diffs, change log, path safety, handoff, gates, prompt library |
 | `src/service/` | Local service, dev server runner, network guard |
 | `src/integration/` | Dev-only Astro integration and the preview bridge script |
 | `ui/` | Studio interface (React) and the Phase 0 test harness |
 | `fixtures/astro-basic/` | Synthetic Astro 7 site |
 | `tests/` | Unit, Phase 0 acceptance and end-to-end tests |
-| `.studio-data/` | Created at runtime: approved projects, change log, screenshots, logs. Not committed. |
+| `.studio-data/` | Created at runtime: approved projects, change log, default library folder, screenshots, logs. Not committed. |
 
 ## More documentation
 
-[Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) · [Isolation](docs/ISOLATION.md) · [Windows testing](docs/WINDOWS-TESTING.md) · [Testing](docs/TESTING.md) · [Decisions](docs/DECISIONS.md) · [Changelog](CHANGELOG.md) · [Notes for coding agents](CLAUDE.md)
+[Architecture](docs/ARCHITECTURE.md) · [Prompts](docs/PROMPTS.md) · [Security](docs/SECURITY.md) · [Isolation](docs/ISOLATION.md) · [Windows testing](docs/WINDOWS-TESTING.md) · [Testing](docs/TESTING.md) · [Decisions](docs/DECISIONS.md) · [Changelog](CHANGELOG.md) · [Notes for coding agents](CLAUDE.md)

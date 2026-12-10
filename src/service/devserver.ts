@@ -8,6 +8,8 @@ import { join, relative, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
+import { SETTLE_PATH } from '../integration/settle.ts';
+import { CHECK_PATH } from '../integration/check-code.ts';
 
 export interface ApprovedCommand { program: string; args: string[]; cwd: string; display: string }
 
@@ -154,6 +156,45 @@ export class DevServer {
     }
     await this.stop();
     throw new Error('Dev server did not become ready within 60 seconds');
+  }
+
+  /**
+   * Called after Studio saves project files. Waits until the dev server has finished with them
+   * and has dropped cached stylesheets, so the next preview load is built from the saved files.
+   * Never throws: if it fails, the preview may show old CSS, and the browser check reports that.
+   */
+  async settle(files: string[], since: number): Promise<void> {
+    if (this.status !== 'running' || !files.length) return;
+    try {
+      const r = await fetch(this.origin + SETTLE_PATH, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nonce: this.nonce, files, since }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const j = await r.json().catch(() => null) as { unprocessed?: string[]; busy?: boolean; error?: string } | null;
+      if (!r.ok) this.log('studio', `After saving, the dev server refused to settle (${r.status}${j?.error ? `: ${j.error}` : ''})`);
+      else if (j?.unprocessed?.length || j?.busy) this.log('studio', `After saving, the dev server had not finished in time${j.unprocessed?.length ? ` (no update seen for ${j.unprocessed.join(', ')})` : ' (requests still running)'}; cached CSS was dropped anyway`);
+    } catch (e) {
+      this.log('studio', `Could not ask the dev server to settle after saving: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * Parses new code files with the project's own Vite, without running or writing anything.
+   * Throws if the dev server is not running or cannot check them.
+   */
+  async checkCode(files: { name: string; code: string }[]): Promise<{ name: string; ok: boolean; error: string | null }[]> {
+    if (this.status !== 'running') throw new Error("Start the preview first: Studio checks new code with the site's own dev server");
+    const r = await fetch(this.origin + CHECK_PATH, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nonce: this.nonce, files }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const j = await r.json().catch(() => null) as { results?: { name: string; ok: boolean; error: string | null }[]; error?: string } | null;
+    if (!r.ok || !j?.results) throw new Error(`The dev server could not check the code${j?.error ? `: ${j.error}` : ''}`);
+    return j.results;
   }
 
   async stop(): Promise<void> {

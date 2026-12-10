@@ -1156,7 +1156,7 @@ Linux, Node v22.23.5, Playwright 1.63.0 Chromium, 1600×1000 @2x and 390×844.
 
 What the e2e test covers:
 - Starters are added once, with sandboxed, script-free thumbnails.
-- **For every control on all four starters** (59 controls), changing it changes the preview's computed style at rest, hovered, pressed or with keyboard focus. Animations are paused at 700 ms and transitions finished first, and the check is shown to be repeatable.
+- **For every control on all four starters** (60 controls: 17, 18, 16 and 9), changing it changes the preview's computed style at rest, hovered, pressed or with keyboard focus. Animations are paused at 700 ms and transitions finished first, and the check is shown to be repeatable.
 - The preview never navigates.
 - Sliders and colour pickers drive the same values as the boxes.
 - The phone preview is exactly 390 px wide inside.

@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type Locator, type Page } from 'playwright';
 import { startStudio } from '../../src/service/server.ts';
 
 const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -26,6 +26,22 @@ let browser: Browser;
 let page: Page;
 const consoleProblems: string[] = [];
 const evidence: Record<string, unknown> = {};
+
+/**
+ * Clicks an element in the preview until the inspector shows it. Right after a save or a revert the
+ * preview reloads, and a click that lands mid-reload is lost (as it would be for a person, who would
+ * click again). Seen once on Windows CI, run 5 of 5 on 50d4477.
+ */
+async function pickInPreview(target: Locator, tag: string) {
+  for (let i = 0; i < 5; i++) {
+    await target.click();
+    try {
+      await page.waitForFunction((t) => document.querySelector('.insp-head .tag')?.textContent === t, tag, { timeout: 6_000 });
+      return;
+    } catch { /* the preview was reloading: click again */ }
+  }
+  throw new Error(`The inspector never showed ${tag}`);
+}
 
 /**
  * When a style check fails, says where the CSS went stale: the sheets in the preview, the
@@ -635,8 +651,7 @@ test('library (D-034): save from the page, ask for one like it, the answer drops
   assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'page byte-for-byte as before');
 
   // A saved colour used on the selected element is an ordinary pending edit, discarded here.
-  await frame.locator('a.btn').click();
-  await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<a>');
+  await pickInPreview(frame.locator('a.btn'), '<a>');
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await lib.getByRole('button', { name: 'Colours' }).click();
   await lib.locator('.lib-card').first().getByRole('button', { name: 'Use as background' }).click();

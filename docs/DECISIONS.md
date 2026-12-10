@@ -478,9 +478,9 @@ The owner asked on 6 Dec 2026: "allow me to drop in URLs of sites to edit, that 
 | D6 | Reference URLs stored as text, never fetched by Studio | Accepted (already true in D-034) |
 | D7 | General React and Next.js project support: a separate proposal later | Accepted |
 | D8 | "Make one like this" stays agent work, clearly labelled | Accepted (already true in D-034) |
-| D9 | Merge PR #19 and close #5 to #18 as included | **Waits for review**: D9 itself says "once PR #19 is reviewed" |
+| D9 | Merge PR #19 and close #5 to #18 as included | **Accepted by the owner on 10 Dec 2026** ("Go do these for me", in reply to the list of items waiting on the owner). Merged once GitHub CI on its head was green |
 | D10 | Windows proof on the owner's computer | **Open**: needs the owner's computer (Remote Control access, or a local session) |
-| D11 | BlueOak-1.0.0 `graceful-fs` licence for the test site | **Open**: no recommendation was made, so "do it all" does not decide it |
+| D11 | BlueOak-1.0.0 `graceful-fs` licence for the test site | **Accepted by the owner on 10 Dec 2026**, in the same message. The exception stays in `scripts/licence-exceptions.json`: fixture only, indirect, permissive. Studio's own direct dependencies are unchanged |
 | D12 | Delete the public `docs/design-finds` branch | Accepted. A private backup (bundle and notes) was sent to the owner first. Deleting the branch from this session was refused by the session's permission check, so the owner deletes it on GitHub |
 
 **Stage 2a (this decision's first step).** Library format 2:

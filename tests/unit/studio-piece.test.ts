@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PieceRefused, PARAM_GROUPS, PREVIEW_CSP, checkParamValue, checkPieceCss, checkPieceHtml, checkStudioPiece, previewDocument, resolveValues, type Param } from '../../src/core/studio-piece.ts';
+import { PieceRefused, PARAM_GROUPS, PREVIEW_CSP, checkParamValue, checkPieceCss, checkPieceHtml, checkStudioPiece, previewDocument, previewMarkup, resolveValues, type Param } from '../../src/core/studio-piece.ts';
 import { STARTER_PIECES } from '../../src/core/starter-pieces.ts';
 import { Library, LibraryRefused, CATEGORIES } from '../../src/core/library.ts';
 
@@ -92,7 +92,10 @@ test('preview page: CSP first, script-free, values checked again, unknown parame
   assert.match(PREVIEW_CSP, /default-src 'none'/);
   assert.doesNotMatch(PREVIEW_CSP, /script-src/);
   assert.match(doc, /--radius: 30px;/);
-  assert.match(doc, /<base href="about:srcdoc">/, '#... links stay inside the preview');
+  assert.doesNotMatch(doc, /\shref=/, 'links in a preview cannot navigate it');
+  assert.match(doc, /<a class="ws-soft-card__link" tabindex="0">Book a place<\/a>/);
+  assert.equal(previewMarkup(`<a href='#x' class="b">x</a><a class="c" href=#y>y</a><abbr href="#z">z</abbr>`), `<a tabindex="0" class="b">x</a><a class="c" tabindex="0">y</a><abbr href="#z">z</abbr>`);
+  assert.match(STARTER_PIECES[0].html, /href="#book"/, 'the saved piece keeps its link');
   for (const p of c.params) if (p.name !== '--radius') assert.match(doc, new RegExp(`${p.name}: ${p.default.replace(/[()./]/g, '\\$&')};`));
   assert.doesNotMatch(doc, /<script/i);
   assert.throws(() => previewDocument(c, { '--radius': '30px; } body { display:none' }), PieceRefused);

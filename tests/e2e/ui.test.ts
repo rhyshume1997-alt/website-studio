@@ -860,6 +860,7 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
     const target = (await inFrame.locator('a, button').count()) ? inFrame.locator('a, button').first() : inFrame.locator('body > *').first();
     const base = await look(frame, target);
     assert.deepEqual(await look(frame, target), base, `${name}: the check is repeatable`);
+    assert.equal(frame.url(), 'about:srcdoc', `${name}: hovering, pressing and focusing never navigates the preview`);
     proof[name] = {};
     for (const p of content.params) {
       const v = other(p);

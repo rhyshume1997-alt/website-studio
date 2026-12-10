@@ -1052,3 +1052,46 @@ Linux: no stale save in about 120 measured on GitHub.
 | 5 | pass | same as 1 |
 
 **Fix (test only):** `ui.test.ts` now waits for the Diff tab's pending count after each edit, here and in two similar places (one used a fixed 500 ms wait). Studio's behaviour is unchanged. Because the test changed, the five-run series is repeated on the new candidate.
+
+## Combined candidate (Stage 1), branch `claude/integrated-candidate`, 10 Dec 2026
+
+One branch combining the stack (#12 to #18, `claude/library`) with #5, #6, #7/#8, #10, #11 and the prompt library (`ag/p2-2-variables-context`). Merge notes are in PR #19.
+
+**Fixes found by testing the combination**
+- **Readiness check (D-028) ran before the page's load event.** In dev, Astro inlines each stylesheet and then replaces it from a module script. The readiness check could pass on the inline copy, and the value check (which waits for load) then saw the replaced one. The e2e "update never arrives" test reported a mismatch where it should report "not verified". Fixed in `3a80bf4`: readiness uses the same load-event wait. No bound or check was relaxed.
+- **C3 e2e selector.** `/^Edit/` also matched the prompt library's new "Editor" button. The test now uses the exact name "Edit E". Test change only.
+- **T16 (Phase 0)** caught that the new build-info file runs git. It is now on the reviewed list, pinned to one `spawnSync`, no shell, `rev-parse` and `status` only (`3ff8283`).
+
+**Local run.** Linux, Node v22.23.5, Playwright 1.63.0 with Chromium, e2e viewport as each test sets. Commands as in CLAUDE.md.
+
+| Check | `3f3f61e` (before fixes) | `3a80bf4` | `3ff8283` |
+| --- | --- | --- | --- |
+| typecheck, licences, build:ui | pass | pass | not rerun (test and doc change only) |
+| unit | 192/192 | 194/194 | not rerun |
+| Phase 0 | 16/16 | 15/16 (T16) | 16/16 |
+| e2e | 31/34 | 34/34 | not rerun |
+| isolation | 4/4 | 4/4 | not rerun |
+| platform | 6/6 | 6/6 | not rerun |
+
+A run from a git worktree whose `node_modules` was a symlink into another checkout gave 7 extra e2e failures: Vite refused to serve files outside the project with 403. That run is not counted. It came from the setup, not from Studio.
+
+**GitHub Actions (PR #19)**
+
+| Commit | Linux typecheck/unit | Linux browser suites | Windows (reporting) |
+| --- | --- | --- | --- |
+| `3f3f61e` | pass | fail: e2e 29, 30, 34 | fail: e2e 29, 30, 32, 34 |
+| `3a80bf4` | pass | Phase 0 T16 only; e2e 34/34 | cancelled by the next push |
+| `3ff8283` | pass | PENDING | PENDING |
+
+**Walkthrough** (`test-artifacts/tour/tour2.ts`, git-ignored). Commit `3ff8283`, Linux, Chromium, 1600×1000 plus 390 px, a disposable copy of the synthetic fixture.
+- Launch code sign-in, add project, start dev server.
+- Card restyle: background and 20 px radius, review diff, approve. Verified after reload (both values).
+- SoftButton insertion: review, approve, found in the preview.
+- Design library, Markdown prompt import (inert), 390 px view, change log.
+- `astro build` of the edited copy: exit 0, 3 pages.
+- Video and 12 screenshots sent to the owner.
+
+**NOT RUN**
+- Windows desktop launch on the owner's PC: needs Remote Control cloud access for that computer, or a local session.
+- Windows desktop shortcut verified to open this checkout: same reason.
+- macOS: no machine available.

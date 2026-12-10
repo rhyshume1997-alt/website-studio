@@ -273,6 +273,11 @@ pre.code.new-file { max-height: 280px; overflow: auto; white-space: pre; margin:
 .wk-controls { display: grid; gap: 8px; max-height: 78vh; overflow: auto; padding-right: 4px; }
 .wk-group { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px 10px; margin: 0; display: grid; gap: 8px; }
 .wk-group legend { font-weight: 600; padding: 0 4px; }
+/* Fieldsets and grid items default to their content's width; let them shrink on narrow screens. */
+.wk-group, .wk-layout > *, .wk-control { min-width: 0; }
+.wk-row > * { min-width: 0; }
+.wk-variants .wk-row input { flex: 1; }
+.wk-variants .lib-list li { overflow-wrap: anywhere; }
 .wk-control { display: grid; gap: 3px; }
 .wk-control label { font-size: 0.85rem; color: var(--muted); }
 .wk-row { display: flex; gap: 6px; align-items: center; }

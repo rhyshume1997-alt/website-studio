@@ -1104,7 +1104,20 @@ Windows e2e "loop copies" and "delayed preview update", which failed on several 
 - **Cause (probable):** Phase 0 runs Studio in the test process. T2 and T14 built the site with `spawnSync`, which froze that process, Studio's server included. The next request could then land on a kept-alive connection the server was closing at that moment.
 - **Fix (test harness only, owner approved):** the build helper now uses a non-blocking `spawn` with the same arguments, environment and 180 s limit. No assertion changed, and no retry was added.
 - Local Linux, Node v22.23.5, `npm run test:phase0` twice: 16/16 both times. T2 builds exit 0 (9 files); T14 build exit 0 and fixture tests 2/2.
-- Windows repeat runs on the new head: see below as they finish.
+- Windows repeat runs on `50d4477`, GitHub `windows-latest`, Node 22.23.5, workflow run 48650845575, five attempts (unit / platform / Phase 0 / e2e / isolation):
+
+| Run | Result |
+| --- | --- |
+| 1 | pass: 194 / 6 / 16 / 33 (1 skipped) / 4 |
+| 2 | pass: 194 / 6 / 16 / 33 (1 skipped) / 4 |
+| 3 | pass: 194 / 6 / 16 / 33 (1 skipped) / 4 |
+| 4 | pass: 194 / 6 / 16 / 33 (1 skipped) / 4 |
+| 5 | **fail**: 194 / 6 / 16 / e2e 32 with 1 failure / 4 |
+
+  T15 passed in all five, so the Phase 0 fix holds there. Run 5's failure was e2e 30, the library test (D-034): right after reverting the dropped-in component, the test clicked the button in the preview and the inspector never showed it (30 s timeout). The revert makes the preview reload; a click that lands mid-reload is lost.
+- **Fix (test harness only):** that step now uses a helper that clicks again if the inspector has not shown the element within 6 s (at most 5 tries). A person would do the same. No assertion changed. Studio itself needs no change: the click is lost by the browser during the reload, before Studio sees it.
+  - Local Linux, Node v22.23.5, Playwright 1.63.0 Chromium, 1600×1000, `npm run typecheck && npm run build:ui && npm run test:e2e` on this commit: pass, e2e 34/34.
+  - GitHub Linux and Windows on this commit: recorded below when they finish.
 
 ## Library Stage 2a (D-035), branch `claude/stage2a-library`, 10 Dec 2026
 

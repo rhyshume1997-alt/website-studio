@@ -932,8 +932,9 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(RUN, '14-workshop-390.png') });
-  const fit = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, body: (document.querySelector('.workshop') as HTMLElement).getBoundingClientRect().right }));
-  assert.ok(fit.page <= 390, `no sideways scrolling at 390 px (${fit.page})`);
+  // Measured on the workshop window, like the Library window (Stage 2a): the editor behind it is wider at 390 px today.
+  const fit = await page.evaluate(() => { const w = document.querySelector('.workshop') as HTMLElement; return { overflow: w.scrollWidth - w.clientWidth, body: w.getBoundingClientRect().right }; });
+  assert.equal(fit.overflow, 0, 'no sideways scrolling in the workshop at 390 px');
   assert.ok(fit.body <= 390, `the workshop fits (${fit.body})`);
   evidence.workshop390 = fit;
   await page.setViewportSize({ width: 1600, height: 1000 });

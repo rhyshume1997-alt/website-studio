@@ -1117,7 +1117,21 @@ Windows e2e "loop copies" and "delayed preview update", which failed on several 
   T15 passed in all five, so the Phase 0 fix holds there. Run 5's failure was e2e 30, the library test (D-034): right after reverting the dropped-in component, the test clicked the button in the preview and the inspector never showed it (30 s timeout). The revert makes the preview reload; a click that lands mid-reload is lost.
 - **Fix (test harness only):** that step now uses a helper that clicks again if the inspector has not shown the element within 6 s (at most 5 tries). A person would do the same. No assertion changed. Studio itself needs no change: the click is lost by the browser during the reload, before Studio sees it.
   - Local Linux, Node v22.23.5, Playwright 1.63.0 Chromium, 1600×1000, `npm run typecheck && npm run build:ui && npm run test:e2e` on this commit: pass, e2e 34/34.
-  - GitHub Linux and Windows on this commit: recorded below when they finish.
+  - GitHub Linux on `b5ea39b`: pass.
+  - Windows repeat runs on `b5ea39b`, workflow run 48659585736, five attempts (unit / platform / Phase 0 / e2e / isolation):
+
+| Run | Result |
+| --- | --- |
+| 1 | pass: 194 / 6 / 16 / 33 (1 skipped) / 4 |
+| 2 | pass: 194 / 6 / 16 / 33 (1 skipped) / 4 |
+| 3 | pass: 194 / 6 / 16 / 33 (1 skipped) / 4 |
+| 4 | **fail**: 194 / 6 / 16 / e2e 32 with 1 failure / 4 |
+| 5 | pass: 194 / 6 / 16 / 33 (1 skipped) / 4 |
+
+  The library test (fixed above) passed all five times. Run 4's failure was a different test with the same cause: e2e 13 in `import.test.ts`, where an agent clicks the heading right after its dev server first starts. The inspector never showed `<h1>` (30 s timeout). On a first start the dev server can reload the page once while it prepares packages, and a click that lands mid-reload is lost.
+- **Fix (test harness only, this commit):** that click also tries again, up to 5 times, waiting 6 s each time. No assertion changed. Local Linux, same versions: typecheck pass, `tests/e2e/import.test.ts` 4/4.
+- **Noted:** two lost clicks in ten Windows runs, both right after the preview reloads. Other tests click and wait the same way; only the two that failed were changed. If it happens again, the better fix is in Studio: show that the preview is reloading, and hold the click until it is ready.
+- Windows repeat runs on the new head: recorded below when they finish.
 
 ## Library Stage 2a (D-035), branch `claude/stage2a-library`, 10 Dec 2026
 

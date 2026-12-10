@@ -291,8 +291,14 @@ test('an agent copies a repository not on the owner\'s list; it waits until the 
     const frame = agent.frameLocator('iframe[title="Live site preview"]');
     await frame.locator('h1').waitFor();
     const before = readFileSync(join(copy, 'src/pages/index.astro'), 'utf8');
-    await frame.locator('h1').click();
-    await agent.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<h1>');
+    // Right after a first start the dev server can reload the page once while it prepares packages, and
+    // a click that lands mid-reload is lost (seen once on Windows CI, run 4 of 5 on b5ea39b). Click again.
+    for (let i = 0; ; i++) {
+      await frame.locator('h1').click();
+      const shown = await agent.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<h1>', null, { timeout: 6_000 }).then(() => true, () => false);
+      if (shown) break;
+      if (i === 4) throw new Error('The inspector never showed <h1>');
+    }
     await agent.getByLabel('Text', { exact: true }).fill('Welcome, from an agent');
     await agent.getByLabel('Text', { exact: true }).press('Enter');
     await agent.getByRole('button', { name: 'Review diff' }).click();

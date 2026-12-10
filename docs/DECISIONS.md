@@ -525,6 +525,7 @@ The owner asked on 6 Dec 2026: "allow me to drop in URLs of sites to edit, that 
 - no scripts and an opaque origin;
 - the piece's own CSP: `default-src 'none'; style-src 'unsafe-inline'; img-src data:`.
 - Nothing can run or be fetched, even if a check above missed something.
+- The page sets `<base href="about:srcdoc">`. Without it, a srcdoc page resolves `#...` links against Studio's own address, so clicking one loaded Studio's page into the preview. The new e2e test found this.
 
 **Changed from D3, for the owner to confirm.** D3 said Studio would render thumbnails with its own Chromium. Stage 3a uses the same sandboxed, script-free iframe for thumbnails instead:
 - no extra browser process and no new dependency;

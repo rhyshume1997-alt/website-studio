@@ -92,6 +92,7 @@ test('preview page: CSP first, script-free, values checked again, unknown parame
   assert.match(PREVIEW_CSP, /default-src 'none'/);
   assert.doesNotMatch(PREVIEW_CSP, /script-src/);
   assert.match(doc, /--radius: 30px;/);
+  assert.match(doc, /<base href="about:srcdoc">/, '#... links stay inside the preview');
   for (const p of c.params) if (p.name !== '--radius') assert.match(doc, new RegExp(`${p.name}: ${p.default.replace(/[()./]/g, '\\$&')};`));
   assert.doesNotMatch(doc, /<script/i);
   assert.throws(() => previewDocument(c, { '--radius': '30px; } body { display:none' }), PieceRefused);

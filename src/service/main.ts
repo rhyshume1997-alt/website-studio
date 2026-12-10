@@ -17,12 +17,14 @@ const arg = (name: string) => { const i = args.indexOf(name); return i >= 0 ? ar
 
 const port = Number(arg('--port') ?? process.env.WS_PORT ?? 4317);
 const dataDir = resolve(arg('--data-dir') ?? process.env.WS_DATA_DIR ?? join(repoRoot, '.studio-data'));
+const libraryDirArg = arg('--library-dir') ?? process.env.WS_LIBRARY_DIR;
+const libraryDir = libraryDirArg && libraryDirArg.trim() ? libraryDirArg.trim() : undefined;
 const appWindow = args.includes('--app');
 const agents = args.includes('--agents');
 
 let studio: Awaited<ReturnType<typeof startStudio>>;
 try {
-  studio = await startStudio({ port, dataDir, uiDir: join(repoRoot, 'ui', 'dist'), testAdapters: process.env.WS_TEST_ADAPTERS === '1', agents });
+  studio = await startStudio({ port, dataDir, uiDir: join(repoRoot, 'ui', 'dist'), libraryDir, repoRoot, testAdapters: process.env.WS_TEST_ADAPTERS === '1', agents });
 } catch (e) {
   if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') {
     console.error(`Port ${port} is already in use. Website Studio may already be running: use its window, or close it first.`);
@@ -55,6 +57,7 @@ console.log(opened ? `If you close the Studio window, open this address in your 
 console.log('(The part after # is your session key. It changes every time Studio starts. Do not share it.)');
 console.log(`Data folder: ${studio.dataDir}`);
 if (studio.agentFile) console.log(`Agent access is on. Agents read their own session key from ${studio.agentFile} and can only work on copies in your StudioWork folder.`);
+console.log(`Prompt library folder: ${studio.libraryDir}`);
 console.log('Stop: press Ctrl+C here. This also stops any dev server Studio started.');
 
 let stopping = false;

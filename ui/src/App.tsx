@@ -10,10 +10,13 @@ import { AddComponent, type InsertionEntry, type InsertionReview } from './AddCo
 import { OpenLink } from './OpenLink.tsx';
 import { AgentsPanel } from './AgentsPanel.tsx';
 import { LibraryPanel } from './LibraryPanel.tsx';
+import { PromptLibraryView } from './PromptLibraryView.tsx';
 import type { Inspection, ResolvedProp, EditLevel } from '../../src/core/styles.ts';
 import type { Impact } from '../../src/core/impact.ts';
 
-interface Project { id: string; name: string; root: string; astroVersion: string; approvedCommand: string; approvedAt: string }
+import type { ProjectContextMeta, SelectionContextInput } from '../../src/core/prompt-vars.ts';
+
+interface Project { id: string; name: string; root: string; astroVersion: string; approvedCommand: string; approvedAt: string; context?: ProjectContextMeta }
 interface DevState { status: string; previewOrigin: string | null; nonce: string | null; command: string | null; exitCode: number | null }
 interface ProposalView { id: string; file: string; diff: string; linesAdded: number; linesRemoved: number; summaries: string[]; kind: 'edit' | 'revert'; revertOf: string | null; impacts: Impact[] }
 interface ChangeView { id: string; time: string; kind: string; file: string; summaries: string[]; revertOf: string | null; status: string; statusDetail: string; verification?: { ok: boolean; time: string; detail: string; outcome?: 'verified' | 'mismatch' | 'not-ready' } }
@@ -26,6 +29,7 @@ const SCOPE_TEXT: Record<string, string> = { element: 'One element', rule: 'Shar
 interface TreeItem { id: string; kind: string; tag: string; depth: number; text: string; cls: string }
 interface LogLine { time: string; stream: string; text: string }
 type Tab = 'changes' | 'log' | 'added' | 'errors' | 'dev';
+type Workspace = 'editor' | 'prompts';
 
 const PRESETS = [320, 360, 390, 430, 768, 1024, 1440, 1920];
 const SECTIONS: { title: string; props: string[] }[] = [
@@ -53,6 +57,7 @@ function toHex(rgb: string): string {
 export function App() {
   const [ready, setReady] = useState<'loading' | 'ok' | string>('loading');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  const [workspace, setWorkspace] = useState<Workspace>('editor');
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState('');
   const [adding, setAdding] = useState(false);
@@ -65,6 +70,7 @@ export function App() {
   const [showBefore, setShowBefore] = useState(false);
   const [tree, setTree] = useState<TreeItem[]>([]);
   const [selected, setSelected] = useState<Selected | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [excerpt, setExcerpt] = useState<{ file: string; startLine: number; lines: string[] } | null>(null);
   const [inspectError, setInspectError] = useState('');
@@ -104,6 +110,11 @@ export function App() {
   const modeRef = useRef(mode);
   const beforeRef = useRef(showBefore);
   const selectedPathRef = useRef<number[] | null>(null);
+  const activeProjectRef = useRef(projectId);
+  activeProjectRef.current = projectId;
+  const projectSwitchAbortRef = useRef<AbortController | null>(null);
+  const inspectSeqRef = useRef(0);
+  const inspectAbortRef = useRef<AbortController | null>(null);
   const readyCount = useRef(0);
   const logCount = useRef(0);
   const blockedCount = useRef(0);
@@ -135,34 +146,59 @@ export function App() {
   // A window left open while Studio restarts: say so plainly instead of failing every click.
   useEffect(() => onSessionLost(() => setReady(SESSION_LOST_MESSAGE)), []);
 
-  useEffect(() => {
-    if (!projectId) return;
-    setSelected(null); setInspection(null); setProposals([]); setTree([]); edits.clear(); setEditsVersion((v) => v + 1);
-    void api.get<DevState>(`/api/projects/${projectId}/dev`).then(setDev);
-    void api.get<{ pages: { route: string; file: string }[] }>(`/api/projects/${projectId}/pages`).then((r) => setPages(r.pages));
-    void refreshChanges();
-    logCount.current = 0; setLogs([]);
-  }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const refreshChanges = useCallback(async () => {
-    if (!projectId) return;
-    const r = await api.get<{ changes: ChangeView[] }>(`/api/projects/${projectId}/changes`);
-    setChanges(r.changes.slice().reverse());
-    const ins = await api.get<{ insertions: InsertionEntry[] }>(`/api/projects/${projectId}/insertions`).catch(() => ({ insertions: [] as InsertionEntry[] }));
-    setInsertions(ins.insertions.slice().reverse());
+  const refreshChanges = useCallback(async (signal?: AbortSignal) => {
+    const captured = projectId;
+    if (!captured) return;
+    try {
+      const r = await api.get<{ changes: ChangeView[] }>(`/api/projects/${captured}/changes`, { signal });
+      if (activeProjectRef.current !== captured) return;
+      setChanges(r.changes.slice().reverse());
+      const ins = await api.get<{ insertions: InsertionEntry[] }>(`/api/projects/${captured}/insertions`, { signal }).catch(() => ({ insertions: [] as InsertionEntry[] }));
+      if (activeProjectRef.current !== captured) return;
+      setInsertions(ins.insertions.slice().reverse());
+    } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') return;
+      throw e;
+    }
   }, [projectId]);
+
+  useEffect(() => {
+    projectSwitchAbortRef.current?.abort();
+    inspectAbortRef.current?.abort();
+    inspectSeqRef.current++;
+    setSelected(null); setSelectedProjectId(''); setInspection(null); setExcerpt(null); setTokenInfo(null); setProposals([]); setTree([]); setPages([]); setChanges([]); setInsertions([]);
+    setDev({ status: 'stopped', previewOrigin: null, nonce: null, command: null, exitCode: null });
+    selectedPathRef.current = null; observedRef.current = null;
+    edits.clear(); setEditsVersion((v) => v + 1);
+    logCount.current = 0; setLogs([]);
+    const captured = projectId;
+    if (!captured) return;
+    const ctrl = new AbortController();
+    projectSwitchAbortRef.current = ctrl;
+    void api.get<DevState>(`/api/projects/${captured}/dev`, { signal: ctrl.signal })
+      .then((d) => { if (activeProjectRef.current === captured) setDev(d); })
+      .catch(() => undefined);
+    void api.get<{ pages: { route: string; file: string }[] }>(`/api/projects/${captured}/pages`, { signal: ctrl.signal })
+      .then((r) => { if (activeProjectRef.current === captured) setPages(r.pages); })
+      .catch(() => undefined);
+    void refreshChanges(ctrl.signal).catch(() => undefined);
+    return () => ctrl.abort();
+  }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Dev server output, polled.
   useEffect(() => {
-    if (!projectId) return;
+    const captured = projectId;
+    if (!captured) return;
     const t = setInterval(async () => {
       try {
-        const r = await api.get<{ total: number; logs: LogLine[] }>(`/api/projects/${projectId}/dev/logs?after=${logCount.current}`);
+        const r = await api.get<{ total: number; logs: LogLine[] }>(`/api/projects/${captured}/dev/logs?after=${logCount.current}`);
+        if (activeProjectRef.current !== captured) return;
         if (r.total < logCount.current) { logCount.current = 0; setLogs([]); return; }
         if (r.logs.length) { logCount.current = r.total; setLogs((l) => [...l, ...r.logs].slice(-1000)); }
         // Outside requests the preview's browser refused (reported by the browser, including ones
         // made while the page was still loading).
-        const b = await api.get<{ blocked: { time: string; url: string; directive: string }[] }>(`/api/projects/${projectId}/blocked-requests`);
+        const b = await api.get<{ blocked: { time: string; url: string; directive: string }[] }>(`/api/projects/${captured}/blocked-requests`);
+        if (activeProjectRef.current !== captured) return;
         for (const x of b.blocked.slice(blockedCount.current)) {
           const text = `Blocked outside request (${x.directive}): ${x.url || '(inline)'}`;
           setErrors((e) => (e.some((y) => y.text === text) ? e : [...e.slice(-199), { time: new Date(x.time).toLocaleTimeString(), text, kind: 'blocked' }]));
@@ -181,8 +217,13 @@ export function App() {
   }, [edits]);
 
   const inspectSelection = useCallback(async (s: Selected) => {
+    inspectAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    inspectAbortRef.current = ctrl;
+    const seq = ++inspectSeqRef.current;
+    const captured = projectId;
     setInspectError(''); setTokenInfo(null);
-    if (!s.id || !projectId) { setInspection(null); setExcerpt(null); observedRef.current = null; return; }
+    if (!s.id || !captured) { setInspection(null); setExcerpt(null); observedRef.current = null; return; }
     try {
       // Ask the real browser which rules it applies to this exact copy, so the service can confirm
       // its source-side answer (and tell which copy of a loop was selected).
@@ -191,45 +232,61 @@ export function App() {
       // Islands and component usages have no tagged element of their own, so there is nothing to match.
       for (let attempt = 0; s.kind === 'element' && attempt < 4 && !observed; attempt++) {
         if (attempt) await sleep(500);
+        if (seq !== inspectSeqRef.current || activeProjectRef.current !== captured) return;
         observed = await clientRef.current?.matchRules(s.id, s.domPath, 3000).catch(() => null) ?? null;
       }
+      if (seq !== inspectSeqRef.current || activeProjectRef.current !== captured) return;
       observedRef.current = observed;
       setUnconfirmed(s.kind === 'element' && !observed);
-      const r = await api.post<{ inspection: Inspection; excerpt: { file: string; startLine: number; lines: string[] } }>(`/api/projects/${projectId}/inspect`, { id: s.id, ...(observed ? { observed } : {}) });
+      const r = await api.post<{ inspection: Inspection; excerpt: { file: string; startLine: number; lines: string[] } }>(
+        `/api/projects/${captured}/inspect`,
+        { id: s.id, ...(observed ? { observed } : {}) },
+        { signal: ctrl.signal },
+      );
+      if (seq !== inspectSeqRef.current || activeProjectRef.current !== captured) return;
       setInspection(r.inspection); setExcerpt(r.excerpt);
-    } catch (e) { setInspection(null); setExcerpt(null); setInspectError((e as Error).message); }
+    } catch (e) {
+      if ((e instanceof Error && e.name === 'AbortError') || seq !== inspectSeqRef.current || activeProjectRef.current !== captured) return;
+      setInspection(null); setExcerpt(null); setInspectError((e as Error).message);
+    }
   }, [projectId]);
 
   useEffect(() => {
     const iframe = iframeRef.current;
     clientRef.current?.dispose();
     clientRef.current = null;
-    if (!iframe || dev.status !== 'running' || !dev.previewOrigin || !dev.nonce) return;
+    const boundProject = projectId;
+    if (!iframe || !boundProject || dev.status !== 'running' || !dev.previewOrigin || !dev.nonce) return;
     const c = new PreviewClient(iframe, dev.previewOrigin, dev.nonce);
     clientRef.current = c;
     c.onReady = async () => {
+      if (activeProjectRef.current !== boundProject) return;
       readyCount.current++;
       setReadyTick((t) => t + 1);
       c.setMode(modeRef.current);
       await pushOverrides();
-      c.tree().then(setTree).catch(() => setTree([]));
+      c.tree().then((t) => { if (activeProjectRef.current === boundProject) setTree(t); }).catch(() => { if (activeProjectRef.current === boundProject) setTree([]); });
       // Re-find the selected element after a reload (its ID changes when its file changes).
       if (selectedPathRef.current) {
         const item = await c.find(selectedPathRef.current).catch(() => null);
-        if (item) { setSelected(item); void inspectSelection(item); } else { setSelected(null); setInspection(null); }
+        if (activeProjectRef.current !== boundProject) return;
+        if (item) { setSelected(item); setSelectedProjectId(boundProject); void inspectSelection(item); } else { setSelected(null); setSelectedProjectId(''); setInspection(null); }
       }
     };
-    c.onResized = (r) => resizedRef.current(r);
-    c.onSelected = (s) => { selectedPathRef.current = s.domPath; setSelected(s); setMedia(null); setLevelChoice({}); void inspectSelection(s); };
-    c.onBrowserError = (e) => setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `${e.message}${e.source ? ` (${e.source}${e.line ? `:${e.line}` : ''})` : ''}`, kind: 'browser' }]);
-    c.onBlockedRequest = (b) => { const text = `Blocked outside request (${b.directive}): ${b.url || '(inline)'}`; setErrors((x) => (x.some((y) => y.text === text) ? x : [...x.slice(-199), { time: new Date().toLocaleTimeString(), text, kind: 'blocked' }])); };
+    c.onResized = (r) => { if (activeProjectRef.current === boundProject) resizedRef.current(r); };
+    c.onSelected = (s) => {
+      if (activeProjectRef.current !== boundProject) return;
+      selectedPathRef.current = s.domPath; setSelected(s); setSelectedProjectId(boundProject); setMedia(null); setLevelChoice({}); void inspectSelection(s);
+    };
+    c.onBrowserError = (e) => { if (activeProjectRef.current === boundProject) setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `${e.message}${e.source ? ` (${e.source}${e.line ? `:${e.line}` : ''})` : ''}`, kind: 'browser' }]); };
+    c.onBlockedRequest = (b) => { if (activeProjectRef.current === boundProject) { const text = `Blocked outside request (${b.directive}): ${b.url || '(inline)'}`; setErrors((x) => (x.some((y) => y.text === text) ? x : [...x.slice(-199), { time: new Date().toLocaleTimeString(), text, kind: 'blocked' }])); } };
     c.onRejected = (reason, detail) => {
       setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `Ignored a message: ${reason}`, kind: 'security' }]);
       void api.post('/api/security-event', { event: 'preview-message-rejected', detail: `${reason}: ${detail}` }).catch(() => undefined);
     };
     iframe.src = dev.previewOrigin + route;
     return () => c.dispose();
-  }, [dev.status, dev.previewOrigin, dev.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectId, dev.status, dev.previewOrigin, dev.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const waitReady = async (after: number, timeout: number) => {
     const start = Date.now();
@@ -303,14 +360,14 @@ export function App() {
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
-      if (isTyping(ev.target)) return;
+      if (workspace !== 'editor' || isTyping(ev.target)) return;
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); void (ev.shiftKey ? redo() : undo()); return; }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'y') { ev.preventDefault(); void redo(); return; }
       if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.toLowerCase() === 'e') setMode((m) => (m === 'edit' ? 'browse' : 'edit'));
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, [undo, redo]);
+  }, [workspace, undo, redo]);
 
   // ---------------------------------------------------------------- review, approve, verify
   const review = async () => {
@@ -548,11 +605,16 @@ export function App() {
   const presetWidth = PRESETS.includes(width);
   const editableStyles = inspection && !inspection.island;
   return (
-    <div className="app">
+    <div className={workspace === 'prompts' ? 'app app-prompts' : 'app'}>
       <header className="top">
         <strong className="brand">Website Studio</strong>
+        <div className="seg" role="group" aria-label="Workspace">
+          <button type="button" aria-pressed={workspace === 'editor'} onClick={() => setWorkspace('editor')}>Editor</button>
+          <button type="button" aria-pressed={workspace === 'prompts'} onClick={() => setWorkspace('prompts')}>Prompts</button>
+        </div>
         <label className="field-inline">Project
           <select value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="Project">
+            {projects.length === 0 && <option value="">No project</option>}
             {projects.map((p) => <option key={p.id} value={p.id}>{projectLabel(p, projects)}</option>)}
           </select>
         </label>
@@ -629,12 +691,15 @@ export function App() {
             {inspection && <p className="reason">{inspection.labelReason}</p>}
             {inspectError && <p className="error-text">{inspectError}</p>}
             {inspection && !inspection.island && unconfirmed && <p className="error-text">The preview did not confirm which styles apply to this element (it may have been reloading), so style edits are not offered. Select the element again.</p>}
-            {(!inspection || inspection.label === 'shared' || inspection.label === 'read only' || inspection.label === 'needs agent') && (
-              <button type="button" onClick={() => setHandoff({ open: true, request: '', markdown: '', busy: false })}>Copy handoff for an agent</button>
-            )}
-            {selected.id && inspection && dev.status === 'running' && (
-              <button type="button" onClick={() => setAddComp({ target: { id: selected.id!, label: `<${selected.kind === 'component' ? inspection.tag : selected.tag}>` }, initial: null })}>Add a component here</button>
-            )}
+            <div className="row-actions">
+              {(!inspection || inspection.label === 'shared' || inspection.label === 'read only' || inspection.label === 'needs agent') && (
+                <button type="button" onClick={() => setHandoff({ open: true, request: '', markdown: '', busy: false })}>Copy handoff for an agent</button>
+              )}
+              {selected.id && inspection && dev.status === 'running' && (
+                <button type="button" onClick={() => setAddComp({ target: { id: selected.id!, label: `<${selected.kind === 'component' ? inspection.tag : selected.tag}>` }, initial: null })}>Add a component here</button>
+              )}
+              <button type="button" onClick={() => setWorkspace('prompts')} title="Fill a prompt using this selected element and source excerpt">Use with prompt</button>
+            </div>
 
             {inspection && (
               <section className="group">
@@ -840,7 +905,34 @@ export function App() {
         </div>
       </section>
 
-      {adding && <AddProject agent={agentFolder !== null} onClose={() => setAdding(false)} onAdded={async (p) => { await loadProjects(); setProjectId(p.id); setAdding(false); }} canClose={projects.length > 0} />}
+      {workspace === 'prompts' && (
+        <PromptLibraryView
+          projectId={projectId}
+          projectName={project?.name ?? null}
+          projectContext={project?.context ?? null}
+          selectionContext={projectId ? ({
+            projectId,
+            id: selectedProjectId === projectId ? (selected?.id ?? null) : null,
+            route: selectedProjectId === projectId ? route : '/',
+            viewport: { width, height: iframeRef.current?.clientHeight || 900 },
+            domSummary: selectedProjectId === projectId && selected
+              ? { tag: selected.tag, text: selected.text, count: selected.count }
+              : null,
+          } satisfies SelectionContextInput) : null}
+          onProjectUpdated={loadProjects}
+          onNotice={setNotice}
+        />
+      )}
+
+      {adding && (
+        <AddProject
+          agent={agentFolder !== null}
+          onClose={() => setAdding(false)}
+          onAdded={async (p) => { await loadProjects(); setProjectId(p.id); setAdding(false); }}
+          onOpenPrompts={() => { setAdding(false); setWorkspace('prompts'); }}
+          canClose={projects.length > 0}
+        />
+      )}
       {agentsPanel && <AgentsPanel onClose={() => setAgentsPanel(false)} />}
 
       {libraryOpen && <LibraryPanel selection={selected?.id ? { label: `<${selected.tag}>`, computed: selected.computed, text: selected.text } : null} canUseCode={!!libraryTarget} onClose={() => setLibraryOpen(false)} onUseStyles={useLibraryStyles} onUseCode={(code, source) => { if (!libraryTarget) return; setLibraryOpen(false); setAddComp({ target: libraryTarget, initial: null, prefill: { code, source, licence: 'Original (yours)' } }); }} />}
@@ -892,7 +984,7 @@ function TextEditor({ initial, onCommit }: { initial: string; onCommit: (v: stri
   return <textarea className="value" rows={2} value={v} aria-label="Text" onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); } if (e.key === 'Escape') setV(initial); }} />;
 }
 
-function AddProject({ onClose, onAdded, canClose, agent }: { onClose: () => void; onAdded: (p: Project) => void; canClose: boolean; agent: boolean }) {
+function AddProject({ onClose, onAdded, onOpenPrompts, canClose, agent }: { onClose: () => void; onAdded: (p: Project) => void; onOpenPrompts: () => void; canClose: boolean; agent: boolean }) {
   const [path, setPath] = useState('');
   const [check, setCheck] = useState<null | { ok: boolean; root: string; reason?: string; name?: string; astroVersion?: string; proposedCommand?: string; notes?: string[]; safety?: { findings: { severity: string; kind: string; file: string; line: number | null; detail: string }[]; blocking: number; warnings: number; scannedFiles: number; warningsHash: string; limits: string } }>(null);
   const [ack, setAck] = useState(false);
@@ -924,6 +1016,7 @@ function AddProject({ onClose, onAdded, canClose, agent }: { onClose: () => void
         </>}
         <div className="row-actions">
           {mode === 'folder' && <button type="button" className="primary" onClick={() => void inspectFolder()} disabled={!path.trim()}>Check folder</button>}
+          {!canClose && mode === 'folder' && <button type="button" onClick={onOpenPrompts}>Open Prompt Library</button>}
           {canClose && <button type="button" onClick={onClose}>Cancel</button>}
         </div>
         {error && <p className="error-text" role="alert">{error}</p>}

@@ -50,6 +50,40 @@
 - **README:** the Windows steps now check out `main` instead of an old branch. There is a new "Desktop app" section.
 - **Tests:** `tests/unit/desktop.test.ts` (unit) and `tests/e2e/launch.test.ts`, now part of `npm run test:e2e`.
 
+## Phase 2 (in progress, not released)
+
+### P2-2 Prompt variables and context (branch `ag/p2-2-variables-context`, Checkpoint A)
+
+- **Variable engine & context extractor (`src/core/prompt-vars.ts`):**
+  - strict single-pass `{{UPPER_SNAKE_CASE}}` syntax with `{{!NAME}}` literal escaping; preserves code braces, `${...}`, `{{lowercase}}`, `{{ spaced }}` and prototype probes verbatim (no `eval`, no template engine, no recursive expansion);
+  - active-project context extraction: `CLIENT_NAME`, `FRAMEWORK`, `BUSINESS_TYPE`, `WEBSITE_URL`, `REPOSITORY`, CSS `:root` colour tokens (`BRAND_COLOURS`), typography tokens and `@font-face` rules (`FONT_SYSTEM`), bounded `APPROVED_REQUIREMENTS` excerpt, and `TEST_RESULTS`;
+  - selected-element context extraction (re-derived from disk, bound to `projectId` and refusing cross-project selection payloads): `SELECTED_ELEMENT`, bounded `SOURCE_CODE` excerpt, `VIEWPORT` and local `SCREENSHOT_REFERENCE`;
+  - secret refusal on variable values (`400 secret_refused`, reusing safety-scan patterns, never repeating the matched value);
+  - explicit review gate with **required `expectedOutgoingHash`** enforced in both UI and service (`POST /api/prompts/:id/copy-record`), recomputing and verifying the exact outgoing prompt on the server before returning it;
+  - metadata-only context manifests recorded in `library/manifests.jsonl` (never bodies or filled values), strictly filtered by active project on `GET /api/prompts/:id/manifests` so global prompts never leak another project's context metadata;
+  - per-revision frozen variable definitions used when filling approved revisions;
+  - switching projects immediately aborts in-flight fill, manifest, inspect, detail and search requests and clears selection, excerpts, manual values and review acknowledgements.
+- **Interface (`ui/src/PromptFillPane.tsx`, `ui/src/App.tsx`):**
+  - **Use & fill** tab in the Prompt Library, **Use with prompt** shortcut in the Editor inspector, project context settings modal, live exact outgoing prompt preview, per-excerpt review cards, scoped copy manifest history, and honest clipboard feedback distinguishing a recorded manifest from confirmed clipboard copy (with a manual copy box and **Select all text** fallback when clipboard access is unavailable).
+- **Tests:** `tests/unit/prompt-vars.test.ts` (L3, L4, L16, L18, L19 + Priority 3/4/5) and P2-2 real-browser E2E in `tests/e2e/prompts.test.ts` (L3, L4, L17, L18, delayed async races, clipboard failure & success).
+
+### P2-1 Prompt library (branch `ag/p2-1-prompt-library`)
+
+- **Plain-file prompt library (`src/core/prompt-library.ts`, `src/core/paths.ts`):**
+  - private OS user application data folder by default outside this repository (`%LOCALAPPDATA%\WebsiteStudio\library`, `~/Library/Application Support/WebsiteStudio/library`, `$XDG_DATA_HOME/website-studio/library`), configurable via `--library-dir`, `WS_LIBRARY_DIR` or UI, with identical canonical bidirectional overlap + symlink + Windows case-insensitive validation across startup, env, settings, UI changes and subsequent project approvals;
+  - versioned metadata (`formatVersion: 3`, deterministic migration from `v1` and `v2`, future versions refused);
+  - in-memory search index rebuilt from files on startup (no database);
+  - full prompt metadata (§17), categories, tags, favourites, duplication, Markdown round-trip export/import (`studio-prompt` JSON header requiring verified `sha256`, and plain Markdown) and project-scoped collection export with scope preview;
+  - immutable, hash-locked approved revisions freezing both body SHA-256 and per-revision variable definitions (editing either creates a new draft revision; direct overwrite refused; all approved revisions verified on load and before mutations; orphan files cleaned up on partial write failure);
+  - per-prompt file locking and required `expectedHash` (plus optional `expectedRevisionHash`) on all mutations;
+  - service-enforced project scope on every list, read, write, compare and export endpoint, plus explicit confirmation and reviewed body hash required to convert or duplicate a project prompt into Global scope;
+  - metadata-only audit log (`library/log.jsonl`) — never records prompt bodies or filled values;
+  - full-library backup clearly distinguished from project-scoped export with explicit multi-project privacy warning and strict library schema allowlist; safe staged restoration defaulting to `empty-only`, recognising identical entries without rewriting, never silently overwriting approved revisions, and rolling back cleanly on interruption.
+- **Interface (`ui/src/PromptLibraryView.tsx`):**
+  - **Editor** / **Prompts** workspace switcher in the header, standalone usability without a project, light and dark modes, revision comparison diff view, import/export, project→global confirmation, and full-library backup/restore modals with async request cancellation on project switch.
+- **Tests:** `tests/unit/prompt-library.test.ts` (L1, L2, L5, L13, L16, L19, L20, L21, L22), `tests/unit/library-safety.test.ts` (Priorities 1, 2, 3, 5) and `tests/e2e/prompts.test.ts` (real-browser E2E, added to `npm run test:e2e`).
+- **Docs:** added `docs/PROMPTS.md` (including remaining storage limitations); updated `docs/ARCHITECTURE.md` and `docs/SECURITY.md`.
+
 ## 0.4.0 (30 Nov 2026), final merge conditions, not released
 
 - **Tidy CSS:**

@@ -14,7 +14,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test --test-timeout=300000 --test-concurrency=1 tests/unit/*.test.ts",
     "test:phase0": "node --test --test-timeout=300000 --test-concurrency=1 tests/phase0/phase0.test.ts",
-    "test:e2e": "node --test --test-timeout=300000 --test-concurrency=1 tests/e2e/ui.test.ts tests/e2e/confirm.test.ts tests/e2e/import.test.ts tests/e2e/launch.test.ts tests/e2e/verify.test.ts",
+    "test:e2e": "node --test --test-timeout=300000 --test-concurrency=1 tests/e2e/ui.test.ts tests/e2e/confirm.test.ts tests/e2e/import.test.ts tests/e2e/launch.test.ts tests/e2e/verify.test.ts tests/e2e/prompts.test.ts",
     "licences": "node scripts/check-licences.ts",
     "test:isolation": "node --test --test-timeout=300000 --test-concurrency=1 tests/isolation/isolation.test.ts",
     "test:platform": "node --test --test-timeout=300000 --test-concurrency=1 tests/platform/platform.test.ts",

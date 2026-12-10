@@ -66,6 +66,27 @@ const REMOTE_PACKAGES: [RegExp, string][] = [
 ];
 const DATA_FILES = /\.(csv|tsv|xlsx?|ods|sqlite3?|db|sql|mbox|eml|vcf|bak|dump)$/i;
 
+export interface SecretMatch { kind: string; detail: string }
+
+const VALUE_SECRET_PATTERNS: [RegExp, string, string][] = [
+  ...SECRET_PATTERNS.map(([re, what]): [RegExp, string, string] => [re, 'secret', what]),
+  [/\b(secret|api[_-]?key|access[_-]?token|password|client[_-]?secret)\s*[:=]\s*["']?[^\s"']{12,}["']?/i, 'possible-secret', 'Looks like a hard-coded secret or credential'],
+  [/\bBearer\s+[A-Za-z0-9._-]{24,}\b/, 'bearer-token', 'Bearer token'],
+];
+
+/**
+ * Checks a single text value (such as a prompt variable value or default) against Studio's
+ * secret patterns. Never returns or repeats the matched value itself.
+ * Note: pattern-based detection is an extra protection, not a guarantee.
+ */
+export function scanTextForSecrets(text: string): SecretMatch[] {
+  const matches: SecretMatch[] = [];
+  for (const [re, kind, detail] of VALUE_SECRET_PATTERNS) {
+    if (re.test(text)) matches.push({ kind, detail });
+  }
+  return matches;
+}
+
 /**
  * Findings are shown on screen and kept in logs, so they never repeat a value that could be secret
  * or identifying: quoted values become [redacted], and outside URLs keep only their host

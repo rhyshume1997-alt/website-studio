@@ -67,12 +67,19 @@ export async function signIn(): Promise<string | null> {
 const sessionLost = new Set<() => void>();
 export function onSessionLost(cb: () => void): () => void { sessionLost.add(cb); return () => { sessionLost.delete(cb); }; }
 
-async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, opts?: { signal?: AbortSignal }): Promise<T> {
   if (!token) throw new ApiError(401, 'no_token', 'No session key. Open the address printed when Studio started.');
   if (method === 'POST' && !csrf) await session();
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (method === 'POST') { headers['Content-Type'] = 'application/json'; headers['X-WS-CSRF'] = csrf!; }
-  const res = await fetch(path, { method, headers, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined, credentials: 'omit', cache: 'no-store' });
+  const res = await fetch(path, {
+    method,
+    headers,
+    body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+    credentials: 'omit',
+    cache: 'no-store',
+    signal: opts?.signal,
+  });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401) for (const cb of sessionLost) cb();
   if (!res.ok) throw new ApiError(res.status, data.code ?? 'error', data.error ?? `Request failed (${res.status})`);
@@ -86,6 +93,6 @@ export async function session(): Promise<{ csrf: string; version: string; node: 
 }
 
 export const api = {
-  get: <T>(path: string) => call<T>('GET', path),
-  post: <T>(path: string, body?: unknown) => call<T>('POST', path, body),
+  get: <T>(path: string, opts?: { signal?: AbortSignal }) => call<T>('GET', path, undefined, opts),
+  post: <T>(path: string, body?: unknown, opts?: { signal?: AbortSignal }) => call<T>('POST', path, body, opts),
 };

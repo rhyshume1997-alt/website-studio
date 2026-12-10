@@ -262,3 +262,34 @@ pre.code.new-file { max-height: 280px; overflow: auto; white-space: pre; margin:
 
 /* Which copy of Studio is running (folder, branch, commit) */
 .build-tag { font-size: 11px; color: var(--muted); font-family: var(--mono, ui-monospace, monospace); }
+
+/* Studio pieces and the visual workshop (Stage 3a, D-036). Previews are sandboxed iframes. */
+.piece-frame { display: block; width: 100%; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+.lib-preview.lib-piece { padding: 0; }
+.lib-preview.lib-piece .piece-frame { border: 0; pointer-events: none; }
+.modal-body.workshop { width: min(1400px, 98vw); max-height: 94vh; overflow: auto; }
+.wk-layout { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 14px; align-items: start; }
+.wk-controls { display: grid; gap: 8px; max-height: 78vh; overflow: auto; padding-right: 4px; }
+.wk-group { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px 10px; margin: 0; display: grid; gap: 8px; }
+.wk-group legend { font-weight: 600; padding: 0 4px; }
+.wk-control { display: grid; gap: 3px; }
+.wk-control label { font-size: 0.85rem; color: var(--muted); }
+.wk-row { display: flex; gap: 6px; align-items: center; }
+.wk-row input[type="range"] { flex: 1; min-width: 0; }
+.wk-row input[type="color"] { width: 40px; height: 30px; padding: 0; border: 1px solid var(--line); background: none; }
+.wk-value { font-family: ui-monospace, monospace; font-size: 0.85rem; min-width: 0; flex: 1; }
+.wk-row .wk-value { flex: 0 1 140px; }
+.wk-value[aria-invalid="true"] { border-color: var(--err); }
+.wk-error { color: var(--err); font-size: 0.8rem; margin: 0; }
+.wk-previews { display: grid; gap: 12px; min-width: 0; }
+.wk-pair { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+.wk-pair figure { margin: 0; flex: 1 1 360px; min-width: 0; display: grid; gap: 4px; }
+.wk-pair figure.wk-phone { flex: 0 0 auto; max-width: 100%; }
+.wk-pair figcaption { font-size: 0.8rem; color: var(--muted); }
+.wk-variants h3 { margin: 0 0 4px; font-size: 1rem; }
+@media (max-width: 760px) {
+  .wk-layout { grid-template-columns: 1fr; }
+  .wk-controls { max-height: none; }
+  /* The phone preview stays exactly 390 px wide; on a narrower screen it scrolls inside its own box. */
+  .wk-pair figure.wk-phone { overflow-x: auto; }
+}

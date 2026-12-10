@@ -903,6 +903,8 @@ export async function startStudio(opts: StudioOptions) {
   route('GET', '/api/library/pieces/:pid/versions/:n', ({ params }) => ({ content: library.version(params[0], versionNo(params[1])) }));
   route('POST', '/api/library/pieces', ({ body }) => ({ piece: library.add({ name: body.name, kind: body.kind, content: body.content, madeFrom: body.madeFrom, note: body.note, category: body.category, tags: body.tags, licence: body.licence }, 'owner') }));
   route('POST', '/api/library/pieces/:pid/versions', ({ params, body }) => ({ piece: library.addVersion(params[0], body.content, 'owner', body.note) }));
+  // Studio's own starter pieces (Stage 3a, D-036): adds the ones not in the library yet. Owner only.
+  route('POST', '/api/library/starters', () => ({ added: library.addStarters().map((p) => p.name) }));
   // Variants (Stage 2a, D-035): owner only, stored as checked plain values; nothing applies them yet.
   route('POST', '/api/library/pieces/:pid/variants', ({ params, body }) => ({ piece: library.addVariant(params[0], { name: body.name, version: body.version, values: body.values }) }));
   route('POST', '/api/library/pieces/:pid/variants/:vid/remove', ({ params }) => ({ piece: library.removeVariant(params[0], params[1]) }));

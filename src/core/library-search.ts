@@ -10,7 +10,7 @@ export const CATEGORIES = [
 ] as const;
 export type Category = (typeof CATEGORIES)[number]['id'];
 /** Where a piece goes when nobody chose a category. */
-export function defaultCategory(kind: 'colour' | 'font' | 'header' | 'component' | 'animation' | 'shader'): Category | null {
+export function defaultCategory(kind: 'colour' | 'font' | 'header' | 'component' | 'animation' | 'shader' | 'piece'): Category | null {
   return kind === 'font' || kind === 'header' ? 'typography' : kind === 'animation' ? 'animations' : kind === 'shader' ? 'shaders' : null;
 }
 

@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, session, signIn, ApiError, onSessionLost, SESSION_LOST_MESSAGE } from './api.ts';
 import { projectLabel } from './project-label.ts';
-import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules, type Resized } from './preview-client.ts';
+import { PreviewClient, type Selected, type VerifyCheck, type VerifyResult, type ObservedRules, type Resized, type ReadyCheck } from './preview-client.ts';
 import { EditSession, type TempEdit } from './edit-session.ts';
 import { AddComponent, type InsertionEntry, type InsertionReview } from './AddComponent.tsx';
 import { OpenLink } from './OpenLink.tsx';
@@ -16,7 +16,10 @@ import type { Impact } from '../../src/core/impact.ts';
 interface Project { id: string; name: string; root: string; astroVersion: string; approvedCommand: string; approvedAt: string }
 interface DevState { status: string; previewOrigin: string | null; nonce: string | null; command: string | null; exitCode: number | null }
 interface ProposalView { id: string; file: string; diff: string; linesAdded: number; linesRemoved: number; summaries: string[]; kind: 'edit' | 'revert'; revertOf: string | null; impacts: Impact[] }
-interface ChangeView { id: string; time: string; kind: string; file: string; summaries: string[]; revertOf: string | null; status: string; statusDetail: string; verification?: { ok: boolean; time: string; detail: string } }
+interface ChangeView { id: string; time: string; kind: string; file: string; summaries: string[]; revertOf: string | null; status: string; statusDetail: string; verification?: { ok: boolean; time: string; detail: string; outcome?: 'verified' | 'mismatch' | 'not-ready' } }
+interface Readiness { file: string; hash8: string | null; css: { file: string; styleIndex: number | null; selector: string; media: string | null; prop: string; value: string }[] }
+/** How long Studio waits for the preview to show a saved change before reporting it as not verified (D-028). */
+const READY_TIMEOUT_MS = 15_000;
 const SAVED = (c: ChangeView) => c.status === 'saved' || c.status === 'saved-recovered';
 const STATUS_TEXT: Record<string, string> = { saved: 'saved', 'saved-recovered': 'saved (recovered)', 'not-saved': 'not saved', unknown: 'unknown', 'in-progress': 'saving...' };
 const SCOPE_TEXT: Record<string, string> = { element: 'One element', rule: 'Shared CSS rule', token: 'Global design token' };
@@ -347,11 +350,13 @@ export function App() {
     if (!project || !proposals.length) return;
     const appliedEdits = proposals.some((p) => p.kind === 'edit') ? edits.effective() : [];
     const applied: ChangeView[] = [];
+    const readiness: Readiness[] = [];
     setBusy('Writing approved changes...');
     try {
       for (const p of proposals) {
-        const r = await api.post<{ change: ChangeView }>(`/api/projects/${project.id}/proposals/${p.id}/apply`);
+        const r = await api.post<{ change: ChangeView; readiness: Readiness }>(`/api/projects/${project.id}/proposals/${p.id}/apply`);
         applied.push(r.change);
+        if (r.readiness) readiness.push(r.readiness);
       }
     } catch (e) {
       const stale = e instanceof ApiError && e.code === 'stale_write';
@@ -362,23 +367,64 @@ export function App() {
     // The edits are in the source now; drop the temporary overrides so the check measures the files.
     if (appliedEdits.length) { edits.clear(); setEditsVersion((v) => v + 1); }
     setProposals([]);
-    setBusy('Saved. Reloading the preview to check the result...');
+    // Saving and checking are separate steps (D-028). First wait for evidence that the preview
+    // shows what was saved; only then compare rendered values, once.
+    setBusy('Saved to source. Waiting for the preview to show the saved files...');
+    const ready = await waitForPreview(readiness);
     let results: VerifyResult[] = [];
-    let ok = appliedEdits.length === 0;
-    for (let attempt = 1; attempt <= 3 && appliedEdits.length; attempt++) {
-      await sleep(700);
-      await reloadPreview();
+    let outcome: 'verified' | 'mismatch' | 'not-ready' = 'verified';
+    if (!ready.ok) outcome = 'not-ready';
+    else if (appliedEdits.length) {
       results = await clientRef.current!.verify(await checksFor(appliedEdits)).catch(() => []);
-      ok = results.length > 0 && results.every((r) => r.ok);
-      if (ok) break;
+      outcome = results.length > 0 && results.every((r) => r.ok) ? 'verified' : 'mismatch';
     }
-    if (!appliedEdits.length) await reloadPreview();
     setVerify(results);
-    const detail = results.map((r) => `${r.ok ? 'OK' : 'MISMATCH'} ${JSON.stringify(r.check)} actual=${JSON.stringify(r.actual)} expected=${JSON.stringify(r.expected)}`).join('\n') || 'revert: reloaded';
-    for (const c of applied) await api.post(`/api/projects/${project.id}/changes/${c.id}/verification`, { ok: appliedEdits.length ? ok : true, detail }).catch(() => undefined);
+    const detail = outcome === 'not-ready'
+      ? `NOT VERIFIED: the preview did not show the saved change within ${READY_TIMEOUT_MS / 1000} s (${ready.detail}). The file is saved; reload the preview later to check.`
+      : `${ready.detail}\n${results.map((r) => `${r.ok ? 'OK' : 'MISMATCH'} ${JSON.stringify(r.check)} actual=${JSON.stringify(r.actual)} expected=${JSON.stringify(r.expected)}`).join('\n') || 'revert: preview shows the restored files'}`;
+    for (const c of applied) await api.post(`/api/projects/${project.id}/changes/${c.id}/verification`, { ok: outcome === 'verified', outcome, detail }).catch(() => undefined);
     await refreshChanges();
     setBusy('');
-    setNotice(ok ? { kind: 'ok', text: appliedEdits.length ? 'Saved to source and verified in the browser after reload.' : 'Revert saved.' } : { kind: 'error', text: 'Saved, but the browser did not show the expected value after reload. See the check results.' });
+    setNotice(outcome === 'verified'
+      ? { kind: 'ok', text: appliedEdits.length ? 'Saved to source and verified in the browser after reload.' : 'Revert saved; the preview shows the restored files.' }
+      : outcome === 'mismatch'
+        ? { kind: 'error', text: 'Saved to source, but the browser shows a different value from the one saved. See the check results.' }
+        : { kind: 'error', text: `Saved to source, but not verified: the preview did not show the saved change within ${READY_TIMEOUT_MS / 1000} seconds. Nothing was rolled back. Reload the preview later to check.` });
+  };
+
+  /**
+   * Waits, up to READY_TIMEOUT_MS, for evidence that the preview shows the saved files: each saved
+   * CSS declaration is in the loaded stylesheet, and elements from a saved .astro file carry its new
+   * content hash. If a reload still shows the previous version, Studio asks the dev server to drop
+   * its cached modules for exactly those files (a known dev-server state, D-028), then reloads.
+   * Read-only towards the source: nothing is written while waiting.
+   */
+  const waitForPreview = async (readiness: Readiness[]): Promise<{ ok: boolean; detail: string }> => {
+    const c = clientRef.current;
+    if (!c || !project) return { ok: false, detail: 'the preview is not connected' };
+    const root = project.root.replace(/\\/g, '/').replace(/\/$/, '');
+    const checks: ReadyCheck[] = [];
+    for (const r of readiness) {
+      for (const op of r.css) checks.push({ kind: 'css', fileAbs: `${root}/${op.file}`, styleIndex: op.styleIndex, selector: op.selector, media: op.media, prop: op.prop, value: op.value });
+      if (r.hash8 && !r.css.length) checks.push({ kind: 'markup', fileRel: r.file, hash8: r.hash8 });
+    }
+    const start = Date.now();
+    const files = [...new Set(readiness.map((r) => r.file))];
+    let synced = 0;
+    let last = 'not checked yet';
+    while (Date.now() - start < READY_TIMEOUT_MS) {
+      await reloadPreview();
+      if (!checks.length) return { ok: true, detail: 'preview reloaded (no readiness evidence needed)' };
+      const res = await c.readyCheck(checks).catch(() => null);
+      if (res && res.every((x) => x.ready)) return { ok: true, detail: `preview showed the saved change after ${Date.now() - start} ms${synced ? ` (after refreshing the dev server's cache ${synced} time(s))` : ''}` };
+      last = res ? res.filter((x) => !x.ready).map((x) => x.detail).join('; ') : 'the preview did not answer';
+      // The preview reloaded but still shows the previous version: ask the dev server to drop its
+      // cached modules for the saved files, then check again after the next reload.
+      if (files.length) { await api.post(`/api/projects/${project.id}/dev/sync`, { files }).catch(() => undefined); synced++; }
+      // Pace the checks (250 ms, 500 ms, then 1 s) so a slow dev server isn't hammered with reloads.
+      await sleep(Math.min(1000, 250 * 2 ** Math.min(synced - 1, 2)));
+    }
+    return { ok: false, detail: last };
   };
 
   const discardProposals = async () => {
@@ -757,7 +803,7 @@ export function App() {
                       <td>{c.kind === 'revert' ? 'Revert: ' : ''}{c.summaries.join('; ').replace(/^Revert: /, '')}</td>
                       <td><code>{c.file}</code></td>
                       <td><span className={SAVED(c) ? 'ok-text' : 'error-text'} title={c.statusDetail}>{STATUS_TEXT[c.status] ?? c.status}</span></td>
-                      <td>{c.verification ? (c.verification.ok ? <span className="ok-text" title={c.verification.detail}>verified</span> : <span className="error-text" title={c.verification.detail}>not verified</span>) : <span className="hint">not checked</span>}</td>
+                      <td>{c.verification ? (c.verification.ok ? <span className="ok-text" title={c.verification.detail}>verified</span> : c.verification.outcome === 'mismatch' ? <span className="error-text" title={c.verification.detail}>mismatch</span> : <span className="error-text" title={c.verification.detail}>not verified</span>) : <span className="hint">not checked</span>}</td>
                       <td>{c.kind === 'edit' && SAVED(c) && !reverted ? <button type="button" onClick={() => void revert(c)}>Revert</button> : reverted ? <span className="hint">reverted</span> : null}</td>
                     </tr>
                   );

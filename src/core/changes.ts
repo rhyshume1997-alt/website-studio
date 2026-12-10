@@ -98,7 +98,13 @@ export interface ApplyHooks extends ReplaceHooks {
   beforeCommit?: () => Promise<void> | void;
 }
 
-export interface VerificationRecord { changeId: string; time: string; ok: boolean; detail: string }
+/**
+ * outcome: verified (the preview had the saved change and showed the expected value); mismatch (it
+ * had the saved change but showed a different value); not-ready (the preview never showed the saved
+ * change within the time limit, so nothing could be checked). Older records have no outcome.
+ */
+export type VerificationOutcome = 'verified' | 'mismatch' | 'not-ready';
+export interface VerificationRecord { changeId: string; time: string; ok: boolean; detail: string; outcome?: VerificationOutcome }
 
 function splitLines(text: string): string[] {
   return text.length ? text.split(/(?<=\n)/) : [];
@@ -377,11 +383,13 @@ export class ChangeStore {
   }
 
   /** Records what the browser measured after reload. Studio never marks a change verified without it. */
-  recordVerification(projectId: string, changeId: string, ok: boolean, detail: string): VerificationRecord {
+  recordVerification(projectId: string, changeId: string, ok: boolean, detail: string, outcome?: VerificationOutcome): VerificationRecord {
     const e = this.history(projectId).find((x) => x.id === changeId);
     if (!e) throw new EditRefused('Unknown change');
     if (e.status !== 'saved' && e.status !== 'saved-recovered') throw new EditRefused('Only saved changes can be marked as checked');
-    const v: VerificationRecord = { changeId, time: new Date().toISOString(), ok: ok === true, detail: String(detail).slice(0, 4000) };
+    if (outcome !== undefined && !['verified', 'mismatch', 'not-ready'].includes(outcome)) throw new EditRefused('Unknown verification outcome');
+    if (outcome !== undefined && (outcome === 'verified') !== (ok === true)) throw new EditRefused('Verification outcome and result disagree');
+    const v: VerificationRecord = { changeId, time: new Date().toISOString(), ok: ok === true, detail: String(detail).slice(0, 4000), ...(outcome ? { outcome } : {}) };
     appendFileSync(this.verifyPath, JSON.stringify(v) + '\n', 'utf8');
     return v;
   }

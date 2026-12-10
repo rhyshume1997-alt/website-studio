@@ -6,8 +6,9 @@ import { createServer, type IncomingMessage, type ServerResponse, type Server } 
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, rmSync } from 'node:fs';
 import { join, extname, resolve, relative, sep } from 'node:path';
-import { canonicalRoot, isInside, PathRefused } from '../core/paths.ts';
+import { canonicalRoot, isInside, resolveInside, PathRefused } from '../core/paths.ts';
 import { ProjectFiles, detectAstroProject } from '../core/project.ts';
+import { indexAstro } from '../core/astro-source.ts';
 import { inspect, planEdit, planEdits, tokenUsage, validObserved, EditRefused, type EditRequest } from '../core/styles.ts';
 import { ChangeStore, StaleWrite, FileLocked, HistoryIncomplete, type Proposal } from '../core/changes.ts';
 import { buildHandoff } from '../core/handoff.ts';
@@ -180,7 +181,7 @@ export async function startStudio(opts: StudioOptions) {
     ['GET', /^\/api\/imports\/settings$/], ['POST', /^\/api\/imports\/(resolve|start)$/],
     ['GET', new RegExp(`^/api/imports/${ID}$`)], ['POST', new RegExp(`^/api/imports/${ID}/choose$`)],
     ['GET', new RegExp(`^/api/projects/${ID}/(pages|safety|dev|dev/logs|blocked-requests|changes|insertions)$`)],
-    ['POST', new RegExp(`^/api/projects/${ID}/(dev/start|dev/stop|inspect|token-usage|propose|impact|proposals/${ID}/(apply|discard)|changes/${ID}/(verification|revert)|insertions/${ID}/(apply|discard|revert))$`)],
+    ['POST', new RegExp(`^/api/projects/${ID}/(dev/start|dev/stop|dev/sync|inspect|token-usage|propose|impact|proposals/${ID}/(apply|discard)|changes/${ID}/(verification|revert)|insertions/${ID}/(apply|discard|revert))$`)],
     ['POST', /^\/api\/security-event$/], ['POST', /^\/api\/stop$/],
     // Library (D-034): agents read the owner's requests and answer them with original pieces. Nothing else.
     ['GET', /^\/api\/library\/requests$/], ['GET', new RegExp(`^/api/library/requests/${ID}$`)], ['POST', new RegExp(`^/api/library/requests/${ID}/fulfil$`)],
@@ -403,6 +404,24 @@ export async function startStudio(opts: StudioOptions) {
   });
   route('POST', '/api/projects/:id/dev/stop', async ({ params }) => { await devFor(project(params[0]).id).stop(); return devState(params[0]); });
   route('GET', '/api/projects/:id/dev', ({ params }) => devState(project(params[0]).id));
+  // Drops the dev server's cached modules for files Studio just saved, when the preview is shown to
+  // lack a change that is on disk (D-028). Writes nothing; paths must be inside the approved root.
+  route('POST', '/api/projects/:id/dev/sync', async ({ params, body }) => {
+    const p = project(params[0]);
+    const d = devServers.get(p.id);
+    if (!d || d.status !== 'running') throw new HttpError(409, 'not_running', 'The dev server is not running');
+    if (!Array.isArray(body.files) || body.files.length === 0 || body.files.length > 20) throw new HttpError(400, 'bad_input', 'files must be a list of 1 to 20 project files');
+    const out: { file: string; invalidated: number }[] = [];
+    const files = body.files.map((f) => {
+      const rel = str(f, 'file', 500);
+      try { resolveInside(p.root, rel); } catch (e) { throw new HttpError(400, 'bad_path', (e as Error).message); }
+      return rel;
+    });
+    // Recovery when the preview still lacks a saved change (D-028): the same settle step that runs
+    // after every save (wait, let running requests finish, drop cached stylesheets). Writes nothing.
+    await d.settle(files, 0);
+    return { synced: files.length };
+  });
   route('GET', '/api/projects/:id/dev/logs', ({ params, url }) => {
     const d = devServers.get(project(params[0]).id);
     const after = Number(url.searchParams.get('after') ?? 0) || 0;
@@ -447,15 +466,20 @@ export async function startStudio(opts: StudioOptions) {
   route('POST', '/api/projects/:id/proposals/:pid/apply', async ({ params }) => {
     const p = project(params[0]);
     const since = Date.now();
-    const entry = await changesFor(p.id).apply(params[1], p.id, new ProjectFiles(p.root));
+    const files = new ProjectFiles(p.root);
+    const entry = await changesFor(p.id).apply(params[1], p.id, files);
     // Let the dev server finish with the saved file before the UI reloads the preview to check it.
     await devServers.get(p.id)?.settle([entry.file], since);
-    return { change: entry };
+    // What the preview must show before the result can be checked (D-028): the saved CSS
+    // declarations, and for .astro files the content hash carried by every element's data-ws-id.
+    let hash8: string | null = null;
+    try { if (entry.file.endsWith('.astro')) hash8 = indexAstro(files.read(entry.file).content).hash8; } catch { hash8 = null; }
+    return { change: entry, readiness: { file: entry.file, hash8, css: entry.cssOps ?? [] } };
   });
   route('POST', '/api/projects/:id/proposals/:pid/discard', ({ params }) => ({ discarded: changesFor(project(params[0]).id).discard(params[1]) }));
   route('GET', '/api/projects/:id/changes', ({ params }) => { const p = project(params[0]); return { changes: changesFor(p.id).history(p.id, new ProjectFiles(p.root)) }; });
   route('POST', '/api/projects/:id/changes/:cid/verification', ({ params, body }) => ({
-    verification: changesFor(project(params[0]).id).recordVerification(params[0], params[1], body.ok === true, typeof body.detail === 'string' ? body.detail : ''),
+    verification: changesFor(project(params[0]).id).recordVerification(params[0], params[1], body.ok === true, typeof body.detail === 'string' ? body.detail : '', typeof body.outcome === 'string' ? body.outcome as 'verified' | 'mismatch' | 'not-ready' : undefined),
   }));
   route('POST', '/api/projects/:id/changes/:cid/revert', ({ params }) => {
     const p = project(params[0]);

@@ -49,11 +49,16 @@ export const SCHEMAS: Record<string, (m: Record<string, unknown>) => boolean> = 
   'tree-result': (m) => reqId(m) && Array.isArray(m.items) && m.items.length <= 2000,
   'query-result': (m) => reqId(m) && (m.item === null || isObj(m.item)),
   'find-result': (m) => reqId(m) && (m.item === null || isObj(m.item)),
+  'ready-check-result': (m) => reqId(m) && (m.results === null || (Array.isArray(m.results) && m.results.length <= 50 && m.results.every((r) => isObj(r) && typeof r.ready === 'boolean' && isStr(r.detail, 300)))),
   'probe-result': (m) => reqId(m) && (m.key === null || (isStr(m.key, 64) && /^[0-9a-f]{64}$/.test(m.key as string))) && ['wins', 'loses', 'not-found', 'stale', 'error'].includes(m.result as string) && isStr(m.detail, 300),
   'match-rules-result': (m) => reqId(m) && (m.observed === null || (isObj(m.observed) && Array.isArray(m.observed.classes) && m.observed.classes.length <= 100 && m.observed.classes.every((c) => isStr(c, 100))
     && isObj(m.observed.rules) && Object.keys(m.observed.rules).length <= 40 && Object.values(m.observed.rules).every((l) => Array.isArray(l) && l.length <= 200 && l.every((r) => isObj(r) && isStrOrNull(r.file, 600) && isStr(r.selector, 600) && isStrOrNull(r.media, 200) && isStr(r.prop, 60) && isStr(r.value, 300) && typeof r.important === 'boolean' && (r.state === undefined || typeof r.state === 'boolean')))
     && isNum(m.observed.unreadable))),
 };
+
+export type ReadyCheck =
+  | { kind: 'css'; fileAbs: string; styleIndex: number | null; selector: string; media: string | null; prop: string; value: string }
+  | { kind: 'markup'; fileRel: string; hash8: string };
 
 /** The browser's answer to "does this exact declaration decide the element's value here?" (bridge.js probe). */
 export interface ProbeResult { key: string | null; result: 'wins' | 'loses' | 'not-found' | 'stale' | 'error'; detail: string }
@@ -141,6 +146,8 @@ export class PreviewClient {
   find(domPath: number[]) { return this.request<{ item: Selected | null }>('find', { domPath }).then((r) => r.item); }
   /** The rules the browser applies to the exact copy at domPath, used to confirm Studio's source answer. */
   matchRules(id: string, domPath: number[], timeoutMs = 8000) { return this.request<{ observed: ObservedRules | null }>('match-rules', { id, domPath }, timeoutMs).then((r) => r.observed); }
+  /** Read-only: does the page already show what was just saved? (CSS declarations, or .astro content hashes.) */
+  readyCheck(checks: ReadyCheck[]) { return this.request<{ results: { ready: boolean; detail: string }[] | null }>('ready-check', { checks }, 5000).then((r) => r.results); }
   /** Asks the browser to confirm that `target` (from the service's plan) decides this copy's value. */
   probe(id: string, domPath: number[], target: Record<string, unknown>) { return this.request<ProbeResult>('probe', { id, domPath, target }, 5000); }
   query(id: string) { return this.request<{ item: Selected | null }>('query', { id }).then((r) => r.item); }

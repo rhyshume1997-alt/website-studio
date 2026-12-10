@@ -73,6 +73,9 @@ after(async () => {
   console.log(`Evidence: ${RUN}`);
 });
 
+/** Waits until the Diff tab shows exactly n pending temporary edits. */
+const waitPending = (n: number) => page.waitForFunction((k) => Array.from(document.querySelectorAll('[role="tab"]')).some((t) => (t.textContent ?? '').includes(`(${k} pending)`)), n, { timeout: 20_000 });
+
 test('vertical slice: open fixture, click the button, change colour and padding, approve, verified after reload', async () => {
   const tokens = join(WORK, 'src/styles/tokens.css');
   const pageFile = join(WORK, 'src/pages/index.astro');
@@ -118,10 +121,14 @@ test('vertical slice: open fixture, click the button, change colour and padding,
   assert.match(bgSource ?? '', /token --color-brand = #1d4ed8 · src\/styles\/tokens\.css:9/);
 
   // 4. Change colour and padding: temporary only.
+  // Each edit is kept only after Studio's impact check and the browser's confirmation, so wait for
+  // the pending count rather than reading the preview straight after Enter.
   await page.getByLabel('background-color', { exact: true }).fill('#0f766e');
   await page.getByLabel('background-color', { exact: true }).press('Enter');
+  await waitPending(1);
   await page.getByLabel('padding', { exact: true }).fill('1rem 2rem');
   await page.getByLabel('padding', { exact: true }).press('Enter');
+  await waitPending(2);
   const preview = await frame.locator('a.btn').evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, padding: getComputedStyle(el).padding }));
   evidence.temporaryPreview = preview;
   assert.deepEqual(preview, { bg: 'rgb(15, 118, 110)', padding: '16px 32px' });
@@ -227,6 +234,7 @@ test('impact is shown before approval; partly unknown impact needs an explicit t
   await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<h1>');
   await page.getByLabel('font-size', { exact: true }).fill('3rem');
   await page.getByLabel('font-size', { exact: true }).press('Enter');
+  await waitPending(1);
   await page.getByRole('button', { name: 'Review diff' }).click();
   await page.waitForSelector('.impact');
   const impactText = await page.locator('.impact').first().textContent();
@@ -290,7 +298,7 @@ test('loop copies: a variant edit is previewed and verified on the copy that was
   await block.locator('select').selectOption({ label: options.find((o) => /^Only the --chip-bg value/.test(o))! });
   await page.getByLabel('background-color', { exact: true }).fill('#a7f3d0');
   await page.getByLabel('background-color', { exact: true }).press('Enter');
-  await page.waitForTimeout(500);
+  await waitPending(1);
   const preview = { first: await bg(0), second: await bg(1) };
   evidence.loopPreview = preview;
   assert.deepEqual(preview, { first: firstBefore, second: 'rgb(167, 243, 208)' }, 'only the clicked kind of copy changes in the preview');

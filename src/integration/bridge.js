@@ -614,8 +614,42 @@
     return { result: 'loses', detail: 'at this preview width another declaration decides ' + t.property + ' for this element (a more specific, later, !important or breakpoint rule)' };
   }
 
+  // ---------------------------------------------------------------- readiness after a save (D-028)
+  // Read-only. Does this page already show what Studio just saved? For CSS: the saved declaration is
+  // in the loaded stylesheet for that file. For .astro markup: the elements from that file carry the
+  // saved file's content hash in data-ws-id. Studio checks values only once this says yes.
+  function readyCheck(c) {
+    if (c.kind === 'markup') {
+      const prefix = c.fileRel + ':';
+      const els = Array.from(document.querySelectorAll('[' + ID_ATTR + ']')).filter((e) => e.getAttribute(ID_ATTR).startsWith(prefix));
+      if (!els.length) return { ready: false, detail: 'no element from ' + c.fileRel + ' on this page' };
+      const stale = els.filter((e) => !e.getAttribute(ID_ATTR).endsWith(':' + c.hash8)).length;
+      return stale ? { ready: false, detail: stale + ' element(s) still come from the previous version of ' + c.fileRel } : { ready: true, detail: '' };
+    }
+    const want = c.fileAbs.replace(/\\/g, '/');
+    const same = (a, b) => (/^[A-Za-z]:\//.test(a) ? a.toLowerCase() === b.toLowerCase() : a === b);
+    const sheets = Array.from(document.styleSheets).filter((sh) => sh.ownerNode !== styleEl).filter((sh) => { const f = sheetFile(sh); return same(f.file, want) && (c.styleIndex === null || f.index === c.styleIndex); });
+    if (!sheets.length) return { ready: false, detail: 'the stylesheet is not loaded in this page' };
+    const wantValue = normVal(c.prop, c.value);
+    for (const sheet of sheets) {
+      let list;
+      try { list = sheet.cssRules; } catch { continue; }
+      for (const r of Array.from(list)) {
+        const inner = c.media === null ? (r instanceof CSSStyleRule ? [r] : []) : (r instanceof CSSMediaRule && canonMedia(r.media.mediaText) === c.media ? Array.from(r.cssRules) : []);
+        for (const x of inner) if (x instanceof CSSStyleRule && canonSel(x.selectorText) === c.selector && normVal(c.prop, x.style.getPropertyValue(c.prop)) === wantValue) return { ready: true, detail: '' };
+      }
+    }
+    return { ready: false, detail: 'the page still has the previous ' + c.prop + ' for ' + c.selector };
+  }
+  function validReadyCheck(c) {
+    if (!c || typeof c !== 'object') return false;
+    if (c.kind === 'markup') return typeof c.fileRel === 'string' && c.fileRel.length <= 600 && typeof c.hash8 === 'string' && /^[0-9a-f]{8}$/.test(c.hash8);
+    return c.kind === 'css' && typeof c.fileAbs === 'string' && c.fileAbs.length <= 600 && (c.styleIndex === null || (Number.isInteger(c.styleIndex) && c.styleIndex >= 0 && c.styleIndex < 100))
+      && typeof c.selector === 'string' && c.selector.length <= 600 && (c.media === null || (typeof c.media === 'string' && c.media.length <= 200)) && SAFE_PROP.test(c.prop) && typeof c.value === 'string' && c.value.length <= 2000;
+  }
+
   // ---------------------------------------------------------------- incoming messages
-  const TYPES = new Set(['mode', 'overrides', 'select', 'verify', 'token-users', 'tree', 'query', 'find', 'match-rules', 'probe', 'grips']);
+  const TYPES = new Set(['mode', 'overrides', 'select', 'verify', 'token-users', 'tree', 'query', 'find', 'match-rules', 'probe', 'grips', 'ready-check']);
   addEventListener('message', async (e) => {
     if (e.source !== window.parent || e.origin !== ORIGIN) return;
     const m = e.data;
@@ -672,6 +706,11 @@
         if (!validTarget(m.target)) { reply('probe-result', { key: null, result: 'error', detail: 'malformed target' }); break; }
         const r = probe(el, m.target);
         reply('probe-result', { key: m.target.key, result: r.result, detail: String(r.detail || '').slice(0, 300) });
+        break;
+      }
+      case 'ready-check': {
+        const ok = Array.isArray(m.checks) && m.checks.length >= 1 && m.checks.length <= 50 && m.checks.every(validReadyCheck);
+        reply('ready-check-result', { results: ok ? m.checks.map((c) => readyCheck(c)) : null });
         break;
       }
       case 'query': {

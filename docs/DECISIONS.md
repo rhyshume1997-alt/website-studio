@@ -502,3 +502,58 @@ The owner asked on 6 Dec 2026: "allow me to drop in URLs of sites to edit, that 
 - Studio 0.1 refuses format 2 pieces as "saved by a newer Studio" rather than overwriting them.
 
 **Agents:** no new agent routes. Variants and detail edits are owner-only (deny by default, D-033).
+
+## D-036 Stage 3a: Studio pieces and the visual workshop
+
+**What (10 Dec 2026, continuing D-035's "Go do it all for me").** A new library kind, **Studio piece**, and a **workshop** that edits one with real controls.
+
+**A Studio piece** is static HTML, scoped CSS and declared parameters (`src/core/studio-piece.ts`):
+- **Parameters.** Each one is a CSS custom property with a label, a type and a group.
+  - Types: length, colour, number, time, easing, select and shadow.
+  - Groups: corners, spacing, size, colours, border, shadow, text, opacity, hover and press, motion, and animation.
+  - Lengths, numbers and times must declare a range.
+- **No decorative controls.** A parameter the CSS never uses as `var(--name)` is refused when the piece is saved. The e2e test also checks, for every control of every starter piece, that changing it changes the preview's computed style at rest, hovered, pressed or with keyboard focus.
+- **Values** are checked for their type and range on every save, every variant and every preview. Anything that could end a declaration or load something is refused: `;`, braces, `<`, `>`, backslashes, comments, `url()`, `var()` and `expression()`.
+- **Markup** is static only:
+  - Refused tags: script, frames, object, embed, link, meta, base, style and template.
+  - Also refused: `on...` handlers, inline `style=""`, attributes that load or send anything, and script URLs.
+  - Links and sources must be `#...` or an inline image.
+- **CSS** refuses `@import`, `@font-face`, outside `url()`, expressions and escapes.
+- **D1 fit.** Static HTML with classes is valid Astro markup, so Stage 3b can insert a piece as an `.astro` component with its scoped `<style>`, through the existing reviewed drop-in, without converting it.
+
+**Previews.** Every preview (library card, workshop desktop and workshop 390 px) is an iframe with `sandbox=""`:
+- no scripts and an opaque origin;
+- the piece's own CSP: `default-src 'none'; style-src 'unsafe-inline'; img-src data:`.
+- Nothing can run or be fetched, even if a check above missed something.
+
+**Changed from D3, for the owner to confirm.** D3 said Studio would render thumbnails with its own Chromium. Stage 3a uses the same sandboxed, script-free iframe for thumbnails instead:
+- no extra browser process and no new dependency;
+- thumbnails are always current;
+- the containment is the same.
+
+Chromium-rendered images can still be added later if the live previews prove too slow in a large library.
+
+**Starter pieces (`src/core/starter-pieces.ts`).** Four originals written for Studio: Soft card, Pill button, Simple nav bar and Pulse badge.
+- They are added by the owner with **Add Studio starter pieces**: once, matched by name. Pieces the owner removed stay removed.
+- Licence: "Studio original (written for Website Studio)".
+- Every one respects `prefers-reduced-motion`.
+- The full collection, about three per category, is Stage 2b.
+
+**The workshop (`ui/src/Workshop.tsx`):**
+- Controls are generated from the parameters and grouped:
+  - sliders with a value box for lengths, numbers and times;
+  - a colour picker with a value box for colours;
+  - presets plus a `cubic-bezier()` box for easing;
+  - a list for select;
+  - a box for shadows.
+- Live previews at desktop width and at exactly 390 px.
+- Invalid values are marked and cannot be saved. The previews keep the last valid values.
+- Variants use the D-035 variants API and are kept per version. **Save as variant** stores only the values that differ from the defaults. **Load**, **Remove** and **Reset to defaults** are there too.
+- For Studio pieces, variants may only set declared parameters, each checked for its type.
+
+**API and agents.** One new owner-only route, `POST /api/library/starters`. No agent routes. Agents can still answer "make me one like this" requests for a Studio piece: the handoff text describes the JSON form, and the service checks it like any other piece.
+
+**Not in 3a:**
+- inserting a piece into a page (3b);
+- script-enabled shaders (3c);
+- Chromium thumbnails (see above).

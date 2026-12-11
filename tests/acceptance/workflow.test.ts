@@ -422,6 +422,9 @@ test('11. restart Studio: library, variants, prompts, change log and project are
   await studio.close();
   studio = await startOurStudio();
   assert.equal(Number(new URL(studio.origin).port), port, 'same address');
+  // As the desktop app does after a restart: a fresh load with the new launch code (only the part
+  // after # differs, which on its own would not reload the page).
+  await page.goto('about:blank');
   await page.goto(studio.launchUrl);
   await page.waitForFunction(() => !location.hash.includes('launch='));
   // The project is remembered, and its change log and added components with it.

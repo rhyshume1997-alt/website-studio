@@ -80,3 +80,6 @@ jobs:
       - name: Isolation
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.browser.outcome == 'success' }}
         run: .github/scripts/run-suite.sh "Isolation" test:isolation
+      - name: Workflow acceptance
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: .github/scripts/run-suite.sh "Workflow acceptance" test:workflow

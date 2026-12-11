@@ -25,7 +25,7 @@ Read these first: `docs/MASTER-PROMPT.md` (source of truth), `docs/PHASE0-REPORT
 ## Checks before committing
 
 ```bash
-npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform
+npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform && npm run test:workflow
 ```
 
 The acceptance and e2e suites copy the fixture into `test-artifacts/` (git-ignored) and need Playwright's Chromium.

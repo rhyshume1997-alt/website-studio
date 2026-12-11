@@ -1522,3 +1522,15 @@ The Windows race cannot be reproduced on Linux, so this run shows the change bre
 - On the pull request, commit `e90b639`: Linux run 48749820148 success; Windows run 48749820052 success, every suite including workflow.
 - On `main` after the merge, commit `032746d`: Linux run 48752102537 success; Windows run 48752102486 success, every suite including workflow.
 - Still NOT RUN: the owner's own Windows run (D10, `docs/WINDOWS-TESTING.md` and `npm run test:workflow`). Windows support is not claimed as verified until then.
+
+### Tailwind test waits (11 Dec 2026)
+
+`tests/e2e/ui.test.ts`: the Tailwind test now waits for the inspector to show each element's classes before typing, and for each change to be counted (`waitPending`) before going on. On a busy machine the inspector's refresh could overwrite the typed classes, so **Review diff** stayed disabled and the test failed; a debug screenshot on the library branch showed the change list empty while the box held the old classes. Test only: no application code changes.
+
+Clean LF clone of `92efa63`, Windows 11, Node 22.23.5, Playwright 1.63.0, Chromium, viewport 1440 by 900; the file-syncing program stopped, CPU about 10%.
+
+| Run | Result |
+| --- | --- |
+| `npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e` | typecheck, licences and UI build passed; unit 222 of 222; Phase 0 16 of 16; e2e 38 passed, 1 skipped (the designed Windows skip), 1 failed: `confirm.test.ts` "changed order" timed out selecting an element (not touched by this change) |
+| `node --test tests/e2e/confirm.test.ts`, same commit | 9 of 9 passed |
+| `npm run test:isolation && npm run test:platform && npm run test:workflow`, same commit | isolation 4 of 4; platform 6 of 6; workflow 13 of 13 |

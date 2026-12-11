@@ -1517,3 +1517,8 @@ The Windows race cannot be reproduced on Linux, so this run shows the change bre
   - Studio's page now goes to `about:blank` before Studio stops, as closing the window would.
   - The suite records every failed request with its address and frame (`failedRequests` in `workflow-results.json`), and the console check prints them.
 - **Re-run:** workflow 13/13 on Linux (`test-artifacts/workflow-2026-12-11T08-57-59-207Z`). The only failed requests were `net::ERR_ABORTED` preview reloads, cut short by the next reload.
+
+**GitHub CI after the test change.**
+- On the pull request, commit `e90b639`: Linux run 48749820148 success; Windows run 48749820052 success, every suite including workflow.
+- On `main` after the merge, commit `032746d`: Linux run 48752102537 success; Windows run 48752102486 success, every suite including workflow.
+- Still NOT RUN: the owner's own Windows run (D10, `docs/WINDOWS-TESTING.md` and `npm run test:workflow`). Windows support is not claimed as verified until then.

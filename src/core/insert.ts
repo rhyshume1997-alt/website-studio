@@ -11,6 +11,7 @@
 // The page edit is re-parsed with Astro's parser before it is proposed. New code files are
 // syntax-checked by the caller (the dev server's own parser), because Studio has no TSX parser.
 import { builtinModules } from 'node:module';
+import { importRights } from './import-rights.ts';
 import { posix } from 'node:path';
 import MagicString from 'magic-string';
 import { escapeAstroText, indexAstro, makeId, type ElementInfo } from './astro-source.ts';
@@ -71,6 +72,8 @@ export interface InsertPlan {
   findings: Finding[];
   /** Notes for the review that are not warnings. */
   notes: string[];
+  /** Stage 4 (D-040): reasons the owner must confirm their right to use the code before it is added. */
+  rights?: string[];
 }
 
 interface InputFile { name: string; kind: 'ui' | 'lib' | 'hook' | 'component'; content: string }
@@ -412,6 +415,11 @@ export function planInsert(files: ProjectFiles, req: InsertRequest): InsertPlan 
   const usesUtilities = outFiles.some((f) => /className=["'`{][^"'`]*\b(flex|grid|p[xy]?-\d|m[xy]?-\d|rounded(-\w+)?|bg-\w+|text-(xs|sm|lg|xl|\w+-\d{2,3}))\b/.test(f.content));
   if (usesUtilities && !have.tailwindcss && !have['@tailwindcss/vite']) findings.push({ severity: 'warn', file: main.name ? `${folderFor(main.kind)}/${main.name}` : name, line: 1, detail: 'is styled with Tailwind classes, but this project does not have Tailwind, so it will look unstyled. Setting up Tailwind is a separate step Studio does not do yet.' });
 
+  // 5. May the owner use it (Stage 4, D-040)? A licence that forbids passing the code on blocks it; an
+  // unknown licence or a paid-looking source needs the owner's confirmation before it is applied.
+  const rights = importRights({ licence, source, code: req.code });
+  for (const reason of rights.reasons) findings.push({ severity: rights.level === 'refuse' ? 'block' : 'warn', file: main.name ? `${folderFor(main.kind)}/${main.name}` : name, line: 1, detail: reason });
+
   const blocking = findings.filter((f) => f.severity === 'block');
   if (blocking.length) throw new EditRefused(`Studio will not add this component: ${blocking.map((b) => `${b.file}:${b.line} ${b.detail}`).join('; ')}`);
 
@@ -438,6 +446,7 @@ export function planInsert(files: ProjectFiles, req: InsertRequest): InsertPlan 
     existingPackages: [...existing].sort(),
     findings,
     notes,
+    rights: rights.level === 'confirm' ? rights.reasons : [],
   };
 }
 

@@ -2,6 +2,7 @@
 // processes. Binds to 127.0.0.1 only. Every API call needs the per-start session token; writes also
 // need the CSRF token. Host and Origin are checked; there are no CORS headers, so other websites
 // in your browser cannot read responses or make authenticated calls.
+import { screenshotFromDataUrl, ScreenshotRefused, MIME as SHOT_MIME } from '../core/screenshots.ts';
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, rmSync } from 'node:fs';
@@ -249,7 +250,7 @@ export async function startStudio(opts: StudioOptions) {
     ['POST', new RegExp(`^/api/projects/${ID}/(dev/start|dev/stop|dev/sync|inspect|token-usage|propose|impact|proposals/${ID}/(apply|discard)|changes/${ID}/(verification|revert)|insertions/${ID}/(apply|discard|revert))$`)],
     ['POST', /^\/api\/security-event$/], ['POST', /^\/api\/stop$/],
     // Library (D-034): agents read the owner's requests and answer them with original pieces. Nothing else.
-    ['GET', /^\/api\/library\/requests$/], ['GET', new RegExp(`^/api/library/requests/${ID}$`)], ['POST', new RegExp(`^/api/library/requests/${ID}/fulfil$`)],
+    ['GET', /^\/api\/library\/requests$/], ['GET', new RegExp(`^/api/library/requests/${ID}$`)], ['GET', new RegExp(`^/api/library/requests/${ID}/screenshots/\\d{1,2}$`)], ['POST', new RegExp(`^/api/library/requests/${ID}/fulfil$`)],
   ];
   const agentMay = (method: string, path: string) => AGENT_ROUTES.some(([m, re]) => m === method && re.test(path));
   const linkOpts = { allowFileRepos: !!opts.imports?.allowLocalSources, allowLoopbackSites: !!opts.imports?.allowLocalSources };
@@ -576,6 +577,7 @@ export async function startStudio(opts: StudioOptions) {
       existingPackages: extra?.plan.existingPackages ?? [],
       importLine: extra?.plan.importLine ?? null, usage: extra?.plan.usage ?? null,
       hydration: extra?.plan.hydration ?? null, findings: extra?.plan.findings ?? [], notes: extra?.plan.notes ?? [],
+      rightsToConfirm: p.rightsToConfirm,
     };
   };
 
@@ -643,12 +645,14 @@ export async function startStudio(opts: StudioOptions) {
     if (body.approveFiles !== true) throw new HttpError(400, 'approval_needed', 'Approve the files first');
     const touchesPackages = prop.kind === 'insert' ? prop.packages.length > 0 : prop.restorePackages;
     if (touchesPackages && body.approvePackages !== true) throw new HttpError(400, 'approval_needed', 'Approve the package changes separately first');
+    // Stage 4 (D-040): an unknown licence or a paid-looking source needs the owner's word that they may use it.
+    if (prop.kind === 'insert' && prop.rightsToConfirm.length && body.confirmRights !== true) throw new HttpError(400, 'rights_needed', 'Confirm you have the right to use this code on the site first');
     // A new component or package is new code that runs on this computer: only the owner approves it (D-033).
     if (who === 'agent' && (prop.kind === 'insert' || touchesPackages)) throw needsOwner(`/api/projects/${p.id}/insertions/${prop.id}/apply`, 'Adding a component or packages runs new code on this computer, so only the owner can approve it. Ask the owner to add it.');
     const since = Date.now();
     const entry = await store.apply(prop.id, p.id, new ProjectFiles(p.root), touchesPackages ? packageTool : null);
     insertPlans.delete(prop.id);
-    security('service', prop.kind === 'insert' ? 'insert-applied' : 'insert-reverted', { project: p.id, entry: entry.id, files: entry.files.map((f) => f.rel) });
+    security('service', prop.kind === 'insert' ? 'insert-applied' : 'insert-reverted', { project: p.id, entry: entry.id, files: entry.files.map((f) => f.rel), ...(prop.rightsToConfirm.length ? { rightsConfirmedByOwner: true } : {}) });
     await devServers.get(p.id)?.settle([entry.page], since);
     return { insertion: entry };
   });
@@ -939,7 +943,7 @@ export async function startStudio(opts: StudioOptions) {
   const versionNo = (v: string) => { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 100_000) throw new HttpError(400, 'bad_version', 'Unknown version'); return n; };
   route('GET', '/api/library', () => ({ pieces: library.pieces({ includeRetired: true }), requests: library.requests(), history: library.history() }));
   route('GET', '/api/library/pieces/:pid/versions/:n', ({ params }) => ({ content: library.version(params[0], versionNo(params[1])) }));
-  route('POST', '/api/library/pieces', ({ body }) => ({ piece: library.add({ name: body.name, kind: body.kind, content: body.content, madeFrom: body.madeFrom, note: body.note, category: body.category, tags: body.tags, licence: body.licence }, 'owner') }));
+  route('POST', '/api/library/pieces', ({ body }) => ({ piece: library.add({ name: body.name, kind: body.kind, content: body.content, madeFrom: body.madeFrom, note: body.note, category: body.category, tags: body.tags, licence: body.licence, author: body.author, dependencies: body.dependencies }, 'owner') }));
   route('POST', '/api/library/pieces/:pid/versions', ({ params, body }) => ({ piece: library.addVersion(params[0], body.content, 'owner', body.note) }));
   // Studio's own starter pieces (Stage 3a, D-036): adds the ones not in the library yet. Owner only.
   route('POST', '/api/library/starters', () => ({ added: library.addStarters().map((p) => p.name) }));
@@ -961,10 +965,22 @@ export async function startStudio(opts: StudioOptions) {
   // Variants (Stage 2a, D-035): owner only, stored as checked plain values; nothing applies them yet.
   route('POST', '/api/library/pieces/:pid/variants', ({ params, body }) => ({ piece: library.addVariant(params[0], { name: body.name, version: body.version, values: body.values }) }));
   route('POST', '/api/library/pieces/:pid/variants/:vid/remove', ({ params }) => ({ piece: library.removeVariant(params[0], params[1]) }));
-  route('POST', '/api/library/pieces/:pid', ({ params, body }) => ({ piece: library.update(params[0], { name: body.name, favourite: body.favourite, retired: body.retired, category: body.category, tags: body.tags, licence: body.licence, madeFrom: body.madeFrom }) }));
+  route('POST', '/api/library/pieces/:pid', ({ params, body }) => ({ piece: library.update(params[0], { name: body.name, favourite: body.favourite, retired: body.retired, category: body.category, tags: body.tags, licence: body.licence, madeFrom: body.madeFrom, author: body.author }) }));
   route('POST', '/api/library/requests', ({ body }) => ({ request: library.ask({ kind: body.kind, reference: body.reference, prompt: body.prompt }) }));
   route('GET', '/api/library/requests', ({ who }) => ({ requests: library.requests().filter((r) => who === 'owner' || r.status === 'open') }));
   route('GET', '/api/library/requests/:rid', ({ params }) => ({ request: library.request(params[0]), instructions: library.handoff(params[0]) }));
+  // Stage 4 (D-040): screenshots on a request. The owner attaches them (re-encoded by the browser,
+  // checked again here); agents that answer requests may read them, as they read the request itself.
+  route('POST', '/api/library/requests/:rid/screenshots', ({ params, body }) => {
+    let image: Buffer;
+    try { image = screenshotFromDataUrl(body.image); } catch (e) { if (e instanceof ScreenshotRefused) throw new HttpError(400, 'bad_input', e.message); throw e; }
+    return { request: library.addScreenshot(params[0], image) };
+  });
+  route('GET', '/api/library/requests/:rid/screenshots/:n', ({ params }) => {
+    const { info, image } = library.screenshot(params[0], Number(params[1]));
+    return { screenshot: { ...info, dataUrl: `data:${SHOT_MIME[info.type]};base64,${image.toString('base64')}` } };
+  });
+  route('POST', '/api/library/requests/:rid/screenshots/:n/remove', ({ params }) => ({ request: library.removeScreenshot(params[0], Number(params[1])) }));
   route('POST', '/api/library/requests/:rid/cancel', ({ params }) => ({ request: library.cancel(params[0]) }));
   route('POST', '/api/library/requests/:rid/reopen', ({ params, body }) => ({ request: library.reopen(params[0], body.prompt) }));
   route('POST', '/api/library/requests/:rid/fulfil', ({ params, body, who }) => {
@@ -1112,7 +1128,7 @@ export async function startStudio(opts: StudioOptions) {
     if (req.method === 'POST') {
       const c = req.headers['x-ws-csrf'];
       if (typeof c !== 'string' || !safeEqual(c, csrf)) { security('service', 'bad-csrf', { path: url.pathname }); throw new HttpError(403, 'csrf', 'Missing or wrong CSRF token'); }
-      body = await readJson(req, url.pathname === '/api/prompt-library/restore' || url.pathname === '/api/prompts/import' ? 10_000_000 : 1_000_000);
+      body = await readJson(req, url.pathname === '/api/prompt-library/restore' || url.pathname === '/api/prompts/import' ? 10_000_000 : /^\/api\/library\/requests\/[^/]+\/screenshots$/.test(url.pathname) ? 2_100_000 : 1_000_000);
     } else if (req.method !== 'GET') throw new HttpError(405, 'method', 'Method not allowed');
     if (who === 'agent' && !agentMay(req.method ?? '', url.pathname)) {
       security('agent', 'agent-not-allowed', { method: req.method, path: url.pathname });

@@ -1188,6 +1188,103 @@ test('add a shader piece (Stage 3c, D-039): the review flags its one script, it 
   assert.equal(await frame.locator('vite-error-overlay').count(), 0, 'no dev-server error after the revert');
 });
 
+test('references and imports (Stage 4, D-040): screenshots on a request, a licence that forbids sharing is refused, an unknown one needs the owner, and the import is kept with its details', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const lib = page.locator('.library-panel');
+  const libDir = join(studio.dataDir, 'library');
+  const auth = { headers: { Authorization: `Bearer ${studio.token}` } };
+  // Two real screenshots, as an owner would have them: a PNG and a JPEG of the preview.
+  const shotPng = join(RUN, 'ref-a.png');
+  const shotJpg = join(RUN, 'ref-b.jpg');
+  await page.screenshot({ path: shotPng });
+  await page.screenshot({ path: shotJpg, type: 'jpeg', quality: 90 });
+
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await lib.getByRole('button', { name: 'Make me one like this' }).click();
+  await lib.getByLabel('What you saw').fill('The stacked testimonial cards on a site I like');
+  await lib.getByLabel('Screenshots').setInputFiles([shotPng, shotJpg]);
+  await lib.getByRole('button', { name: 'Ask for it' }).click();
+  await lib.getByText(/^Asked with 2 of 2 screenshots\./).waitFor({ timeout: 30_000 });
+  const reqs = (await (await fetch(`${studio.origin}/api/library/requests`, auth)).json()) as { requests: { id: string; reference: string; screenshots?: { n: number; type: string; width: number; height: number; bytes: number }[] }[] };
+  const req = reqs.requests.find((r) => r.reference.startsWith('The stacked testimonial'))!;
+  // Re-encoded by the browser (WebP), shrunk to at most 1600 px, stored in the data folder only.
+  assert.deepEqual(req.screenshots!.map((x) => x.type), ['webp', 'webp']);
+  assert.ok(req.screenshots!.every((x) => Math.max(x.width, x.height) <= 1600 && x.bytes <= 1_400_000), JSON.stringify(req.screenshots));
+  assert.deepEqual(readdirSync(join(libDir, 'request-shots', req.id)).sort(), ['1.webp', '2.webp']);
+  const stored = readFileSync(join(libDir, 'request-shots', req.id, '1.webp'));
+  assert.equal(stored.toString('ascii', 0, 4) + stored.toString('ascii', 8, 12), 'RIFFWEBP');
+  assert.equal(stored.includes(Buffer.from('EXIF')), false, 'no metadata chunk');
+  // Shown on the request, from data: URLs; one can be removed.
+  const shots = lib.getByRole('group', { name: 'Screenshots' }).first();
+  await shots.locator('img').nth(1).waitFor();
+  assert.ok(((await shots.locator('img').first().getAttribute('src')) ?? '').startsWith('data:image/webp;base64,'));
+  const one = (await (await fetch(`${studio.origin}/api/library/requests/${req.id}/screenshots/1`, auth)).json()) as { screenshot: { dataUrl: string } };
+  assert.match(one.screenshot.dataUrl, /^data:image\/webp;base64,/);
+  const handoff = (await (await fetch(`${studio.origin}/api/library/requests/${req.id}`, auth)).json()) as { instructions: string };
+  assert.match(handoff.instructions, /Screenshots: 2 \(\d+x\d+, \d+x\d+\)/);
+  await page.screenshot({ path: join(RUN, '19-request-screenshots.png') });
+  await shots.getByRole('button', { name: 'Remove' }).nth(1).click();
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-shot img').length === 1);
+  assert.deepEqual(readdirSync(join(libDir, 'request-shots', req.id)), ['1.webp']);
+  // Not an image: refused by the service even if a page sends it.
+  const bad = await fetch(`${studio.origin}/api/library/requests/${req.id}/screenshots`, { method: 'POST', headers: { ...auth.headers, 'X-WS-CSRF': studio.csrf, 'Content-Type': 'application/json' }, body: JSON.stringify({ image: 'data:image/png;base64,PHN2Zz48L3N2Zz4=' }) });
+  assert.equal(bad.status, 400);
+  await lib.getByRole('button', { name: 'Close' }).click();
+
+  // Pasted code: a licence that forbids passing it on is refused before anything is proposed.
+  const pageFile = join(WORK, 'src/pages/index.astro');
+  const pageBefore = readFileSync(pageFile, 'utf8');
+  const code = 'export default function QuietNote() {\n  return <p className="quiet-note">A quiet note</p>;\n}\n';
+  await pickInPreview(frame.locator('a.btn'), '<a>');
+  await page.getByRole('button', { name: 'Add a component here' }).click();
+  await page.getByLabel('Component code').fill(code);
+  await page.getByLabel('Licence').fill('Personal use only. All rights reserved.');
+  await page.getByRole('radio', { name: 'Below' }).check();
+  await page.getByRole('button', { name: 'Check' }).click();
+  await page.waitForFunction(() => /does not allow passing the code on/.test(document.querySelector('.modal [role=alert]')?.textContent ?? ''), null, { timeout: 30_000 });
+  evidence.importRefused = await page.locator('.modal [role=alert]').textContent();
+
+  // No licence and a paid-looking source: shown, and the owner must confirm their right to use it.
+  await page.getByLabel('Licence').fill('');
+  await page.getByLabel('Where it came from').fill('https://ui.example.com/pro/notes');
+  await page.getByLabel('Author').fill('Jo Example');
+  await page.getByLabel(/Also keep it in my library/).check();
+  await page.getByRole('button', { name: 'Check' }).click();
+  await page.waitForSelector('.insert-review', { timeout: 30_000 });
+  const warn = await page.locator('.insert-review .warn-box').textContent() ?? '';
+  assert.match(warn, /No licence was given/);
+  assert.match(warn, /looks like a paid or members-only area/);
+  await page.getByLabel(/I have read every new file/).check();
+  assert.equal(await page.getByRole('button', { name: 'Approve and add' }).isDisabled(), true, 'waits for the rights tick');
+  // The service refuses it too without the owner's word, whatever the page does.
+  const post = (path: string, body: unknown) => fetch(`${studio.origin}${path}`, { method: 'POST', headers: { ...auth.headers, 'X-WS-CSRF': studio.csrf, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const projectId = ((await (await fetch(`${studio.origin}/api/projects`, auth)).json()) as { projects: { id: string }[] }).projects[0].id;
+  const targetId = await frame.locator('a.btn').getAttribute('data-ws-id');
+  const direct = (await (await post(`/api/projects/${projectId}/insert/plan`, { code: code.replace('QuietNote', 'QuietNoteApi'), targetId, position: 'after' })).json()) as { insertion: { id: string; rightsToConfirm: string[] } };
+  assert.match(direct.insertion.rightsToConfirm.join(' '), /No licence was given/);
+  const refused = await post(`/api/projects/${projectId}/insertions/${direct.insertion.id}/apply`, { approveFiles: true });
+  assert.equal(refused.status, 400);
+  assert.equal(((await refused.json()) as { code: string }).code, 'rights_needed');
+  await post(`/api/projects/${projectId}/insertions/${direct.insertion.id}/discard`, {});
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'nothing written');
+  await page.getByLabel(/I have the right to use this code on this site/).check();
+  await page.getByRole('button', { name: 'Approve and add' }).click();
+  await page.waitForFunction(() => /QuietNote was added and Studio found it in the preview/.test(document.body.textContent ?? ''), null, { timeout: 60_000 });
+  await frame.locator('p.quiet-note').waitFor();
+  // Kept in the library with where it came from, its author and licence.
+  const pieces = ((await (await fetch(`${studio.origin}/api/library`, auth)).json()) as { pieces: { name: string; kind: string; madeFrom: string | null; author?: string; licence: string; dependencies?: string[] }[] }).pieces;
+  const kept = pieces.find((x) => x.name === 'QuietNote')!;
+  assert.deepEqual({ kind: kept.kind, madeFrom: kept.madeFrom, author: kept.author }, { kind: 'component', madeFrom: 'https://ui.example.com/pro/notes', author: 'Jo Example' });
+  evidence.importKept = kept;
+  // Revert: byte-for-byte.
+  await page.getByRole('button', { name: 'Revert' }).first().click();
+  await page.waitForSelector('.insert-review');
+  await page.getByLabel(/I have read every file change/).check();
+  await page.getByRole('button', { name: 'Approve revert' }).click();
+  await page.waitForFunction(() => /Revert saved: QuietNote was removed/.test(document.body.textContent ?? ''), null, { timeout: 60_000 });
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'page byte-for-byte as before');
+});
+
 test('emergency stop stops the dev server', async () => {
   const devPort = Number(new URL((await page.locator('iframe[title="Live site preview"]').getAttribute('src'))!).port);
   await page.getByRole('button', { name: 'Emergency stop' }).click();

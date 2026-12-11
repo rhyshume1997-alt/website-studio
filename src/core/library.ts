@@ -13,10 +13,11 @@
 //
 // Nothing in the library runs. Code is stored as text; using a component goes through the reviewed
 // drop-in (insert.ts), which checks it and shows every file, package and warning before approval.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { secretIn } from './safety-scan.ts';
+import { checkScreenshot, ScreenshotRefused, SHOT_LIMITS, type ShotType } from './screenshots.ts';
 import { CATEGORIES, defaultCategory, type Category } from './library-search.ts';
 import { STARTER_PIECES } from './starter-pieces.ts';
 import { checkStudioPiece, resolveValues, PieceRefused, type StudioPieceContent } from './studio-piece.ts';
@@ -32,7 +33,7 @@ export type Kind = (typeof KINDS)[number];
 export const CODE_KINDS: readonly Kind[] = ['component', 'animation', 'shader'];
 export type Who = 'owner' | 'agent';
 
-export const LIMITS = { name: 80, reference: 1000, prompt: 4000, note: 500, code: 100_000, pieces: 5000, requests: 1000, tags: 12, tag: 30, licence: 120, variants: 50, variantValues: 40 };
+export const LIMITS = { author: 80, dependencies: 40, name: 80, reference: 1000, prompt: 4000, note: 500, code: 100_000, pieces: 5000, requests: 1000, tags: 12, tag: 30, licence: 120, variants: 50, variantValues: 40 };
 
 /** The licence a piece gets when nobody wrote one: the library only holds originals (D-034). */
 export const defaultLicence = (by: Who) => (by === 'agent' ? 'Original, made for you by an agent' : 'Your own work');
@@ -73,6 +74,10 @@ export interface Piece {
   /** Plain words, for example "Your own work" or "MIT". Shown on the piece; never used to fetch anything. */
   licence: string;
   variants: Variant[];
+  /** Stage 4 (D-040): who wrote it, as the owner gives it. Missing on older pieces. */
+  author?: string;
+  /** Stage 4 (D-040): packages the code needs, recorded when it was imported. Missing on older pieces. */
+  dependencies?: string[];
 }
 export interface Request {
   formatVersion: number;
@@ -84,7 +89,10 @@ export interface Request {
   made: string;
   status: 'open' | 'done' | 'cancelled';
   pieceId: string | null;
+  /** Stage 4 (D-040): screenshots the owner attached. Missing on older requests. */
+  screenshots?: Screenshot[];
 }
+export interface Screenshot { n: number; type: ShotType; width: number; height: number; bytes: number; sha256: string; added: string }
 export type LogEntry = { time: string; who: Who; action: string; id: string; kind?: Kind; version?: number };
 
 export class LibraryRefused extends Error {}
@@ -176,6 +184,16 @@ export function categoryOf(v: unknown): Category | null {
 }
 
 /** Tags: short lower-case words, letters, digits, spaces and hyphens; duplicates dropped. */
+/** Package names a piece needs (Stage 4): npm names only, at most LIMITS.dependencies. */
+export function dependenciesOf(v: unknown): string[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) throw new LibraryRefused('dependencies must be a list of package names');
+  const out = [...new Set(v.map((d) => (typeof d === 'string' ? d.trim() : '')))].filter(Boolean);
+  for (const d of out) if (!/^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/.test(d) || d.length > 214) throw new LibraryRefused(`"${d.slice(0, 60)}" is not a package name`);
+  if (out.length > LIMITS.dependencies) throw new LibraryRefused(`At most ${LIMITS.dependencies} dependencies`);
+  return out.sort();
+}
+
 export function tagsOf(v: unknown): string[] {
   if (v === undefined || v === null) return [];
   const list = typeof v === 'string' ? v.split(',') : v;
@@ -210,7 +228,7 @@ export class Library {
   readonly dir: string;
   constructor(dir: string) {
     this.dir = dir;
-    for (const d of ['pieces', 'requests']) mkdirSync(join(dir, d), { recursive: true });
+    for (const d of ['pieces', 'requests', 'request-shots']) mkdirSync(join(dir, d), { recursive: true });
   }
 
   // ------------------------------------------------------------------ files
@@ -299,7 +317,7 @@ export class Library {
   }
 
   /** Adds a new piece with its first version. */
-  add(input: { name: unknown; kind: unknown; content: unknown; madeFrom?: unknown; note?: unknown; category?: unknown; tags?: unknown; licence?: unknown }, by: Who, requestId: string | null = null): Piece {
+  add(input: { name: unknown; kind: unknown; content: unknown; madeFrom?: unknown; note?: unknown; category?: unknown; tags?: unknown; licence?: unknown; author?: unknown; dependencies?: unknown }, by: Who, requestId: string | null = null): Piece {
     const kind = kindOf(input.kind);
     const content = checkContent(kind, input.content);
     refuseAgentShader(content, by);
@@ -312,7 +330,11 @@ export class Library {
       madeFrom: text(input.madeFrom, 'Made from', LIMITS.reference, false) || null, by, made: now(), favourite: false, retired: false, requestId, versions: [],
       category, tags, licence, variants: [],
     };
-    const secret = secretIn(`${p.name}\n${p.madeFrom ?? ''}\n${tags.join(' ')}\n${licence}`);
+    const author = text(input.author, 'Author', LIMITS.author, false);
+    const dependencies = dependenciesOf(input.dependencies);
+    if (author) p.author = author;
+    if (dependencies.length) p.dependencies = dependencies;
+    const secret = secretIn(`${p.name}\n${p.madeFrom ?? ''}\n${tags.join(' ')}\n${licence}\n${author}`);
     if (secret) throw new LibraryRefused(`It looks like it holds a secret (${secret}), so it was not saved`);
     mkdirSync(this.pieceDir(p.id), { recursive: false });
     this.writeVersion(p, content, by, text(input.note, 'Note', LIMITS.note, false));
@@ -335,7 +357,7 @@ export class Library {
   }
 
   /** Owner only: rename, favourite, file under a category, tag, set the licence, or remove from the library (kept on disk with its history; can be restored). */
-  update(id: string, change: { name?: unknown; favourite?: unknown; retired?: unknown; category?: unknown; tags?: unknown; licence?: unknown; madeFrom?: unknown }): Piece {
+  update(id: string, change: { name?: unknown; favourite?: unknown; retired?: unknown; category?: unknown; tags?: unknown; licence?: unknown; madeFrom?: unknown; author?: unknown }): Piece {
     const p = this.loadPiece(id);
     if (change.name !== undefined) p.name = text(change.name, 'Name', LIMITS.name);
     if (change.favourite !== undefined) p.favourite = change.favourite === true;
@@ -344,7 +366,8 @@ export class Library {
     if (change.tags !== undefined) p.tags = tagsOf(change.tags);
     if (change.licence !== undefined) p.licence = text(change.licence, 'Licence', LIMITS.licence, false) || defaultLicence(p.by);
     if (change.madeFrom !== undefined) p.madeFrom = text(change.madeFrom, 'Source', LIMITS.reference, false) || null;
-    const secret = secretIn(`${p.name}\n${p.madeFrom ?? ''}\n${p.tags.join(' ')}\n${p.licence}`);
+    if (change.author !== undefined) { const a = text(change.author, 'Author', LIMITS.author, false); if (a) p.author = a; else delete p.author; }
+    const secret = secretIn(`${p.name}\n${p.madeFrom ?? ''}\n${p.tags.join(' ')}\n${p.licence}\n${p.author ?? ''}`);
     if (secret) throw new LibraryRefused(`It looks like it holds a secret (${secret}), so it was not saved`);
     this.savePiece(p);
     this.log('owner', change.retired === true ? 'remove' : change.retired === false ? 'restore' : 'update', id, p.kind);
@@ -453,6 +476,51 @@ export class Library {
     return r;
   }
 
+  // ------------------------------------------------------------------ screenshots (Stage 4, D-040)
+  private shotFile(id: string, s: Pick<Screenshot, 'n' | 'type'>) {
+    this.requestFile(id); // checks the id
+    return join(this.dir, 'request-shots', id, `${s.n}.${s.type === 'jpeg' ? 'jpg' : s.type}`);
+  }
+
+  /** Owner: attach a screenshot (already re-encoded by the browser) to a request. */
+  addScreenshot(id: string, image: Buffer): Request {
+    const r = this.request(id);
+    if (r.status === 'cancelled') throw new LibraryRefused('This request was cancelled');
+    const shots = r.screenshots ?? [];
+    if (shots.length >= SHOT_LIMITS.perRequest) throw new LibraryRefused(`At most ${SHOT_LIMITS.perRequest} screenshots on a request`);
+    let info;
+    try { info = checkScreenshot(image); } catch (e) { if (e instanceof ScreenshotRefused) throw new LibraryRefused(e.message); throw e; }
+    const s: Screenshot = { n: Math.max(0, ...shots.map((x) => x.n)) + 1, ...info, sha256: createHash('sha256').update(image).digest('hex'), added: now() };
+    mkdirSync(join(this.dir, 'request-shots', id), { recursive: true });
+    writeFileSync(this.shotFile(id, s), image, { flag: 'wx' });
+    r.screenshots = [...shots, s];
+    this.put(this.requestFile(id), r);
+    this.log('owner', 'screenshot', id, r.kind);
+    return r;
+  }
+
+  /** Owner: take a screenshot off a request (the file is deleted). */
+  removeScreenshot(id: string, n: number): Request {
+    const r = this.request(id);
+    const s = (r.screenshots ?? []).find((x) => x.n === n);
+    if (!s) throw new LibraryRefused('Unknown screenshot');
+    r.screenshots = (r.screenshots ?? []).filter((x) => x.n !== n);
+    this.put(this.requestFile(id), r);
+    rmSync(this.shotFile(id, s), { force: true });
+    this.log('owner', 'screenshot-remove', id, r.kind);
+    return r;
+  }
+
+  /** A screenshot's bytes, checked again against what was recorded. */
+  screenshot(id: string, n: number): { info: Screenshot; image: Buffer } {
+    const r = this.request(id);
+    const s = (r.screenshots ?? []).find((x) => x.n === n);
+    if (!s) throw new LibraryRefused('Unknown screenshot');
+    const image = readFileSync(this.shotFile(id, s));
+    if (createHash('sha256').update(image).digest('hex') !== s.sha256) throw new LibraryRefused('That screenshot changed on disk since it was attached');
+    return { info: s, image };
+  }
+
   /** Text an owner can paste into any agent to fulfil a request by hand (no agent key needed to read it). */
   handoff(id: string): string {
     const r = this.request(id);
@@ -461,6 +529,7 @@ export class Library {
       '',
       `What I saw: ${r.reference}`,
       r.prompt ? `What I want: ${r.prompt}` : '',
+      r.screenshots?.length ? `Screenshots: ${r.screenshots.length} (${r.screenshots.map((s) => `${s.width}x${s.height}`).join(', ')}). With an agent key, GET /api/library/requests/${r.id}/screenshots/<n> for n = ${r.screenshots.map((s) => s.n).join(', ')} returns each as a data URL. Use them for the look only: do not copy text, logos, photos or other assets from them.` : '',
       '',
       CODE_KINDS.includes(r.kind)
         ? 'Reply with one React component file (.tsx), default export, plain CSS or inline styles in the file, no packages other than react, no network requests, and props with sensible defaults. Respect prefers-reduced-motion.'

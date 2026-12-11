@@ -21,6 +21,8 @@ export interface InsertionReview {
   hydration: { directive: string | null; reason: string } | null;
   findings: { severity: string; file: string; line: number; detail: string }[];
   notes: string[];
+  /** Stage 4 (D-040): what the owner must confirm about their right to use the code. */
+  rightsToConfirm?: string[];
 }
 
 export interface InsertionEntry {
@@ -63,12 +65,15 @@ export function AddComponent({ projectId, target, initial, prefill, piece, onClo
   const [review, setReview] = useState<InsertionReview | null>(initial);
   const [okFiles, setOkFiles] = useState(false);
   const [okPackages, setOkPackages] = useState(false);
+  const [okRights, setOkRights] = useState(false);
+  const [author, setAuthor] = useState('');
+  const [saveToLibrary, setSaveToLibrary] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
   const check = async () => {
     if (!target) return;
-    setBusy('Checking the code with the site\'s own parser...'); setError(''); setReview(null); setOkFiles(false); setOkPackages(false);
+    setBusy('Checking the code with the site\'s own parser...'); setError(''); setReview(null); setOkFiles(false); setOkPackages(false); setOkRights(false);
     try {
       const r = piece
         ? await api.post<{ insertion: InsertionReview }>(`/api/projects/${projectId}/insert/piece`, {
@@ -91,13 +96,25 @@ export function AddComponent({ projectId, target, initial, prefill, piece, onClo
     setBusy(review.packageAction === 'install' ? 'Installing packages with npm, then writing the files...' : review.packageAction === 'remove' ? 'Writing the files, then removing packages with npm...' : 'Writing the files...');
     setError('');
     try {
-      const r = await api.post<{ insertion: InsertionEntry }>(`/api/projects/${projectId}/insertions/${review.id}/apply`, { approveFiles: okFiles, approvePackages: okPackages });
+      const r = await api.post<{ insertion: InsertionEntry }>(`/api/projects/${projectId}/insertions/${review.id}/apply`, { approveFiles: okFiles, approvePackages: okPackages, ...(needsRights ? { confirmRights: okRights } : {}) });
+      // Stage 4 (D-040): keep the pasted code in the library with where it came from, its licence,
+      // its author and the packages it needs. The page change is already saved either way.
+      if (saveToLibrary && !piece && review.kind === 'insert') {
+        setBusy('Saved. Keeping a copy in your library...');
+        try {
+          await api.post('/api/library/pieces', {
+            name: review.componentName, kind: 'component', content: { code }, madeFrom: source.trim() || undefined, licence: licence.trim() || undefined,
+            author: author.trim() || undefined, dependencies: [...review.packages.map((p) => p.name), ...review.existingPackages],
+          });
+        } catch (e) { setError(`Added to the page, but not saved to the library: ${(e as Error).message}`); }
+      }
       setBusy('Saved. Reloading the preview to check it...');
       await onApplied(r.insertion, review);
     } catch (e) { setError((e as Error).message); setBusy(''); }
   };
 
   const needsPackages = review ? review.packageAction !== 'none' : false;
+  const needsRights = !!review && review.kind === 'insert' && (review.rightsToConfirm?.length ?? 0) > 0;
   const warnings = review ? review.findings.filter((f) => f.severity === 'warn') : [];
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="add-title">
@@ -115,7 +132,9 @@ export function AddComponent({ projectId, target, initial, prefill, piece, onClo
               <div className="row-fields">
                 <label className="stack">Where it came from <small>(optional)</small><input value={source} onChange={(e) => setSource(e.target.value)} aria-label="Where it came from" /></label>
                 <label className="stack">Licence <small>(optional)</small><input value={licence} onChange={(e) => setLicence(e.target.value)} aria-label="Licence" /></label>
+                <label className="stack">Author <small>(optional)</small><input value={author} onChange={(e) => setAuthor(e.target.value)} aria-label="Author" /></label>
               </div>
+              <label className="ack"><input type="checkbox" checked={saveToLibrary} onChange={(e) => setSaveToLibrary(e.target.checked)} aria-label="Also keep it in my library" aria-describedby="keep-details" /> Also keep it in my library <small id="keep-details">(with where it came from, its licence, author and the packages it needs)</small></label>
             </>)}
             <fieldset className="row-fields">
               <legend>Put it {target ? <>next to <code>{target.label}</code></> : ''}</legend>
@@ -165,9 +184,10 @@ export function AddComponent({ projectId, target, initial, prefill, piece, onClo
             )}
             {review.existingPackages.length > 0 && <p className="hint">Uses packages the project already has: {review.existingPackages.join(', ')}</p>}
             <label className="ack"><input type="checkbox" checked={okFiles} onChange={(e) => setOkFiles(e.target.checked)} /> I have read {review.kind === 'insert' ? 'every new file' : 'every file change'} and the page change above.</label>
+            {needsRights && <label className="ack"><input type="checkbox" checked={okRights} onChange={(e) => setOkRights(e.target.checked)} /> I have the right to use this code on this site ({review.rightsToConfirm!.length === 1 ? 'see the note above' : 'see the notes above'}).</label>}
             {needsPackages && <label className="ack"><input type="checkbox" checked={okPackages} onChange={(e) => setOkPackages(e.target.checked)} /> {review.packageAction === 'install' ? `Install ${review.packages.map((p) => `${p.name}@${p.version}`).join(', ')} with npm.` : `Remove ${review.packages.map((p) => p.name).join(', ')} and put package.json and the lockfile back.`}</label>}
             <div className="row-actions">
-              <button type="button" className="primary" onClick={() => void approve()} disabled={!okFiles || (needsPackages && !okPackages) || !!busy}>{review.kind === 'insert' ? 'Approve and add' : 'Approve revert'}</button>
+              <button type="button" className="primary" onClick={() => void approve()} disabled={!okFiles || (needsPackages && !okPackages) || (needsRights && !okRights) || !!busy}>{review.kind === 'insert' ? 'Approve and add' : 'Approve revert'}</button>
               <button type="button" onClick={() => void cancel()} disabled={!!busy}>Cancel</button>
             </div>
           </div>

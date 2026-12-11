@@ -1181,6 +1181,7 @@ Linux, Node v22.23.5, Playwright 1.63.0 Chromium, 1600×1000 @2x and 390×844.
 What the e2e test covers:
 - Starters are added once, with sandboxed, script-free thumbnails.
 - **For every control on all four starters** (60 controls: 17, 18, 16 and 9), changing it changes the preview's computed style at rest, hovered, pressed or with keyboard focus. Animations are paused at 700 ms and transitions finished first, and the check is shown to be repeatable.
+  - **Correction (11 Dec 2026):** this check also counted custom properties, which every element inherits, so it could not fail. It now leaves them out; see "Workshop control check corrected" below.
 - The preview never navigates.
 - Sliders and colour pickers drive the same values as the boxes.
 - The phone preview is exactly 390 px wide inside.
@@ -1213,3 +1214,22 @@ Full chain on commit `3ebeeeb` (`npm run typecheck && npm run licences && npm ru
 | platform | 6/6 |
 
 GitHub CI and Windows: NOT RUN for this branch. CI runs only on pull requests to `main`.
+
+## Workshop control check corrected, branch `claude/stage3a-workshop`, 11 Dec 2026
+
+**What was wrong.** The workshop e2e test's "every control changes the preview" check compared every computed property of every element. Chrome lists custom properties (`--name`) among them, and every element inherits them. So changing any control always changed the snapshot, and the check could not fail. Claimed as proven in D-036, PR #21 and the owner's updates 10 and 11; it was not.
+
+**Fix.**
+- The snapshot leaves custom properties out, so only painted properties count.
+- A control whose first value changes nothing is tried at the other end of its numeric range. The value used is recorded.
+- Every failure is collected and reported together.
+
+**Run.** Command `node --test --test-timeout=300000 --test-concurrency=1 tests/e2e/ui.test.ts`. Code `887b480` plus this test change, Linux, Node 22.23.5, Playwright 1.63.0 Chromium, viewport 1600 × 1000.
+
+| Check | Result |
+| --- | --- |
+| `tests/e2e/ui.test.ts` | 13/13 pass |
+| Controls proven | 60 of 60 on the four starters |
+| Proven only at the other end | Simple nav bar "Maximum width": nothing changes at 1440 px (wider than the preview frame); the layout changes at 320 px |
+
+No piece needed changing.

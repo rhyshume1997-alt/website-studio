@@ -122,7 +122,10 @@ test('vertical slice: open fixture, click the button, change colour and padding,
   await page.getByLabel('background-color', { exact: true }).press('Enter');
   await page.getByLabel('padding', { exact: true }).fill('1rem 2rem');
   await page.getByLabel('padding', { exact: true }).press('Enter');
-  const preview = await frame.locator('a.btn').evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, padding: getComputedStyle(el).padding }));
+  // The preview applies each temporary edit asynchronously: wait for both, rather than reading at once.
+  const readPreview = () => frame.locator('a.btn').evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, padding: getComputedStyle(el).padding }));
+  let preview = await readPreview();
+  for (let i = 0; i < 50 && (preview.bg !== 'rgb(15, 118, 110)' || preview.padding !== '16px 32px'); i++) { await page.waitForTimeout(100); preview = await readPreview(); }
   evidence.temporaryPreview = preview;
   assert.deepEqual(preview, { bg: 'rgb(15, 118, 110)', padding: '16px 32px' });
   assert.equal(readFileSync(tokens, 'utf8'), tokensBefore, 'files untouched by temporary edits');

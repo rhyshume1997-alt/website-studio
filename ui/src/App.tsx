@@ -119,6 +119,8 @@ export function App() {
   const inspectSeqRef = useRef(0);
   const inspectAbortRef = useRef<AbortController | null>(null);
   const readyCount = useRef(0);
+  /** How many times the preview has reported the dev server's error box (counted, not trusted). */
+  const devErrorBoxes = useRef(0);
   const logCount = useRef(0);
   const blockedCount = useRef(0);
   const project = projects.find((p) => p.id === projectId) ?? null;
@@ -281,7 +283,7 @@ export function App() {
       if (activeProjectRef.current !== boundProject) return;
       selectedPathRef.current = s.domPath; setSelected(s); setSelectedProjectId(boundProject); setMedia(null); setLevelChoice({}); void inspectSelection(s);
     };
-    c.onBrowserError = (e) => { if (activeProjectRef.current === boundProject) setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `${e.message}${e.source ? ` (${e.source}${e.line ? `:${e.line}` : ''})` : ''}`, kind: 'browser' }]); };
+    c.onBrowserError = (e) => { if (activeProjectRef.current === boundProject && e.source === 'dev-server error box') devErrorBoxes.current++; if (activeProjectRef.current === boundProject) setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `${e.message}${e.source ? ` (${e.source}${e.line ? `:${e.line}` : ''})` : ''}`, kind: 'browser' }]); };
     c.onBlockedRequest = (b) => { if (activeProjectRef.current === boundProject) { const text = `Blocked outside request (${b.directive}): ${b.url || '(inline)'}`; setErrors((x) => (x.some((y) => y.text === text) ? x : [...x.slice(-199), { time: new Date().toLocaleTimeString(), text, kind: 'blocked' }])); } };
     c.onRejected = (reason, detail) => {
       setErrors((x) => [...x.slice(-199), { time: new Date().toLocaleTimeString(), text: `Ignored a message: ${reason}`, kind: 'security' }]);
@@ -302,6 +304,22 @@ export function App() {
     const before = readyCount.current;
     iframe.src = dev.previewOrigin + route;
     return waitReady(before, 20000);
+  };
+
+  /**
+   * Reloads the preview after files were removed. If the dev server shows its error box (it can, for
+   * a moment, when the previous version of the page still imported a removed file), Studio asks it
+   * to drop its cached modules for those files and reloads again, up to three times. Writes nothing.
+   */
+  const reloadUntilNoDevError = async (files: string[]) => {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const before = devErrorBoxes.current;
+      await reloadPreview();
+      await sleep(1200);
+      if (devErrorBoxes.current === before) return true;
+      if (project && files.length) await api.post(`/api/projects/${project.id}/dev/sync`, { files: files.slice(0, 20) }).catch(() => undefined);
+    }
+    return false;
   };
 
   const goto = (r: string) => {
@@ -514,7 +532,9 @@ export function App() {
         const items = await clientRef.current?.tree().catch(() => []) ?? [];
         found = items.some((i) => i.id === entry.usageId);
       }
-    } else await reloadPreview();
+    }
+    const clean = rv.kind === 'revert' ? await reloadUntilNoDevError([rv.page, ...rv.files.map((f) => f.rel)]) : true;
+    if (rv.kind === 'insert' && !entry.usageId) await reloadPreview();
     setAddComp(null);
     await refreshChanges();
     if (rv.kind === 'insert') {
@@ -522,8 +542,9 @@ export function App() {
       setInsertCheck({ ok: found, text }); setNotice({ kind: found ? 'ok' : 'error', text }); setTab('added');
       if (found && entry.usageId) clientRef.current?.select(entry.usageId);
     } else {
-      setInsertCheck({ ok: true, text: `${rv.componentName} was removed and the files were put back.` });
-      setNotice({ kind: 'ok', text: `Revert saved: ${rv.componentName} was removed.` });
+      const text = clean ? `${rv.componentName} was removed and the files were put back.` : `${rv.componentName} was removed and the files were put back, but the preview still shows a dev server error. Check Browser errors and Dev server output.`;
+      setInsertCheck({ ok: clean, text });
+      setNotice(clean ? { kind: 'ok', text: `Revert saved: ${rv.componentName} was removed.` } : { kind: 'error', text: `Revert saved: ${rv.componentName} was removed, but the preview still shows a dev server error. Check Browser errors and Dev server output.` });
     }
   };
   const revertInsertion = async (e: InsertionEntry) => {

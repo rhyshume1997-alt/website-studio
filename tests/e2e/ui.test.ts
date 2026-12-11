@@ -1185,7 +1185,10 @@ test('add a shader piece (Stage 3c, D-039): the review flags its one script, it 
   assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'page byte-for-byte as before');
   assert.deepEqual(readdirSync(compDir).sort(), compsBefore, 'the new component file is gone');
   await page.waitForTimeout(1500);
-  assert.equal(await frame.locator('vite-error-overlay').count(), 0, 'no dev-server error after the revert');
+  const overlay = frame.locator('vite-error-overlay');
+  if (await overlay.count()) assert.fail(`no dev-server error after the revert, but the preview shows: ${(await overlay.evaluate((e) => (e.shadowRoot ?? e).textContent ?? '').catch((x: Error) => x.message)).replace(/\s+/g, ' ').slice(0, 800)}`);
+  // Studio's own message says the files were put back with no error left in the preview.
+  assert.match(await page.locator('.notice-ok').first().textContent() ?? '', /^Revert saved: WaveLines was removed\.×?$/);
 });
 
 test('references and imports (Stage 4, D-040): screenshots on a request, a licence that forbids sharing is refused, an unknown one needs the owner, and the import is kept with its details', async () => {

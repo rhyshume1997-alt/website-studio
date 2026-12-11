@@ -512,7 +512,7 @@ The owner asked on 6 Dec 2026: "allow me to drop in URLs of sites to edit, that 
   - Types: length, colour, number, time, easing, select and shadow.
   - Groups: corners, spacing, size, colours, border, shadow, text, opacity, hover and press, motion, and animation.
   - Lengths, numbers and times must declare a range.
-- **No decorative controls.** A parameter the CSS never uses as `var(--name)` is refused when the piece is saved. The e2e test also checks, for every control of every starter piece, that changing it changes the preview's computed style at rest, hovered, pressed or with keyboard focus.
+- **No decorative controls.** A parameter the CSS never uses as `var(--name)` is refused when the piece is saved. The e2e test also checks, for every control of every starter piece, that changing it changes a painted computed style (not a custom property) at rest, hovered, pressed or with keyboard focus. **Correction (11 Dec 2026):** the first version of this check also counted custom properties (`--name`), which Chrome lists in computed styles and every element inherits, so it could not fail. With custom properties left out, Simple nav bar's "Maximum width" changed nothing at its top value (1440 px is wider than the preview frame) but does at its bottom value, so the test now tries the other end of a numeric range before calling a control decorative, and records which value it used.
 - **Values** are checked for their type and range on every save, every variant and every preview. Anything that could end a declaration or load something is refused: `;`, braces, `<`, `>`, backslashes, comments, `url()`, `var()` and `expression()`.
 - **Markup** is static only:
   - Refused tags: script, frames, object, embed, link, meta, base, style and template.

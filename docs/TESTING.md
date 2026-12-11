@@ -974,3 +974,12 @@ Same clone method, machine and versions. CPU 45 to 62% before starting, mostly f
 | `node --test tests/e2e/ui.test.ts` with the tests waiting for each change to be listed before the next | 7 of 11 passed; 4 failed in different places (an approval's result notice did not appear within 60 seconds; a disabled Review diff; a selection that did not register within 30 seconds). |
 
 The same UI tests passed 11 of 11 on 7 Dec on `2d0d309`, and the application code has not changed since `59ca937` (only tests, comments and documents). The failures move between runs, so they are treated as caused by the machine's state on 11 Dec, not as a result. The waits added to the tests are kept because they are correct either way. The full chain on this branch is still to be run on a quiet machine: NOT RUN cleanly yet.
+
+#### Clean full chain on `bc91ce9`
+
+With the file-syncing program stopped (CPU 7 to 12% before starting), same clone method, machine and versions. Two more test-only fixes first: the Tailwind test waits for the inspector to show each element's classes and for each change to be counted (`357dba4`, `bc91ce9`); a debug screenshot showed the change was noted but the first version of the wait looked for a button where the count is a tab.
+
+| Run | Result |
+| --- | --- |
+| Full chain on `bc91ce9` | typecheck, licences and UI build passed; unit 170 of 170; Phase 0 16 of 16; e2e 28 passed, 1 skipped (the designed Windows skip), 0 failed; isolation 4 of 4; platform 6 of 6 |
+| GitHub Actions | NOT RUN: the workflows run only for pull requests into `main`, and this branch's pull request is based on `claude/agent-access` (#17) |

@@ -389,7 +389,8 @@ test('9. preview and customise a shader: speed, size and colours, checked by rea
   assert.ok(glow.centre[1] > glow.centre[0], `the centre turns green: ${glow.centre}`);
   assert.ok(!same(glow.edge, size.edge), `a bigger glow reaches the edge: ${glow.edge} -> ${size.edge}`);
   assert.ok(!same(size.centre, speed.centre) || !same(size.edge, speed.edge), 'speed moves the frame drawn at the same time');
-  assert.ok(back.corner.every((v) => v > 150), `a white background lightens the corner: ${back.corner}`);
+  // The big green glow still reaches the corner, so it is not pure white: every channel gets clearly lighter.
+  assert.ok(back.corner.every((v, i) => v > speed.corner[i] + 40), `a white background lightens the corner: ${speed.corner} -> ${back.corner}`);
   await shot('09-shader.png');
   await closeWorkshop();
 });

@@ -1507,4 +1507,13 @@ The race did not happen in this local run, so this run shows the change breaks n
 | platform | 6/6 |
 | workflow | 13/13 (`test-artifacts/workflow-2026-12-11T08-43-14-709Z`) |
 
-The Windows race cannot be reproduced on Linux, so this run shows the change breaks nothing. GitHub CI on Windows is the check: NOT RUN at the time of writing.
+The Windows race cannot be reproduced on Linux, so this run shows the change breaks nothing.
+
+**GitHub CI on the pull request, commit `e21d98d`.**
+- Linux run 48747604612: success.
+- Windows run 48747604478: failure, workflow 12/13, for a different reason. The error box did not appear. Instead, Studio's page logged `Failed to load resource: net::ERR_CONNECTION_REFUSED` with no address.
+- The likely cause is the test, not Studio. In step 11 the test stopped Studio while Studio's page was still open, and that page's next check-in was refused. It shows only when a check-in lands in the gap.
+- **Test change:**
+  - Studio's page now goes to `about:blank` before Studio stops, as closing the window would.
+  - The suite records every failed request with its address and frame (`failedRequests` in `workflow-results.json`), and the console check prints them.
+- **Re-run:** workflow 13/13 on Linux (`test-artifacts/workflow-2026-12-11T08-57-59-207Z`). The only failed requests were `net::ERR_ABORTED` preview reloads, cut short by the next reload.

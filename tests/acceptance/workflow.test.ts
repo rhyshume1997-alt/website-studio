@@ -24,7 +24,8 @@
 import '../../src/service/netguard.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { cp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -40,7 +41,8 @@ const WORK = join(RUN, 'my-site');
 const SOURCE = join(RUN, 'source-repo');
 const COPIES = join(RUN, 'StudioWork');
 const DATA = join(RUN, 'studio-data');
-const PROMPTS = join(RUN, 'prompt-library');
+// The prompt library must live outside Studio's repository (a private user folder).
+const PROMPTS = mkdtempSync(join(tmpdir(), 'ws-workflow-prompts-'));
 process.env.WS_NETGUARD_LOG = join(RUN, 'netguard-service.log');
 
 type Studio = Awaited<ReturnType<typeof startStudio>>;

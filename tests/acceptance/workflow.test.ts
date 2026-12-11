@@ -299,7 +299,7 @@ test('7. an original from a reference: the owner asks, a scripted agent answers,
   await lib().getByLabel('What you want').fill('Same idea, in my colours');
   await lib().getByLabel('Screenshots').setInputFiles([ref]);
   await lib().getByRole('button', { name: 'Ask for it' }).click();
-  await lib().getByText(/^Asked with 1 of 1 screenshots\./).waitFor({ timeout: 30_000 });
+  await lib().getByText(/^Asked with 1 of 1 screenshot\./).waitFor({ timeout: 30_000 });
 
   // The scripted agent: its own key, from the file Studio writes for agents.
   const access = JSON.parse(readFileSync(join(DATA, 'agent-access.json'), 'utf8')) as { url: string };

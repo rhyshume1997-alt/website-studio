@@ -1312,7 +1312,7 @@ No piece needed changing.
 
 | Check | Result |
 | --- | --- |
-| typecheck, licences, build:ui | pass. Licences: the only exception is the existing indirect `tslib@2.9.1` (0BSD) |
+| typecheck, licences, build:ui | pass. Licences: only the indirect exceptions already listed in DECISIONS (`lightningcss*` MPL-2.0, `tslib` 0BSD; in the fixture, `@img/sharp-*` LGPL-3.0-or-later). Corrected on 11 December 2026: this row first said `tslib` was the only one |
 | unit | 211/211 |
 | Phase 0 | 16/16 |
 | e2e | 38/38 |
@@ -1338,7 +1338,7 @@ Linux, Node 22.23.5, Playwright 1.63.0 (Chromium 158.0.8127.36). UI e2e viewport
 
 | Check | Result |
 | --- | --- |
-| typecheck, licences, build:ui | pass. Licences: the only exception is the existing indirect `tslib@2.9.1` (0BSD) |
+| typecheck, licences, build:ui | pass. Licences: only the indirect exceptions already listed in DECISIONS (`lightningcss*` MPL-2.0, `tslib` 0BSD; in the fixture, `@img/sharp-*` LGPL-3.0-or-later). Corrected on 11 December 2026: this row first said `tslib` was the only one |
 | unit | 217/217 |
 | Phase 0 | 16/16 |
 | e2e | **34/39** |
@@ -1375,7 +1375,7 @@ Linux, Node 22.23.5, Playwright 1.63.0 (Chromium 158.0.8127.36). UI e2e viewport
 
 | Check | Result |
 | --- | --- |
-| typecheck, licences, build:ui | pass. Licences: the only exception is the existing indirect `tslib@2.9.1` (0BSD) |
+| typecheck, licences, build:ui | pass. Licences: only the indirect exceptions already listed in DECISIONS (`lightningcss*` MPL-2.0, `tslib` 0BSD; in the fixture, `@img/sharp-*` LGPL-3.0-or-later). Corrected on 11 December 2026: this row first said `tslib` was the only one |
 | unit | 221/221, including `stage4.test.ts` 4/4 |
 | Phase 0 | 16/16 |
 | e2e | **31/40** |
@@ -1416,7 +1416,7 @@ Linux, Node 22.23.5, Playwright 1.63.0 (Chromium 158.0.8127.36). UI e2e viewport
 
 | Check | Result |
 | --- | --- |
-| typecheck, licences, build:ui | pass. Licences: the only exception is the existing indirect `tslib@2.9.1` (0BSD) |
+| typecheck, licences, build:ui | pass. Licences: only the indirect exceptions already listed in DECISIONS (`lightningcss*` MPL-2.0, `tslib` 0BSD; in the fixture, `@img/sharp-*` LGPL-3.0-or-later). Corrected on 11 December 2026: this row first said `tslib` was the only one |
 | unit | 222/222, including the new `box-shadow` test |
 | Phase 0 | 16/16 |
 | e2e | 40/40 (`test-artifacts/e2e-2026-12-11T01-29-42-707Z`) |
@@ -1454,3 +1454,28 @@ Linux, Node 22.23.5, Playwright 1.63.0 (Chromium 158.0.8127.36). UI e2e viewport
 8. Dev server messages from the preview are recorded separately from Studio's own.
 
 GitHub CI (where the suite is now a step on Linux and Windows) and Windows: NOT RUN for this branch, because CI runs only on pull requests to `main`. The owner's own Windows run is still D10.
+
+## Fix: dev server error box after a revert (Linux CI on main)
+
+**Why.** GitHub CI on `main` at `718518d` (Linux run 48736679713) failed 2 of 40 e2e tests. Windows run 48736679726 passed everything, including workflow 13/13.
+- Test 35 (add a shader piece): after the revert removed `WaveLines.astro`, the preview showed the dev server's error box (`vite-error-overlay`). The old page still imported the removed file.
+- Test 36 failed because that box was still over the page and blocked its click.
+
+**Fix.**
+- The bridge reports the error box through the existing `browser-error` message, with source `dev-server error box`.
+- After an insertion revert, Studio reloads the preview. If the box appears, Studio clears the dev server's cached modules for the reverted files and reloads again, up to 3 times. If the box is still there, Studio says so instead of reporting a clean revert.
+- Test 35 now prints the box's text if it ever fails, and checks that Studio's message says the revert was clean.
+
+**Run.** Commit `e29f0b9`, Node 22.23.5, Playwright 1.63.0 (Chromium 158.0.8127.36), viewport 1440×900, Linux.
+
+| Check | Result |
+| --- | --- |
+| typecheck, licences, build:ui | pass. Licences: only the indirect exceptions already listed in DECISIONS (`lightningcss*` MPL-2.0, `tslib` 0BSD; in the fixture, `@img/sharp-*` LGPL-3.0-or-later) |
+| unit | 222/222 |
+| Phase 0 | 16/16 |
+| e2e | 40/40, run on 2 CPU cores (`taskset -c 0,1`) to copy the slower CI runner (`test-artifacts/e2e-2026-12-11T07-45-48-441Z`) |
+| isolation | 4/4 |
+| platform | 6/6 |
+| workflow | 13/13 (`test-artifacts/workflow-2026-12-11T07-53-03-407Z`) |
+
+The race did not happen in this local run, so this run shows the change breaks nothing; it does not prove the retry works. GitHub CI on the pull request is the real check: NOT RUN at the time of writing.

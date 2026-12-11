@@ -448,7 +448,7 @@ test('Tailwind classes (C2): swap utilities on an element and on a component usa
   await page.waitForFunction(() => (document.querySelector('[aria-label="Tailwind classes"]') as HTMLInputElement | null)?.value.includes('rounded-md'));
   await page.getByLabel('Tailwind classes', { exact: true }).fill('inline-block rounded-none bg-sky-700 px-8 py-2 text-white');
   await page.getByLabel('Tailwind classes', { exact: true }).press('Enter');
-  await page.getByRole('button', { name: 'Diff (1 pending)' }).waitFor();
+  await page.getByText('Diff (1 pending)', { exact: true }).waitFor();
 
   // Component usage: the className passed to Badge.
   await frame.locator('section.tw span.badge').click();
@@ -457,7 +457,7 @@ test('Tailwind classes (C2): swap utilities on an element and on a component usa
   await page.waitForFunction(() => (document.querySelector('[aria-label="Tailwind classes"]') as HTMLInputElement | null)?.value.includes('rounded-full'));
   await page.getByLabel('Tailwind classes', { exact: true }).fill('rounded-md px-3');
   await page.getByLabel('Tailwind classes', { exact: true }).press('Enter');
-  await page.getByRole('button', { name: 'Diff (2 pending)' }).waitFor();
+  await page.getByText('Diff (2 pending)', { exact: true }).waitFor();
   assert.equal(readFileSync(twFile, 'utf8'), before, 'nothing written before approval');
 
   await page.getByRole('button', { name: 'Review diff' }).click();

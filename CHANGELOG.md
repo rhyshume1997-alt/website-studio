@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased: preview after a revert
+
+- **No leftover error box after removing a piece.** When a revert removes a component, the site's dev server can show its error box for a moment, because the old page still pointed at the removed file. Studio now notices the box, clears the dev server's cached copy of those files and reloads the preview, up to three times. If the box is still there, Studio says so instead of reporting a clean revert.
+
 ## Unreleased: workflow suite, Stage 5 (D-041)
 
 - **Shadows.** The inspector has a new "Effects" section, where you can change an element's shadow like any other style.

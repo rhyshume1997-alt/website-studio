@@ -759,6 +759,24 @@
     return origError.apply(this, args);
   };
 
-  const ready = () => { attachOverlay(); post('ready', { path: location.pathname, title: document.title }); };
+  // The dev server's own error box (Vite and Astro both use this element). Reported so Studio can
+  // tell when the preview is showing a build error rather than the page, e.g. a moment after a
+  // revert removes a file the previous version of the page still imported.
+  const DEV_OVERLAY = 'vite-error-overlay';
+  const reportDevError = (el) => {
+    let text = '';
+    try { text = String((el.shadowRoot || el).textContent || '').replace(/\s+/g, ' ').trim(); } catch { /* ignore */ }
+    post('browser-error', { message: ('The dev server showed an error in the preview: ' + (text || '(no details)')).slice(0, 500), source: 'dev-server error box', line: 0 });
+  };
+  const watchDevErrors = () => {
+    const existing = document.querySelector(DEV_OVERLAY);
+    if (existing) reportDevError(existing);
+    if (!document.body) return;
+    new MutationObserver((list) => {
+      for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1 && n.localName === DEV_OVERLAY) reportDevError(n);
+    }).observe(document.body, { childList: true });
+  };
+
+  const ready = () => { attachOverlay(); watchDevErrors(); post('ready', { path: location.pathname, title: document.title }); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
 })();

@@ -53,6 +53,7 @@ let context: BrowserContext;
 let page: Page;
 const evidence: Record<string, unknown> = {};
 const consoleProblems: string[] = [];
+const previewConsole: string[] = [];
 const installs: string[] = [];
 /** What the copy's files held before Studio touched them. */
 let original: Map<string, string>;
@@ -94,7 +95,14 @@ before(async () => {
   browser = await chromium.launch();
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, recordVideo: { dir: join(RUN, 'video'), size: { width: 1440, height: 900 } } });
   page = await context.newPage();
-  page.on('console', (m) => { if (m.type() === 'error') consoleProblems.push(m.text()); });
+  // Studio's own page must log no errors. Messages from the site's dev server inside the preview
+  // frame (another origin) are recorded separately and reported, not hidden.
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const from = m.location().url;
+    if (from && !from.startsWith(studio.origin)) previewConsole.push(`${m.text()} (${from.replace(/\?.*$/, '')})`);
+    else consoleProblems.push(m.text());
+  });
   page.on('pageerror', (e) => consoleProblems.push(`pageerror: ${e.message}`));
 });
 
@@ -105,7 +113,7 @@ after(async () => {
       node: process.version, platform: `${process.platform} ${process.arch}`, chromium: browser?.version(),
       viewport: 'Studio window 1440x900; preview checked at 1440 and 390', command: 'npm run test:workflow',
     },
-    evidence, consoleProblems,
+    evidence, consoleProblems, previewConsole,
   }, null, 2));
   await context?.close();
   await browser?.close();
@@ -513,5 +521,9 @@ test('13. revert everything: the files match the original byte-for-byte, and an 
   await shot('13-reverted.png');
   // Studio's own records: nothing it wrote is left in the project.
   assert.equal(readdirSync(join(WORK, 'src/components')).sort().join(','), [...original.keys()].filter((f) => f.startsWith('components/')).map((f) => f.slice(11)).sort().join(','));
-  assert.deepEqual(consoleProblems.filter((p) => !/allow-scripts and allow-same-origin/.test(p)), [], 'no console errors');
+  assert.deepEqual(consoleProblems.filter((p) => !/allow-scripts and allow-same-origin/.test(p)), [], 'no console errors on Studio\'s page');
+  // The site's dev server may say it could not hot-reload a component file the revert deleted; the
+  // preview must still end up clean, with no error overlay.
+  assert.equal(await preview().locator('vite-error-overlay').count(), 0, `no dev server error overlay: ${previewConsole.join(' | ')}`);
+  evidence.previewConsole = previewConsole;
 });

@@ -827,13 +827,24 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
       default: return p.default === 'none' ? '0 0 0 6px rgb(255 0 0)' : 'none';
     }
   };
+  // The other end of a numeric range. A width or maximum width set wider than the preview frame
+  // changes nothing there, so a control whose first value changed nothing is tried at its other end too.
+  const otherEnd = (p: P, tried: string): string | null => {
+    if (!['length', 'number', 'time'].includes(p.type) || p.min === undefined) return null;
+    const unit = /[a-z%]+$/i.exec(p.default)?.[0] ?? (p.type === 'time' ? 'ms' : '');
+    const end = Number.parseFloat(tried) === p.max ? p.min : p.max!;
+    const v = `${Number(end.toFixed(4))}${unit}`;
+    return v === p.default || v === tried ? null : v;
+  };
   // What the browser paints from: every computed property of every element and ::before/::after,
   // at rest, hovered, pressed and with keyboard focus. Animations are paused at 700 ms and
   // transitions finished first, so the same values always give the same answer.
   const look = async (frame: import('playwright').Frame, target: import('playwright').Locator) => {
     const snap = () => frame.evaluate(() => {
       for (const a of document.getAnimations()) { if (a instanceof CSSTransition) a.finish(); else { a.pause(); a.currentTime = 700; } }
-      return [...document.body.querySelectorAll('*')].flatMap((el) => [null, '::before', '::after'].map((ps) => { const s = getComputedStyle(el, ps); return [...s].map((k) => `${k}=${s.getPropertyValue(k)}`).join(';'); })).join('\n');
+      // Custom properties (--name) are left out: Chrome lists them in computed styles and every element
+      // inherits them, so counting them would make every control look as if it changed something.
+      return [...document.body.querySelectorAll('*')].flatMap((el) => [null, '::before', '::after'].map((ps) => { const s = getComputedStyle(el, ps); return [...s].filter((k) => !k.startsWith('--')).map((k) => `${k}=${s.getPropertyValue(k)}`).join(';'); })).join('\n');
     });
     await page.mouse.move(1, 1);
     const rest = await snap();
@@ -862,6 +873,7 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
   const pieces = (await (await fetch(`${studio.origin}/api/library`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()).pieces as { id: string; name: string; kind: string }[];
   const proof: Record<string, Record<string, string[]>> = {};
   const studioPieces = pieces.filter((x) => x.kind === 'piece').map((x) => x.name);
+  const decorative: string[] = [];
   assert.equal(studioPieces.length, 30, 'every Studio starter piece is checked');
   for (const name of studioPieces) {
     const id = pieces.find((x) => x.name === name)!.id;
@@ -880,13 +892,18 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
     assert.equal(frame.url(), 'about:srcdoc', `${name}: hovering, pressing and focusing never navigates the preview`);
     proof[name] = {};
     for (const p of content.params) {
+      const tryValue = async (v: string) => {
+        await set(p, v);
+        for (let i = 0; i < 50 && (await rootValue(frame, p.name)) !== v; i++) await page.waitForTimeout(50);
+        assert.equal(await rootValue(frame, p.name), v, `${name} ${p.name}: the preview got ${v}`);
+        const now = await look(frame, target);
+        return (['rest', 'hover', 'press', 'focus'] as const).filter((k) => now[k] !== base[k]) as string[];
+      };
       const v = other(p);
-      await set(p, v);
-      for (let i = 0; i < 50 && (await rootValue(frame, p.name)) !== v; i++) await page.waitForTimeout(50);
-      assert.equal(await rootValue(frame, p.name), v, `${name} ${p.name}: the preview got ${v}`);
-      const now = await look(frame, target);
-      const changed = (['rest', 'hover', 'press', 'focus'] as const).filter((k) => now[k] !== base[k]);
-      assert.ok(changed.length > 0, `${name}: the control "${p.label}" (${p.name} = ${v}) changed nothing in the preview`);
+      let changed = await tryValue(v);
+      const end = changed.length ? null : otherEnd(p, v);
+      if (end) changed = (await tryValue(end)).map((k) => `${k} (at ${end})`);
+      if (!changed.length) decorative.push(`${name}: "${p.label}" (${p.name} = ${v}${end ? ` or ${end}` : ''})`);
       proof[name][p.name] = changed;
       await set(p, p.default);
       for (let i = 0; i < 50 && (await rootValue(frame, p.name)) !== p.default; i++) await page.waitForTimeout(50);
@@ -895,6 +912,7 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
     await lib.waitFor();
   }
   evidence.workshopControls = proof;
+  assert.deepEqual(decorative, [], `controls that changed nothing painted in the preview (custom properties not counted):\n${decorative.join('\n')}`);
 
   // Sliders and colour pickers drive the same values as the boxes.
   await lib.getByRole('article', { name: 'Soft card' }).getByRole('button', { name: 'Open in workshop' }).click();
@@ -981,7 +999,8 @@ test('add a Studio piece (Stage 3b, D-037): from the workshop into the page thro
   const compDir = join(WORK, 'src/components');
   const compsBefore = readdirSync(compDir).sort();
   const insertPiece = async (opts: { radius?: string; variant?: string }) => {
-    if (await frame.locator('vite-error-overlay').count()) assert.fail(`Vite error overlay in the preview: ${(await frame.locator('vite-error-overlay .message-body').textContent())?.slice(0, 600)} @ ${await frame.locator('vite-error-overlay .file').textContent()}`);
+    // The overlay keeps its text in a shadow root; read all of it rather than wait for one part.
+    if (await frame.locator('vite-error-overlay').count()) assert.fail(`Vite error overlay in the preview: ${(await frame.locator('vite-error-overlay').evaluate((e) => (e.shadowRoot ?? e).textContent ?? '').catch((x: Error) => x.message)).replace(/\s+/g, ' ').slice(0, 800)}`);
     await pickInPreview(frame.locator('a.btn'), '<a>');
     await page.getByRole('button', { name: 'Library', exact: true }).click();
     await lib.getByRole('button', { name: 'Studio pieces' }).click();

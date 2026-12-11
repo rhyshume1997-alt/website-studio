@@ -46,6 +46,8 @@ import {
 import { DevServer, commandFor } from './devserver.ts';
 import { scanProject } from '../core/safety-scan.ts';
 import { planInsert, type InsertPlan, type Position } from '../core/insert.ts';
+import { planPieceInsert } from '../core/piece-insert.ts';
+import type { StudioPieceContent } from '../core/studio-piece.ts';
 import { InsertionStore, type InsertionProposal, type PackageTool } from '../core/insertions.ts';
 import { lookupPackages, npmTool, type PackageInfo } from './packages.ts';
 import { createTwoFilesPatch } from 'diff';
@@ -594,6 +596,38 @@ export async function startStudio(opts: StudioOptions) {
     const proposal = insertionsFor(p.id).proposeInsert(p.id, files, plan, packages.map(({ name, version, licence }) => ({ name, version, licence })));
     insertPlans.set(proposal.id, { plan, packages });
     security('service', 'insert-planned', { project: p.id, component: plan.componentName, files: proposal.steps.map((st) => st.rel), packages: packages.map((x) => `${x.name}@${x.version}`) });
+    return { insertion: publicInsertion(proposal, files) };
+  });
+
+  // A Studio piece from the library as an Astro component (Stage 3b, D-037): owner only (not in AGENT_ROUTES).
+  route('POST', '/api/projects/:id/insert/piece', ({ params, body }) => {
+    const p = project(params[0]);
+    const files = new ProjectFiles(p.root);
+    const d = devServers.get(p.id);
+    if (!d || d.status !== 'running') throw new HttpError(409, 'preview_needed', 'Start the preview first: Studio checks the new component in it after it is added');
+    const piece = library.piece(str(body.pieceId, 'pieceId', 40));
+    if (piece.kind !== 'piece') throw new EditRefused('Only Studio pieces can be added this way');
+    if (piece.retired) throw new EditRefused('This piece was removed from the library');
+    const version = typeof body.version === 'number' ? body.version : Number.NaN;
+    if (!piece.versions.some((v) => v.n === version)) throw new EditRefused('Unknown version');
+    let values: Record<string, unknown> = {};
+    let variant: string | null = null;
+    if (body.variantId !== undefined && body.variantId !== null) {
+      const v = piece.variants.find((x) => x.id === body.variantId && x.version === version);
+      if (!v) throw new EditRefused('Unknown variant for this version');
+      values = { ...v.values }; variant = v.name;
+    }
+    if (body.values !== undefined) {
+      if (!body.values || typeof body.values !== 'object' || Array.isArray(body.values)) throw new HttpError(400, 'bad_input', 'values must be an object');
+      values = { ...values, ...(body.values as Record<string, unknown>) };
+    }
+    const plan = planPieceInsert(files, {
+      name: piece.name, version, variant, licence: piece.licence, content: library.version(piece.id, version) as StudioPieceContent, values,
+      targetId: str(body.targetId, 'targetId', 600), position: str(body.position, 'position', 10) as Position,
+    });
+    const proposal = insertionsFor(p.id).proposeInsert(p.id, files, plan, []);
+    insertPlans.set(proposal.id, { plan, packages: [] });
+    security('service', 'insert-planned', { project: p.id, component: plan.componentName, files: proposal.steps.map((st) => st.rel), packages: [], piece: piece.id, version, variant });
     return { insertion: publicInsertion(proposal, files) };
   });
 

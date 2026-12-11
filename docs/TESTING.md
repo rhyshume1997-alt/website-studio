@@ -1215,6 +1215,41 @@ Full chain on commit `3ebeeeb` (`npm run typecheck && npm run licences && npm ru
 
 GitHub CI and Windows: NOT RUN for this branch. CI runs only on pull requests to `main`.
 
+## Add a Studio piece to a page, Stage 3b (D-037), branch `claude/stage3b-insert`, 10 Dec 2026
+
+Linux, Node v22.23.5, Playwright 1.63.0 Chromium, 1600×1000 @2x and 390×844.
+
+| Check | Result |
+| --- | --- |
+| `tests/unit/piece-insert.test.ts` | 3/3: component names, outer class and the generated file (provenance comment, markup, values on the outer class, piece CSS, no script); the check-after-reload ID points at the piece's outer element in the new file; refusals (bad values, `{` or `}` in markup, bad position, an existing `SoftCard.astro` with different content); apply then revert through the InsertionStore, byte-for-byte, and an identical existing file is reused |
+| `tests/unit/insert.test.ts` | 20/20 unchanged after `placeUsage()` was split out of `planInsert()` |
+| `tests/e2e/ui.test.ts` "add a Studio piece (Stage 3b)" | pass, in the real interface (details below) |
+| Screenshots | `15-piece-added-desktop.png`, `15-piece-added-390.png` in the run folder |
+
+What the e2e test covers, twice (changed values, then a saved variant):
+- Select an element in the preview, open Soft card in the workshop, press **Add to my page**, choose Below, then Check.
+- Nothing is written before approval: the page and `src/components/` are unchanged.
+- The review lists `src/components/SoftCard.astro`.
+- After approval Studio reports "SoftCard was added and Studio found it in the preview".
+- The real page shows the chosen value: border radius 30px, or the variant's background `rgb(253, 230, 138)`.
+- The new file has the provenance comment, the values, and no script or Studio attributes. The page imports it.
+- **Revert** puts the page back byte-for-byte and removes the component file.
+
+Repeat runs of `tests/e2e/ui.test.ts` on this branch: 5 of 6 passed (14/14 each). The failing run failed at the start of the new test: a Vite error overlay was already covering the preview, so the first click could not land. Its message was not captured. The test now fails with the overlay's message if one appears. The four runs since passed. A further run was cut short by a full disk (old test copies, since deleted) and is not counted.
+
+Full chain on commit `b37c505` (`npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform`), Linux, same versions:
+
+| Check | Result |
+| --- | --- |
+| typecheck, licences, build:ui | pass |
+| unit | 210/210 |
+| Phase 0 | 16/16 |
+| e2e | 37/37 |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+GitHub CI: NOT RUN for this branch, because CI runs only on pull requests to `main`. Windows: NOT RUN for this branch.
+
 ## Workshop control check corrected, branch `claude/stage3a-workshop`, 11 Dec 2026
 
 **What was wrong.** The workshop e2e test's "every control changes the preview" check compared every computed property of every element. Chrome lists custom properties (`--name`) among them, and every element inherits them. So changing any control always changed the snapshot, and the check could not fail. Claimed as proven in D-036, PR #21 and the owner's updates 10 and 11; it was not.

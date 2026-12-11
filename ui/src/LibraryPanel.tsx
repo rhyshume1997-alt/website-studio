@@ -49,6 +49,8 @@ interface Props {
   onUseCode: (code: string, source: string) => void;
   /** Opens the prompt library (P2), the Library window's "Prompts" section. */
   onOpenPrompts: () => void;
+  /** Opens the reviewed drop-in with a Studio piece (Stage 3b). Only usable when canUseCode is true. */
+  onUsePiece: (p: { pieceId: string; name: string; version: number; variantId: string | null; values: Record<string, string> }) => void;
 }
 
 function Preview({ content }: { content: Content | null }) {
@@ -251,7 +253,8 @@ export function LibraryPanel(props: Props) {
   const openCount = (lib?.requests ?? []).filter((r) => r.status === 'open').length;
   const c = selection?.computed;
 
-  if (workshop) return <Workshop piece={workshop.piece} version={workshop.n} content={workshop.content} onClose={() => { setWorkshop(null); void load(); }} onChanged={() => void load()} />;
+  if (workshop) return <Workshop piece={workshop.piece} version={workshop.n} content={workshop.content} onClose={() => { setWorkshop(null); void load(); }} onChanged={() => void load()}
+    onInsert={props.canUseCode ? (p) => props.onUsePiece({ pieceId: workshop.piece.id, name: workshop.piece.name, version: workshop.n, ...p }) : null} />;
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="library-title">
       <div className="modal-body wide library-panel">

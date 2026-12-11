@@ -418,20 +418,51 @@ export function planInsert(files: ProjectFiles, req: InsertRequest): InsertPlan 
   // 5. The page edit.
   const mainRel = placed.find((p) => p.input === main)!.rel;
   const hydration = hydrationFor(outFiles.map((f) => ({ rel: f.rel, content: f.content })), [...new Set(allImportedPackages)]);
-  const eol = page.content.includes('\r\n') ? '\r\n' : '\n';
   const spec = relativeImport(page.rel, mainRel, true);
+  const placed2 = placeUsage(page, index, el, { name, spec, isDefault: mainExport.isDefault, directive: hydration.directive, text, position: req.position });
+  const { newContent, importLine, usage, usageId } = placed2;
+  notes.push(...placed2.notes);
+
+  if (hydration.directive) notes.push(`Adds ${hydration.directive} because ${hydration.reason}. This sends the component's JavaScript to visitors.`);
+  else notes.push(hydration.reason);
+
+  return {
+    componentName: name,
+    files: [...outFiles, ...extra],
+    page: { rel: page.rel, baseHash: page.hash, newContent },
+    importLine,
+    usage,
+    usageId,
+    hydration,
+    packages: [...needed.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    existingPackages: [...existing].sort(),
+    findings,
+    notes,
+  };
+}
+
+/**
+ * The page edit for a new component usage: the import line at the end of the frontmatter (when the page
+ * does not import it yet) and the usage above, below or inside the selected element. The result is
+ * re-parsed with Astro's parser and checked to be exactly what was planned before it is returned.
+ * Shared by pasted components (C3) and Studio pieces (Stage 3b).
+ */
+export function placeUsage(page: { rel: string; content: string }, index: { imports: Map<string, string> }, el: ElementInfo,
+  o: { name: string; spec: string; isDefault: boolean; directive: string | null; text: string; position: Position }): { newContent: string; importLine: string | null; usage: string; usageId: string; notes: string[] } {
+  const { name, spec } = o;
+  const eol = page.content.includes('\r\n') ? '\r\n' : '\n';
   const known = index.imports.get(name);
   if (known !== undefined && known !== spec) throw new EditRefused(`This page already imports something called ${name} (from ${known}). Rename one of them first.`);
-  const importLine = known === undefined ? (mainExport.isDefault ? `import ${name} from '${spec}';` : `import { ${name} } from '${spec}';`) : null;
-  const usage = `<${name}${hydration.directive ? ' ' + hydration.directive : ''}${text ? `>${escapeAstroText(text)}</${name}>` : ' />'}`;
+  const importLine = known === undefined ? (o.isDefault ? `import ${name} from '${spec}';` : `import { ${name} } from '${spec}';`) : null;
+  const usage = `<${name}${o.directive ? ' ' + o.directive : ''}${o.text ? `>${escapeAstroText(o.text)}</${name}>` : ' />'}`;
 
   const s = new MagicString(page.content);
   let usageOffset: number;
   const indent = lineIndent(page.content, el.offset) ?? '';
-  if (req.position === 'before') {
+  if (o.position === 'before') {
     s.appendLeft(el.offset, `${usage}${eol}${indent}`);
     usageOffset = el.offset;
-  } else if (req.position === 'after') {
+  } else if (o.position === 'after') {
     s.appendLeft(el.end, `${eol}${indent}${usage}`);
     usageOffset = el.end + eol.length + indent.length;
   } else {
@@ -486,22 +517,7 @@ export function planInsert(files: ProjectFiles, req: InsertRequest): InsertPlan 
   const inserted: ElementInfo | undefined = after.byOffset.get(usageOffset);
   if (!inserted || inserted.tag !== name || !inserted.isComponent) throw new EditRefused('Studio could not confirm where the component ends up in the page, so it was not proposed');
   if (after.imports.get(name) !== spec) throw new EditRefused('Studio could not confirm the import line in the page, so it was not proposed');
+  const notes: string[] = [];
   if (!inserted.isIsland && !inserted.usage) notes.push('Studio cannot select this usage in the preview after it is added (it sits at the top level of the page or next to a slot), so the check after reload only looks for errors.');
-
-  if (hydration.directive) notes.push(`Adds ${hydration.directive} because ${hydration.reason}. This sends the component's JavaScript to visitors.`);
-  else notes.push(hydration.reason);
-
-  return {
-    componentName: name,
-    files: [...outFiles, ...extra],
-    page: { rel: page.rel, baseHash: page.hash, newContent },
-    importLine,
-    usage,
-    usageId: makeId(page.rel, usageOffset, after.hash8),
-    hydration,
-    packages: [...needed.values()].sort((a, b) => a.name.localeCompare(b.name)),
-    existingPackages: [...existing].sort(),
-    findings,
-    notes,
-  };
+  return { newContent, importLine, usage, usageId: makeId(page.rel, usageOffset, after.hash8), notes };
 }

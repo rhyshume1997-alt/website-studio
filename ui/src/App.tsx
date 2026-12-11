@@ -37,6 +37,7 @@ const SECTIONS: { title: string; props: string[] }[] = [
   { title: 'Colour', props: ['color', 'background-color'] },
   { title: 'Spacing', props: ['padding', 'margin', 'gap'] },
   { title: 'Layout', props: ['display', 'width', 'max-width', 'border-radius'] },
+  { title: 'Effects', props: ['box-shadow'] },
 ];
 const LABEL_CLASS: Record<string, string> = { 'editable text': 'ok', 'style only': 'ok', island: 'ok', component: 'ok', shared: 'warn', 'read only': 'muted', 'needs agent': 'muted' };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

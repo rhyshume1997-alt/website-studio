@@ -275,7 +275,7 @@ test('5. customise a navigation piece in the workshop, then insert it', async ()
 test('6. import a Markdown prompt', async () => {
   await page.getByRole('button', { name: 'Prompts', exact: true }).click();
   await page.waitForSelector('.prompt-workspace');
-  await page.getByRole('button', { name: 'Import Markdown' }).click();
+  await page.getByRole('complementary', { name: 'Prompt list and filters' }).getByRole('button', { name: 'Import Markdown' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Markdown content').fill('# Launch checklist\n\nCheck the hero, the nav and the footer at 390 px and 1440 px.\n');
   await dialog.getByRole('button', { name: 'Import as inert text' }).click();
@@ -345,7 +345,8 @@ test('8 and 10. preview and customise an animation (duration, distance, easing),
   // The motion itself: part-way through, the second line has not risen yet (it waits its stagger).
   const motion = await frame.evaluate(() => {
     const [a] = document.querySelectorAll('.ws-reveal__line')[0].getAnimations();
-    return { name: (a as CSSAnimation).animationName, duration: a.effect?.getTiming().duration, easing: a.effect?.getTiming().easing };
+    // A CSS animation's timing function applies per keyframe, so it is read from the keyframes.
+    return { name: (a as CSSAnimation).animationName, duration: a.effect?.getTiming().duration, easing: (a.effect as KeyframeEffect).getKeyframes()[0]?.easing };
   });
   evidence.animation = motion;
   assert.deepEqual(motion, { name: 'ws-reveal-up', duration: 600, easing: 'ease-out' });

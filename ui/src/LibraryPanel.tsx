@@ -7,6 +7,7 @@ import { api } from './api.ts';
 import { CATEGORIES, searchPieces, type Category } from '../../src/core/library-search.ts';
 import type { StudioPieceContent } from '../../src/core/studio-piece.ts';
 import { PiecePreview, Workshop } from './Workshop.tsx';
+import { shrinkScreenshot } from './screenshot.ts';
 
 type Kind = 'colour' | 'font' | 'header' | 'component' | 'animation' | 'shader' | 'piece';
 type Content =
@@ -16,8 +17,8 @@ type Content =
   | StudioPieceContent;
 interface Version { n: number; made: string; by: 'owner' | 'agent'; note: string }
 interface Variant { id: string; name: string; version: number; values: Record<string, string>; made: string }
-interface Piece { id: string; name: string; kind: Kind; madeFrom: string | null; by: 'owner' | 'agent'; made: string; favourite: boolean; retired: boolean; requestId: string | null; versions: Version[]; category: Category | null; tags: string[]; licence: string; variants: Variant[] }
-interface Request { id: string; kind: Kind; reference: string; prompt: string; made: string; status: 'open' | 'done' | 'cancelled'; pieceId: string | null }
+interface Piece { id: string; name: string; kind: Kind; madeFrom: string | null; by: 'owner' | 'agent'; made: string; favourite: boolean; retired: boolean; requestId: string | null; versions: Version[]; category: Category | null; tags: string[]; licence: string; variants: Variant[]; author?: string; dependencies?: string[] }
+interface Request { id: string; kind: Kind; reference: string; prompt: string; made: string; status: 'open' | 'done' | 'cancelled'; pieceId: string | null; screenshots?: { n: number; width: number; height: number }[] }
 interface LogEntry { time: string; who: 'owner' | 'agent'; action: string; id: string; kind?: Kind; version?: number }
 interface Lib { pieces: Piece[]; requests: Request[]; history: LogEntry[] }
 
@@ -31,7 +32,7 @@ const KINDS: { kind: Kind; label: string }[] = [
 const ONE: Record<Kind, string> = { colour: 'colour', font: 'font', header: 'heading style', component: 'component', animation: 'animation', shader: 'shader', piece: 'Studio piece' };
 type Tab = 'all' | Kind | 'favourites' | 'requests' | 'history';
 const CODE: Kind[] = ['component', 'animation', 'shader'];
-const ACTION: Record<string, string> = { add: 'saved', version: 'new version of', update: 'changed', remove: 'removed', restore: 'restored', ask: 'asked for', cancel: 'cancelled the request for', reopen: 'asked again for', fulfil: 'made', variant: 'saved a variant of', 'variant-remove': 'removed a variant of' };
+const ACTION: Record<string, string> = { add: 'saved', version: 'new version of', update: 'changed', remove: 'removed', restore: 'restored', ask: 'asked for', cancel: 'cancelled the request for', reopen: 'asked again for', fulfil: 'made', variant: 'saved a variant of', 'variant-remove': 'removed a variant of', screenshot: 'added a screenshot to the request for', 'screenshot-remove': 'removed a screenshot from the request for' };
 const categoryLabel = (c: Category | null) => CATEGORIES.find((x) => x.id === c)?.label ?? 'No category';
 const HEADING_PROPS = ['font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-transform', 'color'];
 const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -109,6 +110,8 @@ function Card({ piece, selection, canUseCode, onUseStyles, onUseCode, onChanged,
       </small>
       <small className="lib-meta" aria-label={`Details of ${piece.name}`}>
         <span>{categoryLabel(piece.category)}</span> · <span>Licence: {piece.licence}</span>
+        {piece.author && <> · <span>By {piece.author}</span></>}
+        {piece.dependencies && piece.dependencies.length > 0 && <> · <span>Needs: {piece.dependencies.join(', ')}</span></>}
         {piece.tags.length > 0 && <span className="lib-tags">{piece.tags.map((t) => <span key={t} className="lib-tag">{t}</span>)}</span>}
       </small>
       {editing && (
@@ -167,6 +170,7 @@ export function LibraryPanel(props: Props) {
   const [kind, setKind] = useState<Kind>('component');
   const [reference, setReference] = useState('');
   const [prompt, setPrompt] = useState('');
+  const [shots, setShots] = useState<File[]>([]);
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   const [showRemoved, setShowRemoved] = useState(false);
@@ -207,9 +211,14 @@ export function LibraryPanel(props: Props) {
   const ask = async () => {
     setMessage('');
     try {
-      await api.post('/api/library/requests', { kind, reference, prompt });
-      setReference(''); setPrompt(''); setForm(''); setTab('requests');
-      setMessage('Asked. An agent with access to Studio can answer it, or press "Copy for an agent" and paste it into any AI chat, then paste the answer back with "Add my own".');
+      const r = await api.post<{ request: Request }>('/api/library/requests', { kind, reference, prompt });
+      // Stage 4 (D-040): screenshots go up one at a time, re-encoded and shrunk by this browser first.
+      const problems: string[] = [];
+      for (const f of shots) {
+        try { await api.post(`/api/library/requests/${r.request.id}/screenshots`, { image: await shrinkScreenshot(f) }); } catch (e) { problems.push((e as Error).message); }
+      }
+      setReference(''); setPrompt(''); setShots([]); setForm(''); setTab('requests');
+      setMessage(`Asked${shots.length ? ` with ${shots.length - problems.length} of ${shots.length} screenshot${shots.length === 1 ? '' : 's'}` : ''}. An agent with access to Studio can answer it, or press "Copy for an agent" and paste it into any AI chat, then paste the answer back with "Add my own".${problems.length ? ` Not attached: ${problems.join('; ')}` : ''}`);
       await load();
     } catch (e) { setMessage((e as Error).message); }
   };
@@ -287,6 +296,10 @@ export function LibraryPanel(props: Props) {
             </div>
             <label className="stack">What you saw <small>(a link, or describe it)</small><input value={reference} onChange={(e) => setReference(e.target.value)} aria-label="What you saw" placeholder="https://... the button in the pricing section" /></label>
             <label className="stack">What you want <small>(optional)</small><textarea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} aria-label="What you want" placeholder="Same feel, in my brand colours, with softer corners" /></label>
+            <label className="stack">Screenshots <small>(optional, up to 4 PNG, JPEG or WebP; shrunk and cleaned of metadata before saving, kept only in Studio's data folder)</small>
+              <input type="file" multiple accept="image/png,image/jpeg,image/webp" aria-label="Screenshots" onChange={(e) => setShots([...(e.target.files ?? [])].slice(0, 4))} />
+            </label>
+            {shots.length > 0 && <p className="hint">{shots.map((f) => f.name).join(', ')}</p>}
             <button type="button" className="primary" disabled={!reference.trim()} onClick={() => void ask()}>Ask for it</button>
           </section>
         )}
@@ -332,6 +345,7 @@ export function LibraryPanel(props: Props) {
             {(lib?.requests ?? []).map((r) => (
               <li key={r.id}>
                 <strong>{ONE[r.kind]}</strong> like: {r.reference}{r.prompt && <> · <em>{r.prompt.slice(0, 140)}</em></>}
+                {(r.screenshots?.length ?? 0) > 0 && <RequestShots id={r.id} shots={r.screenshots!} canRemove={r.status !== 'cancelled'} onChange={load} />}
                 <div className="lib-actions">
                   <span className={`status status-${r.status === 'open' ? 'starting' : r.status === 'done' ? 'running' : 'stopped'}`}>{r.status === 'open' ? 'Waiting for an agent' : r.status === 'done' ? `Made: ${nameOf(r.pieceId ?? '')}` : 'Cancelled'}</span>
                   {r.status !== 'cancelled' && <button type="button" onClick={() => void copyRequest(r.id)}>Copy for an agent</button>}
@@ -359,6 +373,29 @@ export function LibraryPanel(props: Props) {
         )}
         <p className="hint">Everything here is yours or made new for you. Studio keeps it on this computer, outside your sites, with every version. Nothing in the library runs until you add it to a page and approve it.</p>
       </div>
+    </div>
+  );
+}
+
+/** Stage 4 (D-040): a request's screenshots, loaded from Studio as data: URLs (no other image source is allowed). */
+function RequestShots({ id, shots, canRemove, onChange }: { id: string; shots: { n: number; width: number; height: number }[]; canRemove: boolean; onChange: () => Promise<void> }) {
+  const [urls, setUrls] = useState<Record<number, string>>({});
+  const key = shots.map((s) => s.n).join(',');
+  useEffect(() => {
+    let live = true;
+    void Promise.all(shots.map((s) => api.get<{ screenshot: { dataUrl: string } }>(`/api/library/requests/${id}/screenshots/${s.n}`).then((r) => [s.n, r.screenshot.dataUrl] as const).catch(() => [s.n, ''] as const)))
+      .then((all) => { if (live) setUrls(Object.fromEntries(all)); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, key]);
+  return (
+    <div className="lib-shots" role="group" aria-label="Screenshots">
+      {shots.map((s) => (
+        <figure key={s.n} className="lib-shot">
+          {urls[s.n] ? <img src={urls[s.n]} alt={`Screenshot ${s.n} (${s.width} by ${s.height})`} /> : <span className="hint">Loading...</span>}
+          {canRemove && <button type="button" className="link" onClick={() => void api.post(`/api/library/requests/${id}/screenshots/${s.n}/remove`).then(onChange)}>Remove</button>}
+        </figure>
+      ))}
     </div>
   );
 }

@@ -30,9 +30,10 @@ Several agents can work at once, each on its own copy: each copy's preview runs 
 The owner can ask for "one like this" in the Library. To answer:
 
 1. `GET /api/library/requests` lists open requests. `GET /api/library/requests/<id>` gives the request and its `instructions`.
-2. Make an original. Don't copy code, text or images from the site the owner pointed at.
-3. `POST /api/library/requests/<id>/fulfil` with `{ "name": "...", "content": { "code": "..." } }` for a component, animation or shader, `{ "value": "#1a2b3c" }` for a colour, or `{ "styles": { "font-family": "..." } }` for a font or heading style. Send the CSRF header as for any POST.
-4. Tell the owner it is in their library. They decide whether to add it to a page.
+2. If the request lists `screenshots`, `GET /api/library/requests/<id>/screenshots/<n>` gives each one as `{ "screenshot": { "dataUrl": "data:image/webp;base64,...", ... } }`, numbered from 1 (D-040). Use them for the look only.
+3. Make an original. Don't copy code, text, logos, photos or other assets from the site or screenshots the owner pointed at.
+4. `POST /api/library/requests/<id>/fulfil` with `{ "name": "...", "content": { "code": "..." } }` for a component, animation or shader, `{ "value": "#1a2b3c" }` for a colour, or `{ "styles": { "font-family": "..." } }` for a font or heading style. Send the CSRF header as for any POST.
+5. Tell the owner it is in their library. They decide whether to add it to a page.
 
 ## Limits
 

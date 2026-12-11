@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased: references and imports, Stage 4 (D-040)
+
+- **Screenshots on requests.** Attach up to four screenshots to a "make me one like this" request. Studio shrinks each one and saves it as WebP. That keeps only the picture, so camera and location details are removed. The screenshots stay in Studio's data folder.
+- Agents answering a request can see its screenshots. They are told to use them for the look only and not to copy text, logos or photos.
+- **Pasted code checks its licence.** Code whose licence forbids sharing it ("personal use only", "all rights reserved" and similar) is refused.
+- If the licence is missing, unknown or copyleft, or the code looks like it came from a paid library, Studio asks you to confirm you have the right to use it before anything is saved.
+- **Author and packages.** Pasted code can record its author. Tick **Also keep it in my library** to keep it with where it came from, its licence, its author and the packages it needs.
+
 ## Unreleased: shader pieces, Stage 3c (D-039)
 
 - **Shader pieces.** Three new Studio starters draw moving backgrounds with WebGL2: Colour drift, Wave lines, and Glow and grain. The library now has 33 starter pieces.

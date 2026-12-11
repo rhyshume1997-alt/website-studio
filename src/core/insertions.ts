@@ -58,6 +58,8 @@ export interface InsertionProposal {
   page: string;
   /** Revert only: the page hunks to undo. */
   pageHunks: Hunk[] | null;
+  /** Insert only (Stage 4, D-040): what the owner must confirm about their right to use the code. */
+  rightsToConfirm: string[];
 }
 
 export interface InsertionEntry {
@@ -117,6 +119,7 @@ export class InsertionStore {
       id: randomUUID(), projectId, kind: 'insert', revertOf: null, createdAt: new Date().toISOString(),
       summary: `Insert ${plan.componentName} into ${plan.page.rel}${packages.length ? ` and add ${packages.map((x) => `${x.name}@${x.version}`).join(', ')}` : ''}`,
       steps, packages, restorePackages: false, componentName: plan.componentName, usageId: plan.usageId, page: plan.page.rel, pageHunks: null,
+      rightsToConfirm: plan.rights ?? [],
     };
     this.proposals.set(p.id, p);
     return p;
@@ -158,7 +161,7 @@ export class InsertionStore {
     const p: InsertionProposal = {
       id: randomUUID(), projectId, kind: 'revert', revertOf: insertionId, createdAt: new Date().toISOString(),
       summary: `Revert: remove ${e.componentName} from ${e.page}${steps.length > 1 ? `, delete ${steps.length - 1} file(s)` : ''}${restorePackages ? `, and remove ${e.packages.map((x) => x.name).join(', ')}` : ''}`,
-      steps, packages: e.packages, restorePackages, componentName: e.componentName, usageId: null, page: e.page, pageHunks: e.pageHunks,
+      steps, packages: e.packages, restorePackages, componentName: e.componentName, usageId: null, page: e.page, pageHunks: e.pageHunks, rightsToConfirm: [],
     };
     this.proposals.set(p.id, p);
     return p;

@@ -671,3 +671,30 @@ Chromium-rendered images can still be added later if the live previews prove too
 - **React pieces.** They need a TSX compiler and a hydration path in the preview. Pasted React components already go through C3.
 - **Scripted carousels.** The three CSS carousels (D-038) cover scrolling, snapping and a moving strip. A scripted one would need a general script sandbox, which Studio does not have (T15).
 
+
+## D-040 Stage 4: references and imports
+
+**What (11 Dec 2026, continuing the owner's "Go do these for me, and do this overnight until fully complete").** PRODUCT-PLAN §4.
+
+**Screenshots on "Make me one like this" requests:**
+- The owner can attach up to 4 PNG, JPEG or WebP screenshots to a request.
+- **Re-encoded in the owner's browser first.** The image is drawn onto a canvas and saved again as WebP, at most 1600 px on its longer side and at most 1.4 MB. That keeps only the pixels: location, camera and editing metadata are dropped.
+- **Checked again by Studio's service.** The type comes from the file's signature and must match what the page says; the width and height come from the header; limits are 1.5 MB and 4096 px a side. Anything else, an SVG for example, is refused.
+- **Stored only in Studio's data folder** (`library/request-shots/<request>/<n>.webp`), never in a project, with a SHA-256 recorded. A file changed on disk afterwards is not served.
+- Shown on the request as `data:` images. Studio's own CSP already allows `data:` images, and no other image source is added.
+- Agents that answer requests can read them (`GET /api/library/requests/<id>/screenshots/<n>`), as they read the request itself. The hand-off text says: use them for the look only; do not copy text, logos, photos or other assets.
+- Reference links are still only text: Studio never fetches them (D6).
+- Creating an original from a reference is still agent work, and the interface still says so.
+
+**Pasted code (C3), its licence and where it came from:**
+- **Refused:** a licence, or a comment in the code, that forbids passing the code on. That covers "no redistribution", "personal use only", "all rights reserved", "proprietary" and "non-commercial". A component added to a site is passed on to every visitor.
+- **The owner must confirm their right to use it** in three cases:
+  - no licence was given, or Studio does not recognise it;
+  - the licence is copyleft (GPL family);
+  - the source or the code's comments look like a paid or members-only library: "premium", "licensed to", a `/pro/` path and similar.
+  - The review lists the reasons and adds a tick box. The service refuses to apply without it (`rights_needed`), and the security log records that the owner confirmed.
+- **No questions** for common permissive licences (MIT, Apache-2.0, BSD, ISC, 0BSD, Unlicense, CC0 and similar) and for the owner's own work.
+- These are plain text checks on what was pasted. Studio never signs in to, fetches from, scrapes or bypasses any registry or paid library.
+- **Kept with its details:** a new "Author" field and "Also keep it in my library". After the page change is saved, the code goes into the library as a component with where it came from, its licence, its author and the packages it needs. These are shown on the library card.
+
+**Unchanged:** the P2-1 Markdown prompt import, and design descriptions creating requests (D-034).

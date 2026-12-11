@@ -1,12 +1,13 @@
 // Studio's own starter pieces (Stage 3a, D-036): original work, written for Studio, no third-party code.
 // Each is static HTML, scoped CSS and declared parameters; every parameter is used by the CSS.
 // Stage 2b (D-038) adds the rest of the collection from starter-collection.ts: three per category,
-// except React and shaders, which need scripts and come with Stage 3c.
+// except React. Stage 3c (D-039) adds three shader pieces from starter-shaders.ts.
 import type { Category } from './library-search.ts';
 import type { Param } from './studio-piece.ts';
 import { STARTER_COLLECTION } from './starter-collection.ts';
+import { STARTER_SHADERS } from './starter-shaders.ts';
 
-export interface StarterPiece { name: string; category: Category; tags: string[]; html: string; css: string; params: Param[] }
+export interface StarterPiece { name: string; category: Category; tags: string[]; html: string; css: string; params: Param[]; shader?: { fragment: string } }
 
 const motion = (d = 180): Param[] => [
   { name: '--duration', label: 'Duration', type: 'time', group: 'motion', default: `${d}ms`, min: 0, max: 1200, step: 10 },
@@ -138,4 +139,5 @@ export const STARTER_PIECES: StarterPiece[] = [
     ],
   },
   ...STARTER_COLLECTION,
+  ...STARTER_SHADERS,
 ];

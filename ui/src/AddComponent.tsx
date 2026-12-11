@@ -106,7 +106,7 @@ export function AddComponent({ projectId, target, initial, prefill, piece, onClo
         {!initial && (
           <>
             {piece ? (
-              <p className="hint">Adds the Studio piece <strong>{piece.name}</strong> (v{piece.version}{piece.variantId ? ', your saved variant' : Object.keys(piece.values).length ? `, with ${Object.keys(piece.values).length} changed ${Object.keys(piece.values).length === 1 ? 'value' : 'values'}` : ''}) as an Astro component: its markup and a scoped style. No scripts and no packages. You see every change before anything is written.</p>
+              <p className="hint">Adds the Studio piece <strong>{piece.name}</strong> (v{piece.version}{piece.variantId ? ', your saved variant' : Object.keys(piece.values).length ? `, with ${Object.keys(piece.values).length} changed ${Object.keys(piece.values).length === 1 ? 'value' : 'values'}` : ''}) as an Astro component: its markup and a scoped style (a shader piece also gets Studio's small drawing script, flagged below). No packages. You see every change before anything is written.</p>
             ) : (<>
               <p className="hint">Paste a React component (one <code>.tsx</code> file), or a whole shadcn-style registry item (JSON with a <code>files</code> list). Studio reads it as text and runs nothing until you approve. Code from 21st.dev: open it while signed in, copy it, and paste it here.</p>
               <label className="stack">Component code

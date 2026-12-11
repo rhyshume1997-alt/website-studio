@@ -154,6 +154,15 @@ export function checkContent(kind: Kind, raw: unknown): Content {
   return out;
 }
 
+/**
+ * Shader pieces carry GLSL that Studio's fixed runner compiles, so for now only
+ * the owner (and Studio's own starters) may save them (D-039). Agents can still
+ * make static pieces.
+ */
+function refuseAgentShader(c: Content, by: Who): void {
+  if (by === 'agent' && c.kind === 'piece' && c.shader) throw new LibraryRefused('Agents cannot save shader pieces yet; only the owner can');
+}
+
 function kindOf(v: unknown): Kind {
   if (typeof v !== 'string' || !(KINDS as readonly string[]).includes(v)) throw new LibraryRefused(`kind must be one of ${KINDS.join(', ')}`);
   return v as Kind;
@@ -293,6 +302,7 @@ export class Library {
   add(input: { name: unknown; kind: unknown; content: unknown; madeFrom?: unknown; note?: unknown; category?: unknown; tags?: unknown; licence?: unknown }, by: Who, requestId: string | null = null): Piece {
     const kind = kindOf(input.kind);
     const content = checkContent(kind, input.content);
+    refuseAgentShader(content, by);
     const category = input.category === undefined ? defaultCategory(kind) : categoryOf(input.category);
     const tags = tagsOf(input.tags);
     const licence = text(input.licence, 'Licence', LIMITS.licence, false) || defaultLicence(by);
@@ -317,6 +327,7 @@ export class Library {
     if (by === 'agent' && p.by !== 'agent') throw new LibraryRefused('Agents can only add versions to pieces an agent made');
     if (p.retired) throw new LibraryRefused('This piece was removed from the library');
     const c = checkContent(p.kind, content);
+    refuseAgentShader(c, by);
     const v = this.writeVersion(p, c, by, text(note, 'Note', LIMITS.note, false));
     this.savePiece(p);
     this.log(by, 'version', id, p.kind, v.n);
@@ -388,7 +399,7 @@ export class Library {
     const added: Piece[] = [];
     for (const s of STARTER_PIECES) {
       if (have.has(s.name)) continue;
-      added.push(this.add({ name: s.name, kind: 'piece', category: s.category, tags: s.tags, licence: 'Studio original (written for Website Studio)', madeFrom: 'Website Studio starter piece', content: { html: s.html, css: s.css, params: s.params } }, 'owner'));
+      added.push(this.add({ name: s.name, kind: 'piece', category: s.category, tags: s.tags, licence: 'Studio original (written for Website Studio)', madeFrom: 'Website Studio starter piece', content: { html: s.html, css: s.css, params: s.params, ...(s.shader ? { shader: s.shader } : {}) } }, 'owner'));
     }
     return added;
   }

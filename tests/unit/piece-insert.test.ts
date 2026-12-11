@@ -43,7 +43,7 @@ function snapshot(dir = root, base = ''): Record<string, string> {
   }
   return out;
 }
-const starter = (name: string) => { const s = STARTER_PIECES.find((x) => x.name === name)!; return checkStudioPiece({ html: s.html, css: s.css, params: s.params }); };
+const starter = (name: string) => { const s = STARTER_PIECES.find((x) => x.name === name)!; return checkStudioPiece({ html: s.html, css: s.css, params: s.params, ...(s.shader ? { shader: s.shader } : {}) }); };
 const req = (over: Partial<PieceInsertRequest> = {}): PieceInsertRequest => ({
   name: 'Soft card', version: 1, variant: null, licence: 'Studio original (written for Website Studio)', content: starter('Soft card'), values: {},
   targetId: idOf((e) => e.tag === 'h1'), position: 'after', date: '2026-12-10', ...over,

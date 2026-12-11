@@ -47,7 +47,7 @@ import { DevServer, commandFor } from './devserver.ts';
 import { scanProject } from '../core/safety-scan.ts';
 import { planInsert, type InsertPlan, type Position } from '../core/insert.ts';
 import { planPieceInsert } from '../core/piece-insert.ts';
-import type { StudioPieceContent } from '../core/studio-piece.ts';
+import { checkStudioPiece, scriptPreviewDocument, scriptPreviewCsp, PieceRefused, type StudioPieceContent } from '../core/studio-piece.ts';
 import { InsertionStore, type InsertionProposal, type PackageTool } from '../core/insertions.ts';
 import { lookupPackages, npmTool, type PackageInfo } from './packages.ts';
 import { createTwoFilesPatch } from 'diff';
@@ -121,6 +121,10 @@ export async function startStudio(opts: StudioOptions) {
   const prompts = new PromptStore(join(dataDir, 'prompts'));
   /** The owner's library (D-034): in Studio's data folder (git-ignored by default), outside every project. */
   const library = new Library(join(dataDir, 'library'));
+  // Stage 3c (D-039): shader previews served from /piece-frame/<key>; in memory only, few and short-lived.
+  const pieceFrames = new Map<string, { html: string; nonce: string; expires: number }>();
+  const PIECE_FRAME_LIMIT = 200;
+  const PIECE_FRAME_MS = 15 * 60_000;
   const studioRepoRoot = resolve(opts.repoRoot ?? fileURLToPath(new URL('../..', import.meta.url)));
   const defaultLibraryDir = defaultUserLibraryDir();
   const loadProjects = (): ProjectRecord[] => (existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, 'utf8')).projects : []);
@@ -939,6 +943,21 @@ export async function startStudio(opts: StudioOptions) {
   route('POST', '/api/library/pieces/:pid/versions', ({ params, body }) => ({ piece: library.addVersion(params[0], body.content, 'owner', body.note) }));
   // Studio's own starter pieces (Stage 3a, D-036): adds the ones not in the library yet. Owner only.
   route('POST', '/api/library/starters', () => ({ added: library.addStarters().map((p) => p.name) }));
+  // Stage 3c (D-039): a preview page for a shader piece, which needs Studio's runner script. Owner only.
+  // It is served from /piece-frame/<key> with its own CSP (nonce script, no connections, sandboxed),
+  // because a srcdoc frame would inherit Studio's CSP. Keys are random, short-lived and few.
+  route('POST', '/api/piece-frames', ({ body }) => {
+    let html: string;
+    const nonce = randomBytes(16).toString('hex');
+    try { html = scriptPreviewDocument(checkStudioPiece(body.content), (body.values && typeof body.values === 'object' ? body.values : {}) as Record<string, unknown>, nonce); }
+    catch (e) { if (e instanceof PieceRefused) throw new HttpError(400, 'bad_piece', e.message); throw e; }
+    const now = Date.now();
+    for (const [k, f] of pieceFrames) if (f.expires < now) pieceFrames.delete(k);
+    while (pieceFrames.size >= PIECE_FRAME_LIMIT) pieceFrames.delete(pieceFrames.keys().next().value!);
+    const key = randomBytes(16).toString('hex');
+    pieceFrames.set(key, { html, nonce, expires: now + PIECE_FRAME_MS });
+    return { url: `/piece-frame/${key}` };
+  });
   // Variants (Stage 2a, D-035): owner only, stored as checked plain values; nothing applies them yet.
   route('POST', '/api/library/pieces/:pid/variants', ({ params, body }) => ({ piece: library.addVariant(params[0], { name: body.name, version: body.version, values: body.values }) }));
   route('POST', '/api/library/pieces/:pid/variants/:vid/remove', ({ params }) => ({ piece: library.removeVariant(params[0], params[1]) }));
@@ -1053,6 +1072,20 @@ export async function startStudio(opts: StudioOptions) {
     res.end(text);
   }
 
+  function servePieceFrame(res: ServerResponse, key: string) {
+    const f = pieceFrames.get(key);
+    if (!f || f.expires < Date.now()) { res.writeHead(404, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }).end('This preview has expired. Close and reopen it.'); return; }
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Content-Security-Policy': scriptPreviewCsp(f.nonce),
+    });
+    res.end(f.html);
+  }
+
   function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string) {
     const uiRoot = resolve(opts.uiDir);
     const rel = pathname === '/' ? 'index.html' : pathname.slice(1);
@@ -1119,6 +1152,8 @@ export async function startStudio(opts: StudioOptions) {
       if (!origins.some((o) => o === `http://${host}`)) { security('service', 'bad-host', { host: host.slice(0, 100), path: url.pathname }); res.writeHead(421).end('Wrong host'); return; }
       if (!url.pathname.startsWith('/api/')) {
         if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
+        const pf = /^\/piece-frame\/([a-f0-9]{32})$/.exec(url.pathname);
+        if (pf) { servePieceFrame(res, pf[1]); return; }
         serveStatic(req, res, url.pathname);
         return;
       }

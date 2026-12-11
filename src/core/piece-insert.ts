@@ -2,7 +2,9 @@
 //
 // A Studio piece (D-036) becomes one ordinary Astro component: the piece's markup, and a scoped
 // <style> block with the piece's CSS and its parameter values. Nothing else is written:
-//   - no script, so no JavaScript is sent to visitors and nothing needs a client: directive;
+//   - no script, so no JavaScript is sent to visitors and nothing needs a client: directive. The one
+//     exception is a shader piece (Stage 3c, D-039): it also gets Studio's fixed WebGL2 runner as one
+//     <script is:inline>, which makes no requests and loads nothing, and the review flags it;
 //   - no packages;
 //   - no Studio code or attributes, only a one-line provenance comment, as with pasted components (C3).
 // The page edit (import line and usage) is the same as for pasted components, re-parsed with Astro's
@@ -12,7 +14,8 @@ import { indexAstro, makeId } from './astro-source.ts';
 import type { ProjectFiles } from './project.ts';
 import { EditRefused, loadElement } from './styles.ts';
 import { placeUsage, type InsertPlan, type Position } from './insert.ts';
-import { PieceRefused, checkStudioPiece, resolveValues, type StudioPieceContent } from './studio-piece.ts';
+import { PieceRefused, checkStudioPiece, resolveValues, shaderUniforms, type StudioPieceContent } from './studio-piece.ts';
+import { shaderScript } from './shader-runtime.ts';
 
 export interface PieceInsertRequest {
   /** The piece's name in the library, like "Soft card". */
@@ -80,6 +83,8 @@ export function pieceComponentSource(req: Pick<PieceInsertRequest, 'name' | 'ver
     content.css.trim().split('\n').map((l) => (l ? `  ${l}` : l)).join('\n'),
     '</style>',
     '',
+    // Astro leaves an is:inline script as it is: no bundling, no imports, nothing hoisted.
+    ...(content.shader ? ['<script is:inline>', shaderScript(root, content.shader.fragment, shaderUniforms(content)), '</script>', ''] : []),
   ].join('\n');
 }
 
@@ -92,6 +97,7 @@ export function planPieceInsert(files: ProjectFiles, req: PieceInsertRequest): I
   const name = componentNameFor(req.name, req.variant);
   const rel = `src/components/${name}.astro`;
   const source = pieceComponentSource(req);
+  const shader = !!checkStudioPiece(req.content).shader;
   // The generated file must parse as Astro before anything is proposed.
   let compIndex;
   try { compIndex = indexAstro(source); } catch (e) { throw new EditRefused(`The component would not parse, so it was not proposed: ${(e as Error).message.slice(0, 200)}`); }
@@ -109,15 +115,17 @@ export function planPieceInsert(files: ProjectFiles, req: PieceInsertRequest): I
   const placed = placeUsage(page, index, el, { name, spec, isDefault: true, directive: null, text: '', position: req.position });
   return {
     componentName: name,
-    files: [{ rel, content: source, role: `The ${name} component: the "${req.name}" Studio piece${req.variant ? ` with the "${req.variant}" variant` : ''}, as markup and a scoped style`, exists }],
+    files: [{ rel, content: source, role: `The ${name} component: the "${req.name}" Studio piece${req.variant ? ` with the "${req.variant}" variant` : ''}, as markup and a scoped style${shader ? ', plus Studio\'s WebGL2 shader runner' : ''}`, exists }],
     page: { rel: page.rel, baseHash: page.hash, newContent: placed.newContent },
     importLine: placed.importLine,
     usage: placed.usage,
     usageId: makeId(rel, outer.offset, compIndex.hash8),
-    hydration: { directive: null, reason: 'An Astro component with only markup and CSS: no JavaScript is sent to visitors.' },
+    hydration: shader
+      ? { directive: null, reason: 'An Astro component with markup, CSS and one inline script (Studio\'s WebGL2 shader runner). No framework code is sent to visitors.' }
+      : { directive: null, reason: 'An Astro component with only markup and CSS: no JavaScript is sent to visitors.' },
     packages: [],
     existingPackages: [],
-    findings: [],
-    notes: ['No packages, no scripts. The values are set on the piece\'s outer element in its scoped <style>, so they apply only to this component.', 'After it is added, Studio reloads the preview and looks for the piece\'s outer element in it.'],
+    findings: shader ? [{ severity: 'warn', file: rel, line: source.split('\n').indexOf('<script is:inline>') + 1, detail: 'runs a small script in visitors\' browsers: Studio\'s WebGL2 shader runner draws the piece\'s shader into its <canvas>. It makes no requests and loads nothing; with reduced motion it draws one still frame; without WebGL2 the CSS background shows instead. A site with a strict Content Security Policy may need to allow it.' }] : [],
+    notes: [shader ? 'No packages. One inline script: Studio\'s shader runner.' : 'No packages, no scripts.', 'The values are set on the piece\'s outer element in its scoped <style>, so they apply only to this component.', 'After it is added, Studio reloads the preview and looks for the piece\'s outer element in it.'],
   };
 }

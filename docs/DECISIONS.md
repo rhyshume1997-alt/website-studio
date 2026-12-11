@@ -594,3 +594,41 @@ Chromium-rendered images can still be added later if the live previews prove too
 - pieces with scripts (3c);
 - the full piece collection (2b).
 
+
+## D-038 Stage 2b: the starter collection
+
+**What (10 Dec 2026, continuing the owner's "Go do these for me, and do this overnight until fully complete").** Studio's starter pieces grow from 4 to 30 (`src/core/starter-collection.ts`): three in every category that needs no script.
+
+| Category | Pieces |
+| --- | --- |
+| Cards and boxes | Soft card, Feature card, Stat card |
+| Buttons | Pill button, Ghost button, Arrow link |
+| Navigation bars | Simple nav bar, Underline nav, Floating nav |
+| Menus | Hover dropdown, Side menu, Tab bar |
+| Headers and heroes | Centred hero, Split hero, Page banner |
+| Footers | Simple footer, Column footer, Sign-off band |
+| Forms | Contact form, Newsletter sign-up, Search field |
+| Carousels | Snap card row, Name strip, Quote slider |
+| Typography | Display heading, Pull quote, Article text |
+| Animations | Pulse badge, Fade-up lines, Shimmer placeholder |
+
+**Same rules as D-036:**
+- Original work, written for Studio. Licence: "Studio original (written for Website Studio)".
+- Static HTML, scoped CSS and declared parameters. Every parameter is used by the CSS.
+- Motion respects `prefers-reduced-motion`.
+- Every piece can be added to a page (D-037) and its look used on an element.
+
+**Choices made here:**
+- **Carousels without scripts.** CSS scroll snapping (Snap card row, Quote slider) and a CSS-only moving strip (Name strip) that pauses on hover. Scripted carousels come with Stage 3c.
+- **Dropdown without scripts.** The Hover dropdown opens on hover and on keyboard focus (`:focus-within`), so it works with a keyboard.
+- **Forms.** No `action` attribute (pieces may not send anything; D-036). The owner, or an agent, wires the form in the project after adding it. The Search field's label is visually hidden, not removed.
+- **Names in pieces** (studios, partners and people in quotes) are made up and generic.
+- **React and shader pieces** need scripts, so they come with Stage 3c (D4). With them the collection reaches about 36, as planned.
+
+**Thumbnails.** Library thumbnails are now drawn at twice the size and scaled to half, so the whole piece shows on its card. The sandbox and CSP are unchanged.
+
+**Tested:**
+- The workshop e2e test changes **every control on all 30 pieces** (395 controls). Each one changes a painted computed style of the preview at rest, hovered, pressed or with keyboard focus.
+- **Correction (11 Dec 2026).** The first version of this note, PR #21 to #23 and the owner's updates 10 and 11 said this was proven. It was not: the check also counted custom properties (`--name`), which Chrome lists in `getComputedStyle` and which every element inherits, so changing any control always "changed" the snapshot. The check now leaves custom properties out. With that fixed, 9 controls changed nothing at their top value: the widths and maximum widths of Name strip, Snap card row, Column footer, Sign-off band, Split hero, Simple footer, Centred hero, Underline nav and Simple nav bar, whose top values (960 to 1440 px) are wider than the preview frame. Each does change the preview at the bottom of its range, so the test now tries the other end of a numeric range before calling a control decorative, and records which value it used.
+- **Also fixed:** reverting an insertion changes the page **before** deleting the component file. Before, the dev server could briefly see an import of a missing file, and Vite's error overlay could stay over the preview and block later clicks (seen in the Stage 2b full e2e run on `ce95f00`).
+- Each script-free category shows three pieces with live previews.

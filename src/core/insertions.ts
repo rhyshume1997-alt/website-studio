@@ -141,7 +141,9 @@ export class InsertionStore {
     let reverted: string;
     try { reverted = reverseHunks(page.content, e.pageHunks); } catch (err) { throw new EditRefused(`${(err as Error).message} (in ${e.page})`); }
     try { indexAstro(reverted); } catch (err) { throw new EditRefused(`The page would not parse after the revert, so it was not proposed: ${(err as Error).message.slice(0, 200)}`); }
-    steps.push({ rel: e.page, beforeHash: page.hash, afterHash: sha256(reverted), after: reverted, role: `The page: remove ${e.componentName} and its import` });
+    // The page goes first: deleting a component while the page still imports it makes the dev server
+    // report a missing file, and its error overlay can stay over the preview after the page is fixed.
+    steps.unshift({ rel: e.page, beforeHash: page.hash, afterHash: sha256(reverted), after: reverted, role: `The page: remove ${e.componentName} and its import` });
     let restorePackages = false;
     if (e.packages.length) {
       for (const rel of PACKAGE_FILES) {

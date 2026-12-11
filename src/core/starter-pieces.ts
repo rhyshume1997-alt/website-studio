@@ -1,8 +1,10 @@
 // Studio's own starter pieces (Stage 3a, D-036): original work, written for Studio, no third-party code.
 // Each is static HTML, scoped CSS and declared parameters; every parameter is used by the CSS.
-// The full collection (about 36 pieces, three per category) is Stage 2b.
+// Stage 2b (D-038) adds the rest of the collection from starter-collection.ts: three per category,
+// except React and shaders, which need scripts and come with Stage 3c.
 import type { Category } from './library-search.ts';
 import type { Param } from './studio-piece.ts';
+import { STARTER_COLLECTION } from './starter-collection.ts';
 
 export interface StarterPiece { name: string; category: Category; tags: string[]; html: string; css: string; params: Param[] }
 
@@ -135,4 +137,5 @@ export const STARTER_PIECES: StarterPiece[] = [
       { name: '--easing', label: 'Easing', type: 'easing', group: 'motion', default: 'ease-out' },
     ],
   },
+  ...STARTER_COLLECTION,
 ];

@@ -55,7 +55,7 @@ interface Props {
 
 function Preview({ content }: { content: Content | null }) {
   if (!content) return <div className="lib-preview">Loading...</div>;
-  if (content.kind === 'piece') return <div className="lib-preview lib-piece"><PiecePreview content={content} title="Preview" height={200} /></div>;
+  if (content.kind === 'piece') return <div className="lib-preview lib-piece"><PiecePreview content={content} title="Preview" height={400} /></div>;
   if (content.kind === 'colour') return <div className="lib-preview lib-swatch" style={{ background: content.value }} aria-label={`Colour ${content.value}`}><span>{content.value}</span></div>;
   if ('styles' in content) return (
     <div className="lib-preview">

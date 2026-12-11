@@ -5,12 +5,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api.ts';
 import { CATEGORIES, searchPieces, type Category } from '../../src/core/library-search.ts';
+import type { StudioPieceContent } from '../../src/core/studio-piece.ts';
+import { PiecePreview, Workshop } from './Workshop.tsx';
 
-type Kind = 'colour' | 'font' | 'header' | 'component' | 'animation' | 'shader';
+type Kind = 'colour' | 'font' | 'header' | 'component' | 'animation' | 'shader' | 'piece';
 type Content =
   | { kind: 'colour'; value: string }
   | { kind: 'font' | 'header'; styles: Record<string, string>; sample: string }
-  | { kind: 'component' | 'animation' | 'shader'; code: string };
+  | { kind: 'component' | 'animation' | 'shader'; code: string }
+  | StudioPieceContent;
 interface Version { n: number; made: string; by: 'owner' | 'agent'; note: string }
 interface Variant { id: string; name: string; version: number; values: Record<string, string>; made: string }
 interface Piece { id: string; name: string; kind: Kind; madeFrom: string | null; by: 'owner' | 'agent'; made: string; favourite: boolean; retired: boolean; requestId: string | null; versions: Version[]; category: Category | null; tags: string[]; licence: string; variants: Variant[] }
@@ -23,8 +26,9 @@ export interface LibrarySelection { label: string; computed: Record<string, stri
 const KINDS: { kind: Kind; label: string }[] = [
   { kind: 'colour', label: 'Colours' }, { kind: 'font', label: 'Fonts' }, { kind: 'header', label: 'Headings' },
   { kind: 'component', label: 'Components' }, { kind: 'animation', label: 'Animations' }, { kind: 'shader', label: 'Shaders' },
+  { kind: 'piece', label: 'Studio pieces' },
 ];
-const ONE: Record<Kind, string> = { colour: 'colour', font: 'font', header: 'heading style', component: 'component', animation: 'animation', shader: 'shader' };
+const ONE: Record<Kind, string> = { colour: 'colour', font: 'font', header: 'heading style', component: 'component', animation: 'animation', shader: 'shader', piece: 'Studio piece' };
 type Tab = 'all' | Kind | 'favourites' | 'requests' | 'history';
 const CODE: Kind[] = ['component', 'animation', 'shader'];
 const ACTION: Record<string, string> = { add: 'saved', version: 'new version of', update: 'changed', remove: 'removed', restore: 'restored', ask: 'asked for', cancel: 'cancelled the request for', reopen: 'asked again for', fulfil: 'made', variant: 'saved a variant of', 'variant-remove': 'removed a variant of' };
@@ -49,6 +53,7 @@ interface Props {
 
 function Preview({ content }: { content: Content | null }) {
   if (!content) return <div className="lib-preview">Loading...</div>;
+  if (content.kind === 'piece') return <div className="lib-preview lib-piece"><PiecePreview content={content} title="Preview" height={200} /></div>;
   if (content.kind === 'colour') return <div className="lib-preview lib-swatch" style={{ background: content.value }} aria-label={`Colour ${content.value}`}><span>{content.value}</span></div>;
   if ('styles' in content) return (
     <div className="lib-preview">
@@ -63,7 +68,7 @@ function Preview({ content }: { content: Content | null }) {
   );
 }
 
-function Card({ piece, selection, canUseCode, onUseStyles, onUseCode, onChanged, setMessage }: { piece: Piece; onChanged: () => void; setMessage: (m: string) => void } & Omit<Props, 'onClose'>) {
+function Card({ piece, selection, canUseCode, onUseStyles, onUseCode, onChanged, setMessage, onWorkshop }: { piece: Piece; onChanged: () => void; setMessage: (m: string) => void; onWorkshop: (piece: Piece, n: number, content: StudioPieceContent) => void } & Omit<Props, 'onClose'>) {
   const latest = piece.versions.at(-1)?.n ?? 1;
   const [n, setN] = useState(latest);
   const [content, setContent] = useState<Content | null>(null);
@@ -129,6 +134,7 @@ function Card({ piece, selection, canUseCode, onUseStyles, onUseCode, onChanged,
         </label>
       )}
       {v?.note && piece.versions.length === 1 && <small className="hint">{v.note}</small>}
+      {piece.kind === 'piece' && piece.variants.length > 0 && <small className="hint">{piece.variants.length} {piece.variants.length === 1 ? 'variant' : 'variants'}: {piece.variants.map((x) => x.name).join(', ').slice(0, 120)}</small>}
       {!piece.retired && content && (
         <div className="lib-actions">
           {content.kind === 'colour' && <>
@@ -136,6 +142,7 @@ function Card({ piece, selection, canUseCode, onUseStyles, onUseCode, onChanged,
             <button type="button" disabled={busy} onClick={() => void use({ 'background-color': content.value }, `${piece.name} as background`)}>Use as background</button>
           </>}
           {'styles' in content && <button type="button" disabled={busy} onClick={() => void use(content.styles, piece.name)}>Use on selected</button>}
+          {content.kind === 'piece' && <button type="button" className="primary" onClick={() => onWorkshop(piece, n, content)}>Open in workshop</button>}
           {'code' in content && <>
             <button type="button" disabled={!canUseCode} title={canUseCode ? '' : 'Start the dev server and pick where it goes in your page first'} onClick={() => onUseCode(content.code, `Library: ${piece.name} v${n}`)}>See it in my page</button>
             <button type="button" onClick={() => { void navigator.clipboard?.writeText(content.code); setMessage('Code copied.'); }}>Copy code</button>
@@ -163,6 +170,7 @@ export function LibraryPanel(props: Props) {
   const [showRemoved, setShowRemoved] = useState(false);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<Category | 'none' | ''>('');
+  const [workshop, setWorkshop] = useState<{ piece: Piece; n: number; content: StudioPieceContent } | null>(null);
 
   const load = useCallback(async () => {
     try { setLib(await api.get<Lib>('/api/library')); } catch (e) { setMessage((e as Error).message); }
@@ -203,7 +211,22 @@ export function LibraryPanel(props: Props) {
       await load();
     } catch (e) { setMessage((e as Error).message); }
   };
+  const addStarters = async () => {
+    setMessage('');
+    try {
+      const r = await api.post<{ added: string[] }>('/api/library/starters', {});
+      setMessage(r.added.length ? `Added ${r.added.length} Studio ${r.added.length === 1 ? 'piece' : 'pieces'}: ${r.added.join(', ')}.` : 'You already have all the Studio starter pieces.');
+      setTab('piece'); await load();
+    } catch (e) { setMessage((e as Error).message); }
+  };
   const addOwn = async () => {
+    if (kind === 'piece') {
+      let content: unknown;
+      try { content = JSON.parse(value); } catch { setMessage('A Studio piece is one JSON object with html, css and params.'); return; }
+      await save({ kind, name, content }, `Saved ${name}.`);
+      setName(''); setValue(''); setForm('');
+      return;
+    }
     const content = kind === 'colour' ? { value } : kind === 'font' ? { styles: { 'font-family': value } } : kind === 'header' ? { styles: Object.fromEntries(value.split(';').map((d) => d.split(':').map((s) => s.trim())).filter((d) => d.length === 2 && d[0])) } : { code: value };
     await save({ kind, name, content }, `Saved ${name}.`);
     setName(''); setValue(''); setForm('');
@@ -228,6 +251,7 @@ export function LibraryPanel(props: Props) {
   const openCount = (lib?.requests ?? []).filter((r) => r.status === 'open').length;
   const c = selection?.computed;
 
+  if (workshop) return <Workshop piece={workshop.piece} version={workshop.n} content={workshop.content} onClose={() => { setWorkshop(null); void load(); }} onChanged={() => void load()} />;
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="library-title">
       <div className="modal-body wide library-panel">
@@ -236,6 +260,7 @@ export function LibraryPanel(props: Props) {
           <span className="spacer" />
           <button type="button" className={form === 'ask' ? 'primary' : ''} onClick={() => { setForm(form === 'ask' ? '' : 'ask'); setKind('component'); }}>Make me one like this</button>
           <button type="button" onClick={() => { setForm(form === 'own' ? '' : 'own'); setKind('colour'); }}>Add my own</button>
+          <button type="button" onClick={() => void addStarters()}>Add Studio starter pieces</button>
           <button type="button" onClick={props.onOpenPrompts}>Prompts</button>
           <button type="button" onClick={onClose}>Close</button>
         </div>
@@ -267,8 +292,8 @@ export function LibraryPanel(props: Props) {
               {KINDS.map((k) => <button type="button" key={k.kind} aria-pressed={kind === k.kind} className={kind === k.kind ? 'primary' : ''} onClick={() => setKind(k.kind)}>{ONE[k.kind]}</button>)}
             </div>
             <label className="stack">Name<input value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" /></label>
-            <label className="stack">{kind === 'colour' ? 'Colour (like #1a2b3c)' : kind === 'font' ? 'Font family (like "Inter", sans-serif)' : kind === 'header' ? 'Styles (like font-size: 3rem; font-weight: 800)' : 'Code (one React .tsx file)'}
-              {CODE.includes(kind)
+            <label className="stack">{kind === 'colour' ? 'Colour (like #1a2b3c)' : kind === 'font' ? 'Font family (like "Inter", sans-serif)' : kind === 'header' ? 'Styles (like font-size: 3rem; font-weight: 800)' : kind === 'piece' ? 'Studio piece (one JSON object: html, css, params)' : 'Code (one React .tsx file)'}
+              {CODE.includes(kind) || kind === 'piece'
                 ? <textarea className="mono" rows={8} value={value} onChange={(e) => setValue(e.target.value)} spellCheck={false} aria-label="Value" />
                 : <input value={value} onChange={(e) => setValue(e.target.value)} aria-label="Value" />}
             </label>
@@ -323,7 +348,7 @@ export function LibraryPanel(props: Props) {
           <>
             <div className="lib-grid">
               {shown.length === 0 && <p className="hint">{filtering ? 'Nothing matches. Try fewer words, or clear the filters.' : 'Nothing here yet. Save something from your site, add your own, or press "Make me one like this".'}</p>}
-              {shown.map((p) => <Card key={p.id} piece={p} {...props} onChanged={() => void load()} setMessage={setMessage} />)}
+              {shown.map((p) => <Card key={p.id} piece={p} {...props} onChanged={() => void load()} setMessage={setMessage} onWorkshop={(piece, n, content) => setWorkshop({ piece, n, content })} />)}
             </div>
             {(lib?.pieces ?? []).some((p) => p.retired) && <label className="field-inline"><input type="checkbox" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} /> Show removed pieces</label>}
           </>

@@ -18,13 +18,15 @@ import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { secretIn } from './safety-scan.ts';
 import { CATEGORIES, defaultCategory, type Category } from './library-search.ts';
+import { STARTER_PIECES } from './starter-pieces.ts';
+import { checkStudioPiece, resolveValues, PieceRefused, type StudioPieceContent } from './studio-piece.ts';
 
 export { CATEGORIES, defaultCategory, searchPieces, type Category } from './library-search.ts';
 
 // Format 2 (Stage 2a, D-035) adds category, tags, licence and variants. Format 1 pieces are read with
 // defaults and written as format 2 the next time they change.
 export const FORMAT_VERSION = 2;
-export const KINDS = ['colour', 'font', 'header', 'component', 'animation', 'shader'] as const;
+export const KINDS = ['colour', 'font', 'header', 'component', 'animation', 'shader', 'piece'] as const;
 export type Kind = (typeof KINDS)[number];
 /** Kinds whose content is code, used through the reviewed drop-in. */
 export const CODE_KINDS: readonly Kind[] = ['component', 'animation', 'shader'];
@@ -42,7 +44,8 @@ export type Content =
   | { kind: 'colour'; value: string }
   | { kind: 'font'; styles: Record<string, string>; sample: string }
   | { kind: 'header'; styles: Record<string, string>; sample: string }
-  | { kind: 'component' | 'animation' | 'shader'; code: string };
+  | { kind: 'component' | 'animation' | 'shader'; code: string }
+  | StudioPieceContent;
 
 export interface PieceVersion { n: number; made: string; by: Who; note: string; hash: string }
 /**
@@ -138,6 +141,8 @@ export function checkContent(kind: Kind, raw: unknown): Content {
     const st = styles(c.styles);
     if (kind === 'font' && !st['font-family']) throw new LibraryRefused('A font needs a font-family');
     out = { kind, styles: st, sample: text(c.sample, 'Sample text', 200, false) || (kind === 'font' ? 'The quick brown fox jumps over the lazy dog' : 'A heading in this style') };
+  } else if (kind === 'piece') {
+    try { out = checkStudioPiece(c); } catch (e) { if (e instanceof PieceRefused) throw new LibraryRefused(e.message); throw e; }
   } else if ((CODE_KINDS as readonly string[]).includes(kind)) {
     const code = typeof c.code === 'string' ? c.code : '';
     if (!code.trim()) throw new LibraryRefused('The code is missing');
@@ -346,7 +351,12 @@ export class Library {
     const entries = Object.entries(raw as Record<string, unknown>);
     if (!entries.length) throw new LibraryRefused('A variant needs at least one value');
     if (entries.length > LIMITS.variantValues) throw new LibraryRefused(`At most ${LIMITS.variantValues} values in a variant`);
-    const values = Object.fromEntries(entries.map(([k, v]) => [k, parameterValue(k, v)]));
+    let values = Object.fromEntries(entries.map(([k, v]) => [k, parameterValue(k, v)]));
+    // A Studio piece declares its parameters: a variant may only set those, each checked for its type.
+    if (p.kind === 'piece') {
+      const content = this.version(id, version) as StudioPieceContent;
+      try { const all = resolveValues(content, values); values = Object.fromEntries(Object.keys(values).map((k) => [k, all[k]])); } catch (e) { if (e instanceof PieceRefused) throw new LibraryRefused(e.message); throw e; }
+    }
     const name = text(input.name, 'Variant name', LIMITS.name);
     if (p.variants.some((v) => v.name.toLowerCase() === name.toLowerCase() && v.version === version)) throw new LibraryRefused(`There is already a variant called "${name}" for v${version}`);
     if (p.variants.length >= LIMITS.variants) throw new LibraryRefused(`At most ${LIMITS.variants} variants for a piece`);
@@ -367,6 +377,20 @@ export class Library {
     this.savePiece(p);
     this.log('owner', 'variant-remove', id, p.kind, gone.version);
     return p;
+  }
+
+  /**
+   * Adds Studio's own starter pieces (Stage 3a) that are not in the library yet, matched by name, so
+   * pressing it twice adds nothing. Pieces the owner removed stay removed.
+   */
+  addStarters(): Piece[] {
+    const have = new Set(this.pieces({ includeRetired: true }).map((p) => p.name));
+    const added: Piece[] = [];
+    for (const s of STARTER_PIECES) {
+      if (have.has(s.name)) continue;
+      added.push(this.add({ name: s.name, kind: 'piece', category: s.category, tags: s.tags, licence: 'Studio original (written for Website Studio)', madeFrom: 'Website Studio starter piece', content: { html: s.html, css: s.css, params: s.params } }, 'owner'));
+    }
+    return added;
   }
 
   /** Owner: "make me one like this". */
@@ -429,6 +453,7 @@ export class Library {
       '',
       CODE_KINDS.includes(r.kind)
         ? 'Reply with one React component file (.tsx), default export, plain CSS or inline styles in the file, no packages other than react, no network requests, and props with sensible defaults. Respect prefers-reduced-motion.'
+        : r.kind === 'piece' ? 'Reply with one JSON object { "html": static markup with classes (no scripts, inline styles, event handlers or outside links), "css": scoped CSS for those classes (no @import, @font-face or outside URLs), "params": [{ "name": "--radius", "label": "Corner radius", "type": "length", "group": "radius", "default": "12px", "min": 0, "max": 48 }] }. Every parameter must be used in the CSS as var(--name). Types: length, colour, number, time, easing, select, shadow. Respect prefers-reduced-motion.'
         : r.kind === 'colour' ? 'Reply with one CSS colour value.' : 'Reply with CSS values for font-family, font-size, font-weight, line-height and letter-spacing.',
       '',
       `Studio request ${r.id}.`,

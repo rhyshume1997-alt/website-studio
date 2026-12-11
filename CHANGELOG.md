@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased: workshop Stage 3a (D-036)
+
+- **Studio pieces.** A new library kind: plain HTML, scoped CSS and named controls. Previews run with no scripts and load nothing from outside.
+- **Add Studio starter pieces** adds four originals: Soft card, Pill button, Simple nav bar and Pulse badge.
+- **Workshop.** Press **Open in workshop** on a Studio piece. Every control changes the live preview, shown at desktop width and at 390 px. Controls are grouped: corners, spacing, size, colours, border, shadow, text, opacity, hover and press, motion and animation.
+- **Variants.** Save the changed values under a name, load them back, reset to the defaults, or remove them.
+- Adding a piece to a page comes next (Stage 3b).
+
 ## Unreleased: library Stage 2a (D-035)
 
 - **Library: search, categories, tags, licence and source.** Search by any words in a piece's name, kind, category, tags, source or licence, with a category filter and favourites. Each piece shows its category, licence and tags, and "Edit details" changes them.

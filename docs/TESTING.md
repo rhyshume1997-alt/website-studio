@@ -1167,3 +1167,69 @@ Full chain on commit `4e71a58` (`npm run typecheck && npm run licences && npm ru
 GitHub CI: NOT RUN for this branch. CI runs only on pull requests to `main`, and this PR is based on `claude/integrated-candidate`. Windows: NOT RUN for the same reason.
 
 Found by the test and fixed: History and Requests did not show changes made while the Library window was open. They now reload when opened.
+
+## Workshop Stage 3a (D-036), branch `claude/stage3a-workshop`, 10 Dec 2026
+
+Linux, Node v22.23.5, Playwright 1.63.0 Chromium, 1600×1000 @2x and 390×844.
+
+| Check | Result |
+| --- | --- |
+| `tests/unit/studio-piece.test.ts` | 7/7: starters valid and original, unused parameters refused, parameter and value checks for every type, markup and CSS refusals, preview page (CSP first, no scripts, no `href`, values checked again), starters added once, variants limited to declared, valid values |
+| `tests/e2e/ui.test.ts` "workshop (Stage 3a)" | pass, in the real interface (details below) |
+| Screenshots | `14-workshop-desktop.png`, `14-workshop-390.png` in the run folder |
+
+What the e2e test covers:
+- Starters are added once, with sandboxed, script-free thumbnails.
+- **For every control on all four starters** (60 controls: 17, 18, 16 and 9), changing it changes the preview's computed style at rest, hovered, pressed or with keyboard focus. Animations are paused at 700 ms and transitions finished first, and the check is shown to be repeatable.
+  - **Correction (11 Dec 2026):** this check also counted custom properties, which every element inherits, so it could not fail. It now leaves them out; see "Workshop control check corrected" below.
+- The preview never navigates.
+- Sliders and colour pickers drive the same values as the boxes.
+- The phone preview is exactly 390 px wide inside.
+- An invalid value is marked, cannot be saved, and the preview keeps the last valid value.
+- Variants:
+  - saving one stores only the changed values;
+  - reset, then load;
+  - still there after the Library window reopens;
+  - removing one is logged in History.
+- At 390 px the workshop window does not scroll sideways.
+- The project's files are byte-for-byte unchanged.
+
+Found by the test and fixed:
+1. Links in a preview navigated it away. A srcdoc page resolves `#...` against Studio's address, and Studio's CSP (`base-uri 'none'`) rules out `<base>`. Previews now drop `href`.
+2. The "390 px" preview was 388 px inside.
+3. The workshop window scrolled sideways by 28 px at 390 px.
+4. A test-only race: reading a value while the preview was being rebuilt.
+
+Noticed, not changed: Studio's main editor is wider than 390 px on a phone screen. That was already true before Stage 3a. The Library and workshop windows are measured on their own.
+
+Full chain on commit `3ebeeeb` (`npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform`), Linux, same versions:
+
+| Check | Result |
+| --- | --- |
+| typecheck, licences, build:ui | pass |
+| unit | 207/207 |
+| Phase 0 | 16/16 |
+| e2e | 36/36 |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+GitHub CI and Windows: NOT RUN for this branch. CI runs only on pull requests to `main`.
+
+## Workshop control check corrected, branch `claude/stage3a-workshop`, 11 Dec 2026
+
+**What was wrong.** The workshop e2e test's "every control changes the preview" check compared every computed property of every element. Chrome lists custom properties (`--name`) among them, and every element inherits them. So changing any control always changed the snapshot, and the check could not fail. Claimed as proven in D-036, PR #21 and the owner's updates 10 and 11; it was not.
+
+**Fix.**
+- The snapshot leaves custom properties out, so only painted properties count.
+- A control whose first value changes nothing is tried at the other end of its numeric range. The value used is recorded.
+- Every failure is collected and reported together.
+
+**Run.** Command `node --test --test-timeout=300000 --test-concurrency=1 tests/e2e/ui.test.ts`. Code `887b480` plus this test change, Linux, Node 22.23.5, Playwright 1.63.0 Chromium, viewport 1600 × 1000.
+
+| Check | Result |
+| --- | --- |
+| `tests/e2e/ui.test.ts` | 13/13 pass |
+| Controls proven | 60 of 60 on the four starters |
+| Proven only at the other end | Simple nav bar "Maximum width": nothing changes at 1440 px (wider than the preview frame); the layout changes at 320 px |
+
+No piece needed changing.

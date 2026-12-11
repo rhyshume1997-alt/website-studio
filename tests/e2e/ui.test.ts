@@ -6,7 +6,7 @@
 import '../../src/service/netguard.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -774,6 +774,204 @@ test('library (Stage 2a, D-035): search, categories, details, favourites and var
   assert.equal(await lib.count(), 0, 'the Library window closed');
   await page.getByRole('button', { name: 'Editor', exact: true }).click();
   await page.waitForSelector('.app:not(.app-prompts)');
+});
+
+test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes the preview, variants save and reload, at desktop and 390 px', async () => {
+  const lib = page.locator('.library-panel');
+  const wk = page.locator('.workshop');
+  const srcHash = () => readdirSync(join(WORK, 'src'), { recursive: true }).map(String).sort().map((f) => { const p = join(WORK, 'src', f); try { return `${f}:${sha(p)}`; } catch { return f; } }).join('\n');
+  const before = srcHash();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+
+  // Studio's own starter pieces: added once, as Studio originals, shown in script-free previews.
+  await lib.getByRole('button', { name: 'Add Studio starter pieces' }).click();
+  await lib.getByText(/^Added 4 Studio pieces: Soft card, Pill button, Simple nav bar, Pulse badge\./).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 4);
+  await lib.getByRole('button', { name: 'Add Studio starter pieces' }).click();
+  await lib.getByText('You already have all the Studio starter pieces.').waitFor();
+  const card = lib.getByRole('article', { name: 'Soft card' });
+  assert.match(await card.locator('.lib-meta').textContent() ?? '', /^Cards and boxes · Licence: Studio original \(written for Website Studio\)/);
+  const thumb = card.locator('iframe.piece-frame');
+  assert.equal(await thumb.getAttribute('sandbox'), '', 'thumbnail is sandboxed with no permissions');
+  assert.match(await thumb.getAttribute('srcdoc') ?? '', /Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"/);
+  const thumbFrame = (await (await thumb.elementHandle())!.contentFrame())!;
+  await thumbFrame.waitForSelector('.ws-soft-card');
+  assert.equal(await thumbFrame.evaluate(() => document.scripts.length), 0);
+
+  // The plan's alternative value for a control: always valid, always different from the default.
+  type P = { name: string; label: string; type: string; default: string; min?: number; max?: number; options?: string[] };
+  const other = (p: P): string => {
+    const unit = /[a-z%]+$/i.exec(p.default)?.[0] ?? '';
+    const num = (x: number) => String(Number(x.toFixed(4)));
+    switch (p.type) {
+      case 'length': return `${num(Number.parseFloat(p.default) === p.max ? p.min! : p.max!)}${unit}`;
+      case 'number': return num(Number(p.default) === p.max ? p.min! : p.max!);
+      case 'time': return `${Number.parseFloat(p.default) === p.max ? p.min : p.max}ms`;
+      case 'colour': return p.default.toLowerCase() === '#ff00aa' ? '#00aaff' : '#ff00aa';
+      case 'easing': return p.default === 'linear' ? 'ease-in' : 'linear';
+      case 'select': return p.options!.find((o) => o !== p.default)!;
+      default: return p.default === 'none' ? '0 0 0 6px rgb(255 0 0)' : 'none';
+    }
+  };
+  // The other end of a numeric range. A width or maximum width set wider than the preview frame
+  // changes nothing there, so a control whose first value changed nothing is tried at its other end too.
+  const otherEnd = (p: P, tried: string): string | null => {
+    if (!['length', 'number', 'time'].includes(p.type) || p.min === undefined) return null;
+    const unit = /[a-z%]+$/i.exec(p.default)?.[0] ?? (p.type === 'time' ? 'ms' : '');
+    const end = Number.parseFloat(tried) === p.max ? p.min : p.max!;
+    const v = `${Number(end.toFixed(4))}${unit}`;
+    return v === p.default || v === tried ? null : v;
+  };
+  // What the browser paints from: every computed property of every element and ::before/::after,
+  // at rest, hovered, pressed and with keyboard focus. Animations are paused at 700 ms and
+  // transitions finished first, so the same values always give the same answer.
+  const look = async (frame: import('playwright').Frame, target: import('playwright').Locator) => {
+    const snap = () => frame.evaluate(() => {
+      for (const a of document.getAnimations()) { if (a instanceof CSSTransition) a.finish(); else { a.pause(); a.currentTime = 700; } }
+      // Custom properties (--name) are left out: Chrome lists them in computed styles and every element
+      // inherits them, so counting them would make every control look as if it changed something.
+      return [...document.body.querySelectorAll('*')].flatMap((el) => [null, '::before', '::after'].map((ps) => { const s = getComputedStyle(el, ps); return [...s].filter((k) => !k.startsWith('--')).map((k) => `${k}=${s.getPropertyValue(k)}`).join(';'); })).join('\n');
+    });
+    await page.mouse.move(1, 1);
+    const rest = await snap();
+    await target.hover();
+    const hover = await snap();
+    await page.mouse.down();
+    const press = await snap();
+    await page.mouse.up();
+    await page.mouse.move(1, 1);
+    await target.press('Shift', { timeout: 5_000 }).catch(async (e: Error) => {
+      throw new Error(`${e.message.split('\n')[0]} | frame ${frame.url()} detached=${frame.isDetached()} | ${(await frame.content().catch((x: Error) => x.message)).slice(-400)}`);
+    });
+    const focus = await snap();
+    await frame.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    return { rest, hover, press, focus };
+  };
+  const set = async (p: P, v: string) => {
+    if (p.type === 'select') await wk.locator(`#wk-${p.name.slice(2)}`).selectOption(v);
+    else if (p.type === 'easing') await wk.getByLabel(`${p.label} curve`).fill(v);
+    else await wk.locator(`#wk-${p.name.slice(2)}`).fill(v);
+  };
+  const desktopFrame = async (name: string) => (await (await wk.getByTitle(`${name} at desktop width`).elementHandle())!.contentFrame())!;
+  // Each change rebuilds the preview page; a read that lands while the old page goes away counts as "not yet".
+  const rootValue = (frame: import('playwright').Frame, name: string) => frame.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name).catch(() => '');
+
+  const pieces = (await (await fetch(`${studio.origin}/api/library`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()).pieces as { id: string; name: string; kind: string }[];
+  const proof: Record<string, Record<string, string[]>> = {};
+  const decorative: string[] = [];
+  for (const name of ['Soft card', 'Pill button', 'Simple nav bar', 'Pulse badge']) {
+    const id = pieces.find((x) => x.name === name)!.id;
+    const content = (await (await fetch(`${studio.origin}/api/library/pieces/${id}/versions/1`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()).content as { params: P[] };
+    await lib.getByRole('article', { name }).getByRole('button', { name: 'Open in workshop' }).click();
+    await wk.waitFor();
+    // One control per declared parameter, in the plan's groups.
+    assert.equal(await wk.locator('.wk-control').count(), content.params.length, `${name}: one control per parameter`);
+    const frame = await desktopFrame(name);
+    await frame.waitForSelector('body > *');
+    // Hover, press and focus the first link or button (the part with states), or else the piece itself.
+    const inFrame = wk.frameLocator(`iframe[title="${name} at desktop width"]`);
+    const target = (await inFrame.locator('a, button').count()) ? inFrame.locator('a, button').first() : inFrame.locator('body > *').first();
+    const base = await look(frame, target);
+    assert.deepEqual(await look(frame, target), base, `${name}: the check is repeatable`);
+    assert.equal(frame.url(), 'about:srcdoc', `${name}: hovering, pressing and focusing never navigates the preview`);
+    proof[name] = {};
+    for (const p of content.params) {
+      const tryValue = async (v: string) => {
+        await set(p, v);
+        for (let i = 0; i < 50 && (await rootValue(frame, p.name)) !== v; i++) await page.waitForTimeout(50);
+        assert.equal(await rootValue(frame, p.name), v, `${name} ${p.name}: the preview got ${v}`);
+        const now = await look(frame, target);
+        return (['rest', 'hover', 'press', 'focus'] as const).filter((k) => now[k] !== base[k]) as string[];
+      };
+      const v = other(p);
+      let changed = await tryValue(v);
+      const end = changed.length ? null : otherEnd(p, v);
+      if (end) changed = (await tryValue(end)).map((k) => `${k} (at ${end})`);
+      if (!changed.length) decorative.push(`${name}: "${p.label}" (${p.name} = ${v}${end ? ` or ${end}` : ''})`);
+      proof[name][p.name] = changed;
+      await set(p, p.default);
+      for (let i = 0; i < 50 && (await rootValue(frame, p.name)) !== p.default; i++) await page.waitForTimeout(50);
+    }
+    await wk.getByRole('button', { name: 'Close' }).click();
+    await lib.waitFor();
+  }
+  evidence.workshopControls = proof;
+  assert.deepEqual(decorative, [], `controls that changed nothing painted in the preview (custom properties not counted):\n${decorative.join('\n')}`);
+
+  // Sliders and colour pickers drive the same values as the boxes.
+  await lib.getByRole('article', { name: 'Soft card' }).getByRole('button', { name: 'Open in workshop' }).click();
+  const frame = await desktopFrame('Soft card');
+  await wk.getByLabel('Corner radius slider').fill('30');
+  assert.equal(await wk.locator('#wk-radius').inputValue(), '30px');
+  await wk.getByLabel('Background picker').fill('#fde68a');
+  assert.equal(await wk.locator('#wk-bg').inputValue(), '#fde68a');
+  for (let i = 0; i < 50 && (await rootValue(frame, '--bg')) !== '#fde68a'; i++) await page.waitForTimeout(50);
+  assert.equal(await frame.evaluate(() => getComputedStyle(document.querySelector('.ws-soft-card')!).borderTopLeftRadius), '30px');
+  assert.equal(await frame.evaluate(() => getComputedStyle(document.querySelector('.ws-soft-card')!).backgroundColor), 'rgb(253, 230, 138)');
+  // The phone preview really is 390 px wide.
+  const phone = (await (await wk.getByTitle('Soft card at 390 px').elementHandle())!.contentFrame())!;
+  assert.equal(await phone.evaluate(() => window.innerWidth), 390);
+
+  // A value Studio does not accept is marked, cannot be saved, and the previews keep the last good one.
+  await wk.locator('#wk-radius').fill('999px');
+  await wk.getByText('Corner radius: 999px is outside 0 to 48').waitFor();
+  assert.equal(await wk.locator('#wk-radius').getAttribute('aria-invalid'), 'true');
+  await wk.getByLabel('Variant name').fill('Warm');
+  assert.equal(await wk.getByRole('button', { name: 'Save as variant' }).isDisabled(), true);
+  assert.equal(await rootValue(frame, '--radius'), '30px');
+  await wk.locator('#wk-radius').fill('30px');
+
+  // Save a variant; reset; load it back.
+  await wk.getByRole('button', { name: 'Save as variant' }).click();
+  await wk.getByText('Saved the variant "Warm".').waitFor();
+  await page.screenshot({ path: join(RUN, '14-workshop-desktop.png') });
+  await wk.getByRole('button', { name: 'Reset to defaults' }).click();
+  for (let i = 0; i < 50 && (await rootValue(frame, '--radius')) !== '16px'; i++) await page.waitForTimeout(50);
+  assert.equal(await frame.evaluate(() => getComputedStyle(document.querySelector('.ws-soft-card')!).borderTopLeftRadius), '16px');
+  await wk.getByRole('button', { name: 'Load Warm' }).click();
+  for (let i = 0; i < 50 && (await rootValue(frame, '--radius')) !== '30px'; i++) await page.waitForTimeout(50);
+  assert.equal(await frame.evaluate(() => getComputedStyle(document.querySelector('.ws-soft-card')!).backgroundColor), 'rgb(253, 230, 138)');
+  const stored = ((await (await fetch(`${studio.origin}/api/library`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()).pieces as { name: string; variants: { name: string; values: Record<string, string> }[] }[]).find((x) => x.name === 'Soft card')!.variants;
+  assert.deepEqual(stored.map((v) => [v.name, v.values]), [['Warm', { '--radius': '30px', '--bg': '#fde68a' }]], 'only the changed values are stored');
+
+  // Close everything; the variant is still there after the Library window reopens.
+  await wk.getByRole('button', { name: 'Close' }).click();
+  await lib.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await lib.getByRole('button', { name: 'Studio pieces' }).click();
+  await lib.getByRole('article', { name: 'Soft card' }).getByText('1 variant: Warm').waitFor();
+  await lib.getByRole('article', { name: 'Soft card' }).getByRole('button', { name: 'Open in workshop' }).click();
+  await wk.getByRole('button', { name: 'Load Warm' }).click();
+  const again = await desktopFrame('Soft card');
+  for (let i = 0; i < 50 && (await rootValue(again, '--radius')) !== '30px'; i++) await page.waitForTimeout(50);
+  assert.equal(await rootValue(again, '--bg'), '#fde68a');
+
+  // 390 px: the workshop fits the screen; the phone preview keeps its real width in its own box.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(RUN, '14-workshop-390.png') });
+  // Measured on the workshop window, like the Library window (Stage 2a): the editor behind it is wider at 390 px today.
+  const fit = await page.evaluate(() => {
+    const w = document.querySelector('.workshop') as HTMLElement;
+    const edge = w.getBoundingClientRect().right;
+    const wide = [...w.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > edge + 0.5 && !e.closest('.wk-phone')).slice(0, 6).map((e) => `${e.tagName.toLowerCase()}.${[...e.classList].join('.')}:${Math.round(e.getBoundingClientRect().right)}`);
+    return { overflow: w.scrollWidth - w.clientWidth, body: w.getBoundingClientRect().right, wide };
+  });
+  assert.equal(fit.overflow, 0, `no sideways scrolling in the workshop at 390 px; too wide: ${fit.wide.join(', ')}`);
+  assert.ok(fit.body <= 390, `the workshop fits (${fit.body})`);
+  evidence.workshop390 = fit;
+  await page.setViewportSize({ width: 1600, height: 1000 });
+
+  // Remove the variant: logged, and gone.
+  await wk.getByRole('button', { name: 'Remove Warm' }).click();
+  await wk.getByText('Removed the variant "Warm".').waitFor();
+  await wk.getByRole('button', { name: 'Close' }).click();
+  await lib.getByRole('button', { name: 'History' }).click();
+  await lib.getByText(/You removed a variant of Studio piece Soft card/).waitFor();
+  await lib.getByRole('button', { name: 'Close' }).click();
+
+  // Nothing here touched the project.
+  assert.equal(srcHash(), before, 'the project files are unchanged');
 });
 
 test('emergency stop stops the dev server', async () => {

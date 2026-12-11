@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PieceRefused, PARAM_GROUPS, PREVIEW_CSP, checkParamValue, checkPieceCss, checkPieceHtml, checkStudioPiece, previewDocument, previewMarkup, resolveValues, type Param } from '../../src/core/studio-piece.ts';
+import { PieceRefused, PARAM_GROUPS, PREVIEW_CSP, checkParamValue, checkPieceCss, checkPieceHtml, checkStudioPiece, previewDocument, previewMarkup, resolveValues, pieceLook, LOOK_PROPERTIES, type Param } from '../../src/core/studio-piece.ts';
 import { STARTER_PIECES } from '../../src/core/starter-pieces.ts';
 import { Library, LibraryRefused, CATEGORIES } from '../../src/core/library.ts';
 
@@ -128,4 +128,20 @@ test('library: Studio pieces are a kind; starters add once, as originals; varian
   assert.throws(() => lib.add({ name: 'Bad', kind: 'piece', content: { html: '<script>x</script>', css: '.x{}', params: [] } }, 'owner'), LibraryRefused);
   assert.throws(() => lib.add({ name: 'Decor', kind: 'piece', content: piece([P({ name: '--r' }), P({ name: '--gone', label: 'Gone' })]) } as never, 'owner'), /never uses var\(--gone\)/);
   assert.deepEqual(lib.pieces({ includeRetired: true }).map((p) => p.name).filter((n) => n === 'Bad' || n === 'Decor'), [], 'nothing refused was saved');
+});
+
+test('use its look (D-037): the outer element\'s styles with values filled in, only what the inspector edits; the rest listed', () => {
+  const card = STARTER_PIECES.find((p) => p.name === 'Soft card')!;
+  const look = pieceLook(card, { '--radius': '30px', '--bg': '#fde68a' });
+  assert.deepEqual(look.styles, { padding: '24px', 'background-color': '#fde68a', color: '#1f2937', 'border-radius': '30px', 'font-size': '16px' });
+  for (const n of ['border', 'box-shadow', 'transition', 'width', 'hover and press effects', 'styles of the inner parts']) assert.ok(look.notApplied.includes(n), n);
+  for (const p of Object.keys(look.styles)) assert.ok((LOOK_PROPERTIES as readonly string[]).includes(p));
+  // Values are checked as everywhere else; unknown parameters are refused.
+  assert.throws(() => pieceLook(card, { '--radius': '1px; color: red' }), PieceRefused);
+  assert.throws(() => pieceLook(card, { '--nope': '1px' }), PieceRefused);
+  // @media blocks are left out; a background keyword is not turned into a colour.
+  const odd = checkStudioPiece({ kind: 'piece', html: '<div class="x">Hi</div>', css: '.x { background: none; color: var(--c); }\n@media (min-width: 600px) { .x { padding: 9px; } }', params: [{ name: '--c', label: 'Text', type: 'colour', group: 'colour', default: '#111111' }] });
+  assert.deepEqual(pieceLook(odd), { styles: { color: '#111111' }, notApplied: ['background'] });
+  // Every starter gives at least a colour and a radius or padding to use.
+  for (const p of STARTER_PIECES) { const l = pieceLook(p); assert.ok(l.styles.color && (l.styles['border-radius'] || l.styles.padding), p.name); }
 });

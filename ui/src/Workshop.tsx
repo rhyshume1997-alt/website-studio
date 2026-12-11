@@ -5,7 +5,7 @@
 // Variants are saved through the library's own variants API; nothing is written into a site here.
 import { useMemo, useState } from 'react';
 import { api } from './api.ts';
-import { EASINGS, PARAM_GROUPS, checkParamValue, previewDocument, type Param, type StudioPieceContent } from '../../src/core/studio-piece.ts';
+import { EASINGS, PARAM_GROUPS, checkParamValue, pieceLook, previewDocument, type Param, type StudioPieceContent } from '../../src/core/studio-piece.ts';
 
 export interface WorkshopVariant { id: string; name: string; version: number; values: Record<string, string>; made: string }
 export interface WorkshopPiece { id: string; name: string; versions: { n: number }[]; variants: WorkshopVariant[] }
@@ -89,9 +89,11 @@ interface Props {
   onChanged: () => void;
   /** Adds the piece to the page next to the selected element (Stage 3b), through the reviewed drop-in. Null when there is no selection or preview. */
   onInsert: ((p: { variantId: string | null; values: Record<string, string> }) => void) | null;
+  /** Uses the piece's look on the selected element as ordinary pending edits (Stage 3b). Null when nothing is selected. */
+  onUseLook: ((styles: Record<string, string>, what: string) => Promise<string>) | null;
 }
 
-export function Workshop({ piece, version, content, onClose, onChanged, onInsert }: Props) {
+export function Workshop({ piece, version, content, onClose, onChanged, onInsert, onUseLook }: Props) {
   const defaults = useMemo(() => Object.fromEntries(content.params.map((p) => [p.name, p.default])), [content]);
   const [values, setValues] = useState<Record<string, string>>(defaults);
   const [variants, setVariants] = useState(piece.variants);
@@ -120,6 +122,13 @@ export function Workshop({ piece, version, content, onClose, onChanged, onInsert
       setMessage(`Removed the variant "${v.name}".`);
     } catch (e) { setMessage((e as Error).message); }
   };
+  const useLook = async () => {
+    try {
+      const look = pieceLook(content, Object.fromEntries(changed));
+      const said = await onUseLook!(look.styles, `the look of ${piece.name}${loaded ? ` (${loaded})` : ''}`);
+      setMessage(`${said}${look.notApplied.length ? ` Not used from the piece (Studio does not change these on an existing element yet): ${look.notApplied.join(', ')}.` : ''}`);
+    } catch (e) { setMessage((e as Error).message); }
+  };
   const load = (v: WorkshopVariant) => { setValues({ ...defaults, ...v.values }); setLoaded(v.name); setMessage(`Loaded "${v.name}".`); };
 
   return (
@@ -130,6 +139,7 @@ export function Workshop({ piece, version, content, onClose, onChanged, onInsert
           <span className="spacer" />
           <button type="button" className="primary" disabled={!onInsert || !valid} title={onInsert ? 'Review it before anything is written' : 'Start the dev server and pick where it goes in your page first'}
             onClick={() => { const v = loaded ? mine.find((x) => x.name === loaded) : undefined; onInsert?.(v ? { variantId: v.id, values: {} } : { variantId: null, values: Object.fromEntries(changed) }); }}>Add to my page</button>
+          <button type="button" disabled={!onUseLook || !valid} title={onUseLook ? 'Shown as changes on the selected element, for you to approve' : 'Pick something in your page first'} onClick={() => void useLook()}>Use its look on the selected element</button>
           <button type="button" disabled={!changed.length} onClick={() => { setValues(defaults); setLoaded(null); setMessage('Back to the defaults.'); }}>Reset to defaults</button>
           <button type="button" onClick={onClose}>Close</button>
         </div>
@@ -172,7 +182,7 @@ export function Workshop({ piece, version, content, onClose, onChanged, onInsert
             </div>
           </section>
         </div>
-        <p className="hint">Previews run with no scripts and nothing loaded from outside. "Add to my page" shows the change for you to approve first; nothing here changes your sites until then.</p>
+        <p className="hint">Previews run with no scripts and nothing loaded from outside. "Add to my page" and "Use its look" show the change for you to approve first; nothing here changes your sites until then.</p>
       </div>
     </div>
   );

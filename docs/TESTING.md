@@ -1250,6 +1250,37 @@ Full chain on commit `b37c505` (`npm run typecheck && npm run licences && npm ru
 
 GitHub CI: NOT RUN for this branch, because CI runs only on pull requests to `main`. Windows: NOT RUN for this branch.
 
+## Use a Studio piece's look, Stage 3b part 2 (D-037), branch `claude/stage3b-apply-look`, 10 Dec 2026
+
+Linux, Node v22.23.5, Playwright 1.63.0 Chromium, 1600×1000 @2x.
+
+| Check | Result |
+| --- | --- |
+| `tests/unit/studio-piece.test.ts` "use its look" | pass: the outer element's styles with values filled in, only the inspector's properties; borders, shadows, motion, hover and press, inner parts and layout listed as not used; bad and unknown values refused; `@media` left out; a `background: none` is not turned into a colour |
+| `tests/e2e/ui.test.ts` "use a Studio piece's look (Stage 3b)" | pass, in the real interface |
+| Screenshot | `16-piece-look.png` in the run folder |
+
+What the e2e test covers:
+- Select the page's button, open Pill button in the workshop, set the corner radius to 6px, and press **Use its look on the selected element**.
+- The workshop reports what was used: padding, border-radius, background-color, color, font-weight and font-size.
+- It also lists what was not used: border, box-shadow, hover and press effects, and the rest.
+- The six edits appear in the Diff tab as ordinary pending edits, each with its destination and impact. For example, background colour and text colour go to the global design tokens, token first.
+- The preview shows the 6px radius and the piece's text colour.
+- Nothing is written to the project; **Discard all** leaves the files unchanged.
+
+Full chain on commit `f7805e8` (`npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform`), Linux, same versions:
+
+| Check | Result |
+| --- | --- |
+| typecheck, licences, build:ui | pass |
+| unit | 211/211 |
+| Phase 0 | 16/16 |
+| e2e | 38/38 |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+GitHub CI and Windows: NOT RUN for this branch, because CI runs only on pull requests to `main`.
+
 ## Workshop control check corrected, branch `claude/stage3a-workshop`, 11 Dec 2026
 
 **What was wrong.** The workshop e2e test's "every control changes the preview" check compared every computed property of every element. Chrome lists custom properties (`--name`) among them, and every element inherits them. So changing any control always changed the snapshot, and the check could not fail. Claimed as proven in D-036, PR #21 and the owner's updates 10 and 11; it was not.

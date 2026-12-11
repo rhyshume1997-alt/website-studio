@@ -6,6 +6,7 @@
 - Studio shows the new component file and the page change for you to approve. Nothing is written until then.
 - The piece becomes a plain Astro component in `src/components/`, with its own scoped style and one comment saying where it came from. No scripts and no packages.
 - After it is added, Studio reloads the preview and checks the piece is there. **Revert** removes it and puts the page back exactly as it was.
+- **Use its look on the selected element.** Gives something already on your page the piece's colours, padding, corners and text sizes as ordinary changes to approve. Anything Studio can't change on an existing element yet, such as borders, shadows and hover effects, is listed.
 
 ## Unreleased: workshop Stage 3a (D-036)
 

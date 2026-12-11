@@ -34,7 +34,7 @@ export const SAFE_PROPERTIES = new Set([
   'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
   'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
   'gap', 'row-gap', 'column-gap', 'border-radius', 'width', 'max-width', 'min-width', 'height', 'min-height', 'max-height',
-  'display', 'opacity', 'border-color', 'border-width',
+  'display', 'opacity', 'border-color', 'border-width', 'box-shadow',
 ]);
 
 /** Shorthands that can set a longhand. Used to find where a computed value comes from. */

@@ -211,3 +211,13 @@ test('browser confirmation: rules matching only because of hover or focus are co
   const unflagged: Observed = { classes: ['btn'], rules: { padding: [base, { ...hover.rules.padding[1], state: false }] } };
   assert.equal(inspect(files, id('a', 'btn'), unflagged).styles.padding.editable, false);
 });
+
+// ---- Stage 5: shadows ---------------------------------------------------------------------------
+test('box-shadow (D-041): inspected and editable like any other property; added to the card\'s own rule', () => {
+  const r = inspect(files, id('article', 'card')).styles['box-shadow'];
+  assert.equal(r.editable, true, r.reason);
+  const op = style(id('article', 'card'), 'box-shadow', '0 4px 12px rgba(15, 23, 42, 0.15)');
+  assert.equal(op.file, PAGE);
+  assert.match(applied(op), /\.card \{\n {4}background: #ffffff;\n {4}padding: 1rem;\n {4}border-radius: 6px;\n {4}box-shadow: 0 4px 12px rgba\(15, 23, 42, 0\.15\);\n {2}\}/);
+  assert.throws(() => style(id('article', 'card'), 'box-shadow', '0 0 4px url(x.png)'), /will not write/);
+});

@@ -1407,3 +1407,50 @@ What the new e2e test checks:
   - the revert is byte-for-byte.
 
 GitHub CI and Windows: NOT RUN for this branch, because CI runs only on pull requests to `main`.
+
+## Stage 5, the workflow acceptance suite and shadows, branch `claude/stage5-workflow`, 11 Dec 2026
+
+Linux, Node 22.23.5, Playwright 1.63.0 (Chromium 158.0.8127.36). UI e2e viewport 1600 × 1000 at scale 2. The workflow suite runs Studio's window at 1440 × 900 and checks the preview at 1440 and 390 wide.
+
+**Full chain on `1e48f37`** (`npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform && npm run test:workflow`):
+
+| Check | Result |
+| --- | --- |
+| typecheck, licences, build:ui | pass. Licences: the only exception is the existing indirect `tslib@2.9.1` (0BSD) |
+| unit | 222/222, including the new `box-shadow` test |
+| Phase 0 | 16/16 |
+| e2e | 40/40 (`test-artifacts/e2e-2026-12-11T01-29-42-707Z`) |
+| isolation | 4/4 |
+| platform | 6/6 |
+| workflow | **13/13** (`test-artifacts/workflow-2026-12-11T01-35-10-702Z`, with video and 16 screenshots) |
+
+**What the workflow run showed:**
+- **Step 3, the card.** Radius 14 px, background `#fef3c7` and shadow `0 4px 12px rgba(15, 23, 42, 0.15)` were approved together and verified after reload. Studio saves all three as one change, because they are in one file.
+- **Step 5, the nav.** The radius (20 px) and button colour show in the real page.
+- **Step 8, the animation.** Duration 600 ms, keyframe easing `ease-out`, distance 40 px.
+- **Step 9, the shader.** Each change altered the sampled pixels:
+  - the glow colour turned the centre from orange (248, 117, 26) to green (37, 197, 96);
+  - a bigger glow lit the edge;
+  - speed changed the frame drawn at the same time;
+  - a white background lifted the corner from (26, 108, 54) to (136, 220, 167).
+- **Step 11, the restart.** After it, Studio still had: 2 projects, the change log, 3 added components, 34 library pieces, the "Quick rise" variant and the prompt.
+- **Step 12, the build.** `astro build` exits 0, and the built page has the nav, button and note.
+- **Step 13, the revert.** All 10 source files match the original byte-for-byte, except the page edited outside Studio, which keeps that edit.
+- **Studio's page logged no console errors.**
+
+**Known dev server message, seen in 2 of the last 3 runs.**
+- After the revert deletes `src/components/SimpleNavBar.astro`, the site's dev server (Vite) inside the preview logs "Failed to reload /src/components/SimpleNavBar.astro?astro&type=style…" with a 500.
+- It is Vite's hot reload asking for the style of a file that no longer exists. The page step is already reverted before the file is deleted (D-038).
+- The preview ends with no error overlay; the suite checks this. The message is recorded in `workflow-results.json` (`previewConsole`).
+
+**Getting the suite to pass took 8 runs.** Every fix was to the test, except the shadow property, which was a real gap:
+1. The prompt library has to be outside Studio's repository.
+2. The Prompts screen has two "Import Markdown" buttons.
+3. A CSS animation's easing is read from its keyframes.
+4. One screenshot is "1 of 1 screenshot", singular.
+5. The big glow reaches the corner, so a white background cannot make it pure white.
+6. After a restart, the new launch link has to be loaded afresh.
+7. The three card edits are one saved change.
+8. Dev server messages from the preview are recorded separately from Studio's own.
+
+GitHub CI (where the suite is now a step on Linux and Windows) and Windows: NOT RUN for this branch, because CI runs only on pull requests to `main`. The owner's own Windows run is still D10.

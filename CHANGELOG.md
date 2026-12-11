@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: workflow suite, Stage 5 (D-041)
+
+- **Shadows.** The inspector has a new "Effects" section, where you can change an element's shadow like any other style.
+- **The whole workflow is tested end to end.** One recorded run imports a site, restyles it, adds pieces, imports a prompt, has an agent answer a request, customises an animation and a shader, saves a variant, restarts Studio, builds the site and reverts everything.
+
 ## Unreleased: references and imports, Stage 4 (D-040)
 
 - **Screenshots on requests.** Attach up to four screenshots to a "make me one like this" request. Studio shrinks each one and saves it as WebP. That keeps only the picture, so camera and location details are removed. The screenshots stay in Studio's data folder.

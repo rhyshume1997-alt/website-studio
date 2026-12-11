@@ -698,3 +698,38 @@ Chromium-rendered images can still be added later if the live previews prove too
 - **Kept with its details:** a new "Author" field and "Also keep it in my library". After the page change is saved, the code goes into the library as a component with where it came from, its licence, its author and the packages it needs. These are shown on the library card.
 
 **Unchanged:** the P2-1 Markdown prompt import, and design descriptions creating requests (D-034).
+
+## D-041 Stage 5: the workflow acceptance suite, and shadows
+
+**What (11 Dec 2026, continuing the owner's "Go do these for me, and do this overnight until fully complete").** PRODUCT-PLAN §5.
+
+**`tests/acceptance/workflow.test.ts` (`npm run test:workflow`)** runs the owner's 13 steps in one Studio and one recorded browser window, on disposable copies of the fixture:
+1. Launching with a one-time code.
+2. Importing a repository link (a local git copy of the fixture stands in for GitHub) and a local folder.
+3. Restyling a card's radius, background and shadow in the inspector.
+4. Inserting the Pill button from the library.
+5. Customising the Simple nav bar in the workshop, then inserting it.
+6. Importing a Markdown prompt.
+7. Asking for an original from a reference with a screenshot. A scripted agent answers, using its own key, and the result goes into the page through the review.
+8. Customising Fade-up lines' duration, distance and easing.
+9. Customising Glow and grain's colours, size and speed. Checked by reading canvas pixels from a still frame drawn at a fixed time.
+10. Saving a variant.
+11. Restarting Studio on the same address and checking what is still there.
+12. `astro build` of the edited copy.
+13. Reverting everything. An edit made outside Studio to the same page, while Studio is running, must be kept.
+
+The page is also checked at 1440 and 390 wide.
+
+**Evidence.** The run keeps screenshots, a video (`video/`) and `workflow-results.json` under `test-artifacts/workflow-<time>/`.
+
+**CI.** The suite runs in GitHub CI on Linux and Windows as "Workflow acceptance". The owner's own Windows run, with `docs/WINDOWS-TESTING.md`, is still D10.
+
+**Shadows.**
+- **Why:** step 3 changes a card's shadow, and the inspector could not edit `box-shadow`.
+- **What changed:**
+  - It is now inspected (a new "Effects" section).
+  - The browser reports and confirms it like the other properties: matched rules, and a winning-declaration probe with two test shadows.
+  - It is edited through the same reviewed path, with the same value checks: no `url()`, no `;`, braces or comments.
+- **Tested:**
+  - a unit test (`matching.test.ts`);
+  - this suite, where the edit is previewed, approved, verified after reload and reverted.

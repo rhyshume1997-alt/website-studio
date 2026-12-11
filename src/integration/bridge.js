@@ -13,7 +13,7 @@
   const MARK = 'ws-island:';
   const USE = 'ws-use:';
   const USE_END = '/ws-use:';
-  const COMPUTED = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'margin', 'gap', 'border-radius', 'display', 'width', 'max-width', 'height'];
+  const COMPUTED = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'margin', 'gap', 'border-radius', 'display', 'width', 'max-width', 'height', 'box-shadow'];
   const SAFE_VALUE = /^[^;{}<>\\]{1,200}$/;
   const SAFE_PROP = /^(--[a-zA-Z0-9-]{1,60}|[a-z-]{1,40})$/;
   const SAFE_MEDIA = /^\((max|min)-width: \d{3,4}px\)$/;
@@ -454,7 +454,7 @@
   // are still reported, so a disagreement makes the service refuse rather than guess.
   const MATCH_PROPS = {
     'color': [], 'background-color': ['background'], 'font-family': ['font'], 'font-size': ['font'], 'font-weight': ['font'],
-    'line-height': ['font'], 'padding': [], 'margin': [], 'gap': [], 'display': [], 'width': [], 'max-width': [], 'border-radius': [],
+    'line-height': ['font'], 'padding': [], 'margin': [], 'gap': [], 'display': [], 'width': [], 'max-width': [], 'border-radius': [], 'box-shadow': [],
   };
   function matchRules(el) {
     const rules = {};
@@ -520,6 +520,7 @@
     'font-family': ['ws-probe-a', 'ws-probe-b'], 'padding': ['1.5px 2.5px 3.5px 4.5px', '4.5px 3.5px 2.5px 1.5px'],
     'margin': ['1.5px 2.5px 3.5px 4.5px', '4.5px 3.5px 2.5px 1.5px'], 'gap': ['3.5px', '4.5px'], 'border-radius': ['3.5px', '4.5px'],
     'width': ['123.5px', '132.5px'], 'max-width': ['123.5px', '132.5px'], 'display': ['flow-root', 'table-caption'],
+    'box-shadow': ['rgb(1, 2, 3) 1px 2px 3px 0px', 'rgb(4, 5, 6) 4px 5px 6px 0px'],
   };
   const canonSel = (sel) => String(sel)
     .replace(/\[data-astro-cid-[\w-]+\]/g, '').replace(/:where\(\.astro-[\w-]+\)/g, '')

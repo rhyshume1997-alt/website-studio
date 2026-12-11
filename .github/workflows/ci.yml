@@ -100,3 +100,6 @@ jobs:
       - name: Platform
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.browser.outcome == 'success' }}
         run: .github/scripts/run-suite.sh "Platform" test:platform
+      - name: Workflow acceptance
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: .github/scripts/run-suite.sh "Workflow acceptance" test:workflow

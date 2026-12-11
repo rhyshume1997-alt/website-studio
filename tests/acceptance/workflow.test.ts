@@ -438,7 +438,9 @@ test('11. restart Studio: library, variants, prompts, change log and project are
   await startDev();
   await page.getByRole('tab', { name: 'Change log' }).click();
   const rows = await page.locator('table.log tbody tr').allTextContents();
-  assert.equal(rows.length, 3, rows.join('\n'));
+  // The three card edits were in one file, so they were approved and saved as one change.
+  assert.equal(rows.length, 1, rows.join('\n'));
+  assert.ok(['border-radius', 'background-color', 'box-shadow'].every((p) => rows[0].includes(p)) && rows[0].includes('verified'), rows[0]);
   await page.getByRole('tab', { name: /Added components/ }).click();
   const added = await page.locator('table.log tbody tr, .added tbody tr').allTextContents();
   assert.ok(['PillButton', 'SimpleNavBar', 'NoteBar'].every((n) => added.some((r) => r.includes(n))), added.join('\n'));
@@ -491,8 +493,8 @@ test('13. revert everything: the files match the original byte-for-byte, and an 
     await page.waitForFunction((n) => new RegExp(`Revert saved: ${n} was removed`).test(document.body.textContent ?? ''), name, { timeout: 60_000 });
     await page.getByRole('tab', { name: /Added components/ }).click();
   }
-  // Style changes, newest first.
-  for (let i = 0; i < 3; i++) {
+  // The card's style change (one saved change for its three edits).
+  for (let i = 0; i < 1; i++) {
     await page.getByRole('tab', { name: 'Change log' }).click();
     await page.locator('table.log tbody tr').filter({ has: page.getByRole('button', { name: 'Revert' }) }).last().getByRole('button', { name: 'Revert' }).click();
     await page.waitForSelector('.diff-file');

@@ -23,6 +23,8 @@ interface ChangeView { id: string; time: string; kind: string; file: string; sum
 interface Readiness { file: string; hash8: string | null; css: { file: string; styleIndex: number | null; selector: string; media: string | null; prop: string; value: string }[] }
 /** How long Studio waits for the preview to show a saved change before reporting it as not verified (D-028). */
 const READY_TIMEOUT_MS = 15_000;
+/** How long Studio watches for the dev server's error box after a reload that showed the saved files. */
+const DEV_ERROR_GRACE_MS = 600;
 const SAVED = (c: ChangeView) => c.status === 'saved' || c.status === 'saved-recovered';
 const STATUS_TEXT: Record<string, string> = { saved: 'saved', 'saved-recovered': 'saved (recovered)', 'not-saved': 'not saved', unknown: 'unknown', 'in-progress': 'saving...' };
 const SCOPE_TEXT: Record<string, string> = { element: 'One element', rule: 'Shared CSS rule', token: 'Global design token' };
@@ -315,7 +317,7 @@ export function App() {
     for (let attempt = 1; attempt <= 3; attempt++) {
       const before = devErrorBoxes.current;
       await reloadPreview();
-      await sleep(1200);
+      await sleep(DEV_ERROR_GRACE_MS * 2);
       if (devErrorBoxes.current === before) return true;
       if (project && files.length) await api.post(`/api/projects/${project.id}/dev/sync`, { files: files.slice(0, 20) }).catch(() => undefined);
     }
@@ -491,11 +493,16 @@ export function App() {
     let synced = 0;
     let last = 'not checked yet';
     while (Date.now() - start < READY_TIMEOUT_MS) {
+      const boxes = devErrorBoxes.current;
       await reloadPreview();
-      if (!checks.length) return { ok: true, detail: 'preview reloaded (no readiness evidence needed)' };
-      const res = await c.readyCheck(checks).catch(() => null);
-      if (res && res.every((x) => x.ready)) return { ok: true, detail: `preview showed the saved change after ${Date.now() - start} ms${synced ? ` (after refreshing the dev server's cache ${synced} time(s))` : ''}` };
-      last = res ? res.filter((x) => !x.ready).map((x) => x.detail).join('; ') : 'the preview did not answer';
+      const res = checks.length ? await c.readyCheck(checks).catch(() => null) : [];
+      if (res && res.every((x) => x.ready)) {
+        // The dev server can show its error box a moment after a reload (e.g. while it is still
+        // processing the saved file). Give it a short moment; if the box appears, try again.
+        await sleep(DEV_ERROR_GRACE_MS);
+        if (devErrorBoxes.current === boxes) return { ok: true, detail: checks.length ? `preview showed the saved change after ${Date.now() - start} ms${synced ? ` (after refreshing the dev server's cache ${synced} time(s))` : ''}` : 'preview reloaded (no readiness evidence needed)' };
+        last = 'the dev server showed its error box in the preview';
+      } else last = res ? res.filter((x) => !x.ready).map((x) => x.detail).join('; ') : 'the preview did not answer';
       // The preview reloaded but still shows the previous version: ask the dev server to drop its
       // cached modules for the saved files, then check again after the next reload.
       if (files.length) { await api.post(`/api/projects/${project.id}/dev/sync`, { files }).catch(() => undefined); synced++; }

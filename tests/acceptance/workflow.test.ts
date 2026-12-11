@@ -524,6 +524,10 @@ test('13. revert everything: the files match the original byte-for-byte, and an 
   assert.deepEqual(consoleProblems.filter((p) => !/allow-scripts and allow-same-origin/.test(p)), [], 'no console errors on Studio\'s page');
   // The site's dev server may say it could not hot-reload a component file the revert deleted; the
   // preview must still end up clean, with no error overlay.
-  assert.equal(await preview().locator('vite-error-overlay').count(), 0, `no dev server error overlay: ${previewConsole.join(' | ')}`);
+  const overlay = preview().locator('vite-error-overlay');
+  if (await overlay.count()) {
+    const text = (await overlay.first().evaluate((e) => (e.shadowRoot ?? e).textContent ?? '').catch((x: Error) => x.message)).replace(/\s+/g, ' ').slice(0, 800);
+    assert.fail(`no dev server error overlay, but the preview shows: ${text} | preview console: ${previewConsole.join(' | ')}`);
+  }
   evidence.previewConsole = previewConsole;
 });

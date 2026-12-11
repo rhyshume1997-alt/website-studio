@@ -120,8 +120,11 @@ test('vertical slice: open fixture, click the button, change colour and padding,
   // 4. Change colour and padding: temporary only.
   await page.getByLabel('background-color', { exact: true }).fill('#0f766e');
   await page.getByLabel('background-color', { exact: true }).press('Enter');
+  // The inspector refreshes after each change; typing into it before then can be overwritten.
+  await page.getByText(/background-color on <a>/).waitFor();
   await page.getByLabel('padding', { exact: true }).fill('1rem 2rem');
   await page.getByLabel('padding', { exact: true }).press('Enter');
+  await page.getByText(/padding on <a>/).waitFor();
   // The preview applies each temporary edit asynchronously: wait for both, rather than reading at once.
   const readPreview = () => frame.locator('a.btn').evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, padding: getComputedStyle(el).padding }));
   let preview = await readPreview();
@@ -230,6 +233,7 @@ test('impact is shown before approval; partly unknown impact needs an explicit t
   await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<h1>');
   await page.getByLabel('font-size', { exact: true }).fill('3rem');
   await page.getByLabel('font-size', { exact: true }).press('Enter');
+  await page.getByText(/font-size on <h1>/).waitFor();
   await page.getByRole('button', { name: 'Review diff' }).click();
   await page.waitForSelector('.impact');
   const impactText = await page.locator('.impact').first().textContent();

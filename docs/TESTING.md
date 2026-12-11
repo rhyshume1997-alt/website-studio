@@ -962,3 +962,15 @@ Cause found: the import tests' stand-in for a package install copied the sample 
 | --- | --- |
 | `npm run test:e2e && npm run test:isolation && npm run test:platform` on `64cc656` | NOT a valid result: the computer was busy with other projects at the time (CPU 74 to 91%, other installs, a type-check and file syncing), and 11 e2e tests timed out, including every browser confirmation test, whose preview server did not start within 60 seconds. Isolation and platform did not run because the chain stops at the first failure. To be rerun on a quiet machine. |
 | GitHub Actions on the pushed branch | see the pull request |
+
+#### 11 Dec 2026 reruns
+
+Same clone method, machine and versions. CPU 45 to 62% before starting, mostly file syncing; the owner's own Studio was also running.
+
+| Run | Result |
+| --- | --- |
+| Full chain on `154367a` | typecheck, licences and UI build passed; unit 170 of 170; Phase 0 16 of 16; e2e 24 passed, 1 skipped, 4 failed (all in `ui.test.ts`: the first test read the button's padding while it was still the old value, and three later tests build on its state). Isolation and platform NOT RUN (the chain stops at the first failure). |
+| `npm run test:e2e` on `ce5242b` (the first test waits up to 5 seconds for the preview) | 25 passed, 1 skipped, 3 failed in `ui.test.ts`. A screenshot showed the padding box back at its old value: the inspector refreshed after the colour change and overwrote what the test had typed. |
+| `node --test tests/e2e/ui.test.ts` with the tests waiting for each change to be listed before the next | 7 of 11 passed; 4 failed in different places (an approval's result notice did not appear within 60 seconds; a disabled Review diff; a selection that did not register within 30 seconds). |
+
+The same UI tests passed 11 of 11 on 7 Dec on `2d0d309`, and the application code has not changed since `59ca937` (only tests, comments and documents). The failures move between runs, so they are treated as caused by the machine's state on 11 Dec, not as a result. The waits added to the tests are kept because they are correct either way. The full chain on this branch is still to be run on a quiet machine: NOT RUN cleanly yet.

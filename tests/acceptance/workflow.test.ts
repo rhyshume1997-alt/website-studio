@@ -54,6 +54,8 @@ let page: Page;
 const evidence: Record<string, unknown> = {};
 const consoleProblems: string[] = [];
 const previewConsole: string[] = [];
+/** Every request the browser could not complete, with the frame that made it, for diagnosis. */
+const failedRequests: string[] = [];
 const installs: string[] = [];
 /** What the copy's files held before Studio touched them. */
 let original: Map<string, string>;
@@ -104,6 +106,11 @@ before(async () => {
     else consoleProblems.push(m.text());
   });
   page.on('pageerror', (e) => consoleProblems.push(`pageerror: ${e.message}`));
+  page.on('requestfailed', (r) => {
+    let frame = '';
+    try { frame = r.frame().url().replace(/[?#].*$/, ''); } catch { /* not from a frame */ }
+    failedRequests.push(`${r.failure()?.errorText ?? 'failed'} ${r.url().replace(/[?#].*$/, '')} (frame ${frame || 'none'})`);
+  });
 });
 
 after(async () => {
@@ -113,7 +120,7 @@ after(async () => {
       node: process.version, platform: `${process.platform} ${process.arch}`, chromium: browser?.version(),
       viewport: 'Studio window 1440x900; preview checked at 1440 and 390', command: 'npm run test:workflow',
     },
-    evidence, consoleProblems, previewConsole,
+    evidence, consoleProblems, previewConsole, failedRequests,
   }, null, 2));
   await context?.close();
   await browser?.close();
@@ -427,12 +434,13 @@ test('rendered output at 1440 and 390: the page holds its new pieces without sid
 test('11. restart Studio: library, variants, prompts, change log and project are all still there', async () => {
   await page.getByRole('button', { name: 'Stop dev server' }).click();
   await page.waitForSelector('.status-stopped', { timeout: 15_000 });
+  // Leave Studio's page first, as closing the window would: an open page would keep checking in
+  // while Studio is down, and the browser logs each refused connection as an error.
+  await page.goto('about:blank');
   await studio.close();
   studio = await startOurStudio();
   assert.equal(Number(new URL(studio.origin).port), port, 'same address');
-  // As the desktop app does after a restart: a fresh load with the new launch code (only the part
-  // after # differs, which on its own would not reload the page).
-  await page.goto('about:blank');
+  // As the desktop app does after a restart: a fresh load with the new launch code.
   await page.goto(studio.launchUrl);
   await page.waitForFunction(() => !location.hash.includes('launch='));
   // The project is remembered, and its change log and added components with it.
@@ -521,9 +529,13 @@ test('13. revert everything: the files match the original byte-for-byte, and an 
   await shot('13-reverted.png');
   // Studio's own records: nothing it wrote is left in the project.
   assert.equal(readdirSync(join(WORK, 'src/components')).sort().join(','), [...original.keys()].filter((f) => f.startsWith('components/')).map((f) => f.slice(11)).sort().join(','));
-  assert.deepEqual(consoleProblems.filter((p) => !/allow-scripts and allow-same-origin/.test(p)), [], 'no console errors on Studio\'s page');
+  assert.deepEqual(consoleProblems.filter((p) => !/allow-scripts and allow-same-origin/.test(p)), [], `no console errors on Studio's page (failed requests: ${failedRequests.join(' | ') || 'none'})`);
   // The site's dev server may say it could not hot-reload a component file the revert deleted; the
   // preview must still end up clean, with no error overlay.
-  assert.equal(await preview().locator('vite-error-overlay').count(), 0, `no dev server error overlay: ${previewConsole.join(' | ')}`);
+  const overlay = preview().locator('vite-error-overlay');
+  if (await overlay.count()) {
+    const text = (await overlay.first().evaluate((e) => (e.shadowRoot ?? e).textContent ?? '').catch((x: Error) => x.message)).replace(/\s+/g, ' ').slice(0, 800);
+    assert.fail(`no dev server error overlay, but the preview shows: ${text} | preview console: ${previewConsole.join(' | ')}`);
+  }
   evidence.previewConsole = previewConsole;
 });

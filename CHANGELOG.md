@@ -3,6 +3,7 @@
 ## Unreleased: preview after a revert
 
 - **No leftover error box after removing a piece.** When a revert removes a component, the site's dev server can show its error box for a moment, because the old page still pointed at the removed file. Studio now notices the box, clears the dev server's cached copy of those files and reloads the preview, up to three times. If the box is still there, Studio says so instead of reporting a clean revert.
+- **The same check after every save.** After a save or revert reloads the preview, Studio watches for the dev server's error box for a moment. If it appears, Studio clears the dev server's cached copy of the saved files and reloads again. If it never clears, the save is reported as not verified, with the reason.
 
 ## Unreleased: workflow suite, Stage 5 (D-041)
 

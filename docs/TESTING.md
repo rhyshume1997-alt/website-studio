@@ -1482,3 +1482,38 @@ The race did not happen in this local run, so this run shows the change breaks n
 - Linux run 48740249506: success. e2e 40/40, Phase 0 16/16, isolation 4/4, platform 6/6, workflow 13/13; typecheck, licences, UI build and unit tests pass.
 - Windows run 48740249481 (reporting): success.
 - The CI log does not show whether the error box appeared during this run, so it does not show whether the reload retry was needed.
+
+## Fix: dev server error box after any save (Windows CI on main)
+
+**Why.** After PR #28 merged, CI on `main` at `1401c5a`:
+- Linux run 48743731330: success.
+- Windows run 48743731396: every suite passed except the workflow suite, 12/13. Step 13 ended with the dev server's error box (`vite-error-overlay`) on the preview after the last change-log revert. Every file had reverted correctly. The preview's console was empty, so the box's text is unknown. The same suite passed on Windows in the three runs before this one.
+- That run's e2e result was 39 pass and 1 skipped. The skip is the existing `launch.test.ts` test that cannot run on Windows by design.
+
+**Fix.**
+- After a reload that shows the saved files, Studio waits 600 ms for the dev server's error box. If it appears, Studio clears the dev server's cached modules for the saved files and reloads again, within the existing 15-second limit.
+- If the box never clears, the save is reported as not verified, with the reason.
+- The workflow test now prints the box's text if it fails.
+
+**Run.** Commit `86380a1`, Node 22.23.5, Playwright 1.63.0 (Chromium 158.0.8127.36), viewport 1440×900, Linux.
+
+| Check | Result |
+| --- | --- |
+| typecheck, licences, build:ui | pass. Licences: only the indirect exceptions already listed in DECISIONS |
+| unit | 222/222 |
+| Phase 0 | 16/16 |
+| e2e | 40/40 (`test-artifacts/e2e-2026-12-11T08-37-06-870Z`) |
+| isolation | 4/4 |
+| platform | 6/6 |
+| workflow | 13/13 (`test-artifacts/workflow-2026-12-11T08-43-14-709Z`) |
+
+The Windows race cannot be reproduced on Linux, so this run shows the change breaks nothing.
+
+**GitHub CI on the pull request, commit `e21d98d`.**
+- Linux run 48747604612: success.
+- Windows run 48747604478: failure, workflow 12/13, for a different reason. The error box did not appear. Instead, Studio's page logged `Failed to load resource: net::ERR_CONNECTION_REFUSED` with no address.
+- The likely cause is the test, not Studio. In step 11 the test stopped Studio while Studio's page was still open, and that page's next check-in was refused. It shows only when a check-in lands in the gap.
+- **Test change:**
+  - Studio's page now goes to `about:blank` before Studio stops, as closing the window would.
+  - The suite records every failed request with its address and frame (`failedRequests` in `workflow-results.json`), and the console check prints them.
+- **Re-run:** workflow 13/13 on Linux (`test-artifacts/workflow-2026-12-11T08-57-59-207Z`). The only failed requests were `net::ERR_ABORTED` preview reloads, cut short by the next reload.

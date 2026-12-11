@@ -1478,4 +1478,7 @@ GitHub CI (where the suite is now a step on Linux and Windows) and Windows: NOT 
 | platform | 6/6 |
 | workflow | 13/13 (`test-artifacts/workflow-2026-12-11T07-53-03-407Z`) |
 
-The race did not happen in this local run, so this run shows the change breaks nothing; it does not prove the retry works. GitHub CI on the pull request is the real check: NOT RUN at the time of writing.
+The race did not happen in this local run, so this run shows the change breaks nothing; it does not prove the retry works. GitHub CI on the pull request, commit `28cc56b`:
+- Linux run 48740249506: success. e2e 40/40, Phase 0 16/16, isolation 4/4, platform 6/6, workflow 13/13; typecheck, licences, UI build and unit tests pass.
+- Windows run 48740249481 (reporting): success.
+- The CI log does not show whether the error box appeared during this run, so it does not show whether the reload retry was needed.

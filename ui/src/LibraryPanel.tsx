@@ -4,6 +4,7 @@
 // and fonts become ordinary edits on the selected element, which the owner approves as usual.
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api.ts';
+import { CATEGORIES, searchPieces, type Category } from '../../src/core/library-search.ts';
 
 type Kind = 'colour' | 'font' | 'header' | 'component' | 'animation' | 'shader';
 type Content =
@@ -11,7 +12,8 @@ type Content =
   | { kind: 'font' | 'header'; styles: Record<string, string>; sample: string }
   | { kind: 'component' | 'animation' | 'shader'; code: string };
 interface Version { n: number; made: string; by: 'owner' | 'agent'; note: string }
-interface Piece { id: string; name: string; kind: Kind; madeFrom: string | null; by: 'owner' | 'agent'; made: string; favourite: boolean; retired: boolean; requestId: string | null; versions: Version[] }
+interface Variant { id: string; name: string; version: number; values: Record<string, string>; made: string }
+interface Piece { id: string; name: string; kind: Kind; madeFrom: string | null; by: 'owner' | 'agent'; made: string; favourite: boolean; retired: boolean; requestId: string | null; versions: Version[]; category: Category | null; tags: string[]; licence: string; variants: Variant[] }
 interface Request { id: string; kind: Kind; reference: string; prompt: string; made: string; status: 'open' | 'done' | 'cancelled'; pieceId: string | null }
 interface LogEntry { time: string; who: 'owner' | 'agent'; action: string; id: string; kind?: Kind; version?: number }
 interface Lib { pieces: Piece[]; requests: Request[]; history: LogEntry[] }
@@ -25,7 +27,8 @@ const KINDS: { kind: Kind; label: string }[] = [
 const ONE: Record<Kind, string> = { colour: 'colour', font: 'font', header: 'heading style', component: 'component', animation: 'animation', shader: 'shader' };
 type Tab = 'all' | Kind | 'favourites' | 'requests' | 'history';
 const CODE: Kind[] = ['component', 'animation', 'shader'];
-const ACTION: Record<string, string> = { add: 'saved', version: 'new version of', update: 'changed', remove: 'removed', restore: 'restored', ask: 'asked for', cancel: 'cancelled the request for', reopen: 'asked again for', fulfil: 'made' };
+const ACTION: Record<string, string> = { add: 'saved', version: 'new version of', update: 'changed', remove: 'removed', restore: 'restored', ask: 'asked for', cancel: 'cancelled the request for', reopen: 'asked again for', fulfil: 'made', variant: 'saved a variant of', 'variant-remove': 'removed a variant of' };
+const categoryLabel = (c: Category | null) => CATEGORIES.find((x) => x.id === c)?.label ?? 'No category';
 const HEADING_PROPS = ['font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-transform', 'color'];
 const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const transparent = (c: string | undefined) => !c || c === 'transparent' || /^rgba\([^)]*,\s*0\)$/.test(c);
@@ -40,6 +43,8 @@ interface Props {
   onUseStyles: (styles: Record<string, string>, what: string) => Promise<string>;
   /** Opens the reviewed drop-in with this code. */
   onUseCode: (code: string, source: string) => void;
+  /** Opens the prompt library (P2), the Library window's "Prompts" section. */
+  onOpenPrompts: () => void;
 }
 
 function Preview({ content }: { content: Content | null }) {
@@ -63,6 +68,11 @@ function Card({ piece, selection, canUseCode, onUseStyles, onUseCode, onChanged,
   const [n, setN] = useState(latest);
   const [content, setContent] = useState<Content | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [category, setCategory] = useState<string>(piece.category ?? '');
+  const [tags, setTags] = useState(piece.tags.join(', '));
+  const [licence, setLicence] = useState(piece.licence);
+  const [source, setSource] = useState(piece.madeFrom ?? '');
   useEffect(() => { setN(piece.versions.at(-1)?.n ?? 1); }, [piece.versions]);
   useEffect(() => {
     let live = true;
@@ -71,7 +81,9 @@ function Card({ piece, selection, canUseCode, onUseStyles, onUseCode, onChanged,
     return () => { live = false; };
   }, [piece.id, n, setMessage]);
 
-  const change = async (body: Record<string, unknown>) => { try { await api.post(`/api/library/pieces/${piece.id}`, body); onChanged(); } catch (e) { setMessage((e as Error).message); } };
+  const change = async (body: Record<string, unknown>): Promise<boolean> => { try { await api.post(`/api/library/pieces/${piece.id}`, body); onChanged(); return true; } catch (e) { setMessage((e as Error).message); return false; } };
+  const startEdit = () => { setCategory(piece.category ?? ''); setTags(piece.tags.join(', ')); setLicence(piece.licence); setSource(piece.madeFrom ?? ''); setEditing(true); };
+  const saveDetails = async () => { if (await change({ category: category || null, tags, licence, madeFrom: source })) { setEditing(false); setMessage(`Saved the details of ${piece.name}.`); } };
   const use = async (styles: Record<string, string>, what: string) => {
     if (!selection) { setMessage('Pick something in your page first, then press this again.'); return; }
     setBusy(true);
@@ -88,6 +100,27 @@ function Card({ piece, selection, canUseCode, onUseStyles, onUseCode, onChanged,
       <small className="hint">
         {ONE[piece.kind]} · {piece.by === 'agent' ? 'made by an agent' : 'yours'}{piece.madeFrom ? ` · from: ${piece.madeFrom.slice(0, 80)}` : ''}
       </small>
+      <small className="lib-meta" aria-label={`Details of ${piece.name}`}>
+        <span>{categoryLabel(piece.category)}</span> · <span>Licence: {piece.licence}</span>
+        {piece.tags.length > 0 && <span className="lib-tags">{piece.tags.map((t) => <span key={t} className="lib-tag">{t}</span>)}</span>}
+      </small>
+      {editing && (
+        <div className="lib-details" role="group" aria-label={`Edit details of ${piece.name}`}>
+          <label className="stack">Category
+            <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Category">
+              <option value="">No category</option>
+              {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </select>
+          </label>
+          <label className="stack">Tags <small>(commas between)</small><input value={tags} onChange={(e) => setTags(e.target.value)} aria-label="Tags" /></label>
+          <label className="stack">Licence<input value={licence} onChange={(e) => setLicence(e.target.value)} aria-label="Licence" /></label>
+          <label className="stack">Source <small>(where it came from)</small><input value={source} onChange={(e) => setSource(e.target.value)} aria-label="Source" /></label>
+          <div className="lib-actions">
+            <button type="button" className="primary" onClick={() => void saveDetails()}>Save details</button>
+            <button type="button" onClick={() => setEditing(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
       {piece.versions.length > 1 && (
         <label className="field-inline">Version
           <select value={n} onChange={(e) => setN(Number(e.target.value))} aria-label={`Version of ${piece.name}`}>
@@ -107,6 +140,7 @@ function Card({ piece, selection, canUseCode, onUseStyles, onUseCode, onChanged,
             <button type="button" disabled={!canUseCode} title={canUseCode ? '' : 'Start the dev server and pick where it goes in your page first'} onClick={() => onUseCode(content.code, `Library: ${piece.name} v${n}`)}>See it in my page</button>
             <button type="button" onClick={() => { void navigator.clipboard?.writeText(content.code); setMessage('Code copied.'); }}>Copy code</button>
           </>}
+          {!editing && <button type="button" onClick={startEdit}>Edit details</button>}
           <button type="button" className="link" onClick={() => void change({ retired: true })}>Remove</button>
         </div>
       )}
@@ -127,11 +161,14 @@ export function LibraryPanel(props: Props) {
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   const [showRemoved, setShowRemoved] = useState(false);
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<Category | 'none' | ''>('');
 
   const load = useCallback(async () => {
     try { setLib(await api.get<Lib>('/api/library')); } catch (e) { setMessage((e as Error).message); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  // Reload on opening and whenever the section changes, so History and Requests show what happened since.
+  useEffect(() => { void load(); }, [load, tab]);
   // While a request is open, look every few seconds for an agent's answer.
   const open = (lib?.requests ?? []).some((r) => r.status === 'open');
   useEffect(() => {
@@ -184,7 +221,9 @@ export function LibraryPanel(props: Props) {
   };
 
   const pieces = (lib?.pieces ?? []).filter((p) => showRemoved || !p.retired);
-  const shown = tab === 'all' ? pieces : tab === 'favourites' ? pieces.filter((p) => p.favourite) : pieces.filter((p) => p.kind === tab);
+  const inTab = tab === 'all' || tab === 'favourites' ? pieces : pieces.filter((p) => p.kind === tab);
+  const shown = searchPieces(inTab, query, { category: category || null, favourites: tab === 'favourites' });
+  const filtering = !!query.trim() || !!category;
   const nameOf = (id: string) => lib?.pieces.find((p) => p.id === id)?.name ?? lib?.requests.find((r) => r.id === id)?.reference.slice(0, 50) ?? id;
   const openCount = (lib?.requests ?? []).filter((r) => r.status === 'open').length;
   const c = selection?.computed;
@@ -197,6 +236,7 @@ export function LibraryPanel(props: Props) {
           <span className="spacer" />
           <button type="button" className={form === 'ask' ? 'primary' : ''} onClick={() => { setForm(form === 'ask' ? '' : 'ask'); setKind('component'); }}>Make me one like this</button>
           <button type="button" onClick={() => { setForm(form === 'own' ? '' : 'own'); setKind('colour'); }}>Add my own</button>
+          <button type="button" onClick={props.onOpenPrompts}>Prompts</button>
           <button type="button" onClick={onClose}>Close</button>
         </div>
 
@@ -244,6 +284,19 @@ export function LibraryPanel(props: Props) {
           ))}
         </nav>
 
+        {tab !== 'requests' && tab !== 'history' && (
+          <div className="lib-filters" role="search">
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search the library" placeholder="Search names, tags, sources and licences" />
+            <select value={category} onChange={(e) => setCategory(e.target.value as Category | 'none' | '')} aria-label="Category filter">
+              <option value="">All categories</option>
+              {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              <option value="none">No category</option>
+            </select>
+            {filtering && <button type="button" className="link" onClick={() => { setQuery(''); setCategory(''); }}>Clear</button>}
+            <small className="hint" aria-live="polite">{shown.length} {shown.length === 1 ? 'piece' : 'pieces'}</small>
+          </div>
+        )}
+
         {tab === 'requests' ? (
           <ul className="lib-list">
             {(lib?.requests ?? []).length === 0 && <li className="hint">No requests yet. Press "Make me one like this".</li>}
@@ -269,7 +322,7 @@ export function LibraryPanel(props: Props) {
         ) : (
           <>
             <div className="lib-grid">
-              {shown.length === 0 && <p className="hint">Nothing here yet. Save something from your site, add your own, or press "Make me one like this".</p>}
+              {shown.length === 0 && <p className="hint">{filtering ? 'Nothing matches. Try fewer words, or clear the filters.' : 'Nothing here yet. Save something from your site, add your own, or press "Make me one like this".'}</p>}
               {shown.map((p) => <Card key={p.id} piece={p} {...props} onChanged={() => void load()} setMessage={setMessage} />)}
             </div>
             {(lib?.pieces ?? []).some((p) => p.retired) && <label className="field-inline"><input type="checkbox" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} /> Show removed pieces</label>}

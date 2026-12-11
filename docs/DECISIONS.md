@@ -463,3 +463,42 @@ The owner asked on 6 Dec 2026: "allow me to drop in URLs of sites to edit, that 
 - **Make me one like this.** The owner gives a link or a description, and what they want. Studio stores the request and does not fetch the link. An agent with the agent key (D-033) can list open requests, read one with instructions (originals only, one React file, no packages beyond React, no network requests, respect reduced motion) and answer it; the answer becomes a piece marked as made by an agent. The owner can ask again ("Not quite"), and the next answer becomes a new version. Without an agent, **Copy for an agent** gives the same instructions to paste into any AI chat, and **Add my own** saves the answer.
 - **Agent access.** Only `GET /api/library/requests` (open requests only), `GET /api/library/requests/:id` and `POST /api/library/requests/:id/fulfil` are on the agent list. Agents cannot read the library, save, change or remove pieces, or cancel requests, and they add versions only to pieces an agent made. Each answer is logged as `library-fulfil` with ids only. Using a piece in a page stays owner-only, as before.
 - **Not done.** Pieces are not shared between computers. There is no search yet. Shaders are stored and dropped in like components; nothing checks that a shader works before it is added.
+
+## D-035 Product plan decisions, and Stage 2a: categories, tags, licence, variants and search
+
+**Decision (owner, 10 Dec 2026, in chat: "Go do it all for me", after the Stage 1 report and `docs/PRODUCT-PLAN.md` section 8).** The owner accepted the recommendations:
+
+| # | Decision | Status |
+| --- | --- | --- |
+| D1 | Studio's own pieces are Astro plus scoped CSS with declared CSS custom-property parameters; React `.tsx` only for the React category | Accepted |
+| D2 | One Library window: design pieces, with prompts reached from it | Accepted (Stage 2a adds a Prompts button; full tabs come later) |
+| D3 | Thumbnails rendered by Studio's own Chromium, first-party pieces only | Accepted (Stage 3a) |
+| D4 | Shaders as plain WebGL2, no new dependency, first-party only until A4 | Accepted (Stage 3c) |
+| D5 | Animations as CSS only; `motion` stays deferred (A5) | Accepted |
+| D6 | Reference URLs stored as text, never fetched by Studio | Accepted (already true in D-034) |
+| D7 | General React and Next.js project support: a separate proposal later | Accepted |
+| D8 | "Make one like this" stays agent work, clearly labelled | Accepted (already true in D-034) |
+| D9 | Merge PR #19 and close #5 to #18 as included | **Accepted by the owner on 10 Dec 2026** ("Go do these for me", in reply to the list of items waiting on the owner). Merged once GitHub CI on its head was green |
+| D10 | Windows proof on the owner's computer | **Open**: needs the owner's computer (Remote Control access, or a local session) |
+| D11 | BlueOak-1.0.0 `graceful-fs` licence for the test site | **Accepted by the owner on 10 Dec 2026**, in the same message. The exception stays in `scripts/licence-exceptions.json`: fixture only, indirect, permissive. Studio's own direct dependencies are unchanged |
+| D12 | Delete the public `docs/design-finds` branch | Accepted. A private backup (bundle and notes) was sent to the owner first. Deleting the branch from this session was refused by the session's permission check, so the owner deletes it on GitHub |
+
+**Stage 2a (this decision's first step).** Library format 2:
+- **Category:** one of twelve (cards and boxes, buttons, navigation bars, menus, headers and heroes, footers, forms, React components, carousels, typography, animations, shaders and backgrounds), or none.
+  - Fonts and heading styles default to typography, animations to animations, and shaders to shaders.
+  - Components and colours start with none, and the owner picks.
+- **Tags:** at most 12, each a short word of letters, digits, spaces and hyphens. They are lower-cased and de-duplicated.
+- **Licence:** plain words, at most 120 characters. The default is "Your own work", or "Original, made for you by an agent".
+- **Source:** the existing "made from" field, now editable by the owner.
+- **Variants:** a named set of parameter values for one version of a piece.
+  - Names look like `--radius`. Values are plain CSS values, checked like other library styles: no `;`, braces, URLs, `var()`, comments or escapes.
+  - Owner only. Variants are stored, not applied: parameters are declared by the Stage 3 renderer, and an interface for variants before then would be a control that changes nothing.
+- **Search:** every word must match the name, kind, category, tags, source or licence. It can be combined with a category filter and favourites.
+  - The code lives in `src/core/library-search.ts`, with no Node or browser APIs, so the service and the interface share it.
+- **Secrets:** names, sources, tags, licences and variants are scanned for secrets, like content.
+
+**Compatibility:**
+- Format 1 pieces are read with the defaults above. They are written as format 2 only when they change; reading never rewrites a file, and version hashes are untouched.
+- Studio 0.1 refuses format 2 pieces as "saved by a newer Studio" rather than overwriting them.
+
+**Agents:** no new agent routes. Variants and detail edits are owner-only (deny by default, D-033).

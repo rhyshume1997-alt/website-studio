@@ -938,7 +938,7 @@ export function App() {
       )}
       {agentsPanel && <AgentsPanel onClose={() => setAgentsPanel(false)} />}
 
-      {libraryOpen && <LibraryPanel selection={selected?.id ? { label: `<${selected.tag}>`, computed: selected.computed, text: selected.text } : null} canUseCode={!!libraryTarget} onClose={() => setLibraryOpen(false)} onUseStyles={useLibraryStyles} onUseCode={(code, source) => { if (!libraryTarget) return; setLibraryOpen(false); setAddComp({ target: libraryTarget, initial: null, prefill: { code, source, licence: 'Original (yours)' } }); }} />}
+      {libraryOpen && <LibraryPanel selection={selected?.id ? { label: `<${selected.tag}>`, computed: selected.computed, text: selected.text } : null} canUseCode={!!libraryTarget} onClose={() => setLibraryOpen(false)} onOpenPrompts={() => { setLibraryOpen(false); setWorkspace('prompts'); }} onUseStyles={useLibraryStyles} onUseCode={(code, source) => { if (!libraryTarget) return; setLibraryOpen(false); setAddComp({ target: libraryTarget, initial: null, prefill: { code, source, licence: 'Original (yours)' } }); }} />}
       {addComp && project && <AddComponent projectId={project.id} target={addComp.target} initial={addComp.initial} prefill={addComp.prefill} onClose={() => setAddComp(null)} onApplied={onInserted} />}
 
       {handoff.open && (

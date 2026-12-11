@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: library Stage 2a (D-035)
+
+- **Library: search, categories, tags, licence and source.** Search by any words in a piece's name, kind, category, tags, source or licence, with a category filter and favourites. Each piece shows its category, licence and tags, and "Edit details" changes them.
+- **Twelve categories** from the product plan. Fonts and headings file themselves under typography.
+- **Variants (stored only):** named sets of checked parameter values for a version, through the API. Applying them comes with the Stage 3 workshop.
+- **Prompts button** in the Library window opens the prompt library.
+- **History and Requests** now show changes made while the Library window was open.
+- **Library format 2.** Format 1 pieces are read with defaults and upgraded when they next change.
+
 ## Unreleased: library (D-034)
 
 - **Library.** A new **Library** button keeps your colours, fonts, heading styles, components, animations and shaders, with every version and a history of what happened.

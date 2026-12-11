@@ -17,15 +17,23 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { secretIn } from './safety-scan.ts';
+import { CATEGORIES, defaultCategory, type Category } from './library-search.ts';
 
-export const FORMAT_VERSION = 1;
+export { CATEGORIES, defaultCategory, searchPieces, type Category } from './library-search.ts';
+
+// Format 2 (Stage 2a, D-035) adds category, tags, licence and variants. Format 1 pieces are read with
+// defaults and written as format 2 the next time they change.
+export const FORMAT_VERSION = 2;
 export const KINDS = ['colour', 'font', 'header', 'component', 'animation', 'shader'] as const;
 export type Kind = (typeof KINDS)[number];
 /** Kinds whose content is code, used through the reviewed drop-in. */
 export const CODE_KINDS: readonly Kind[] = ['component', 'animation', 'shader'];
 export type Who = 'owner' | 'agent';
 
-export const LIMITS = { name: 80, reference: 1000, prompt: 4000, note: 500, code: 100_000, pieces: 5000, requests: 1000 };
+export const LIMITS = { name: 80, reference: 1000, prompt: 4000, note: 500, code: 100_000, pieces: 5000, requests: 1000, tags: 12, tag: 30, licence: 120, variants: 50, variantValues: 40 };
+
+/** The licence a piece gets when nobody wrote one: the library only holds originals (D-034). */
+export const defaultLicence = (by: Who) => (by === 'agent' ? 'Original, made for you by an agent' : 'Your own work');
 
 /** Style properties a header or font piece may hold, each checked as a plain CSS value. */
 export const STYLE_PROPS = ['font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-transform', 'color', 'background-color'] as const;
@@ -37,6 +45,12 @@ export type Content =
   | { kind: 'component' | 'animation' | 'shader'; code: string };
 
 export interface PieceVersion { n: number; made: string; by: Who; note: string; hash: string }
+/**
+ * A named set of parameter values for one version of a piece (for example "Soft" with --radius: 20px).
+ * Parameters are CSS custom properties; each value is a plain value, checked like other library styles.
+ * Stored only: nothing applies a variant until the Stage 3 renderer, which declares each piece's parameters.
+ */
+export interface Variant { id: string; name: string; version: number; values: Record<string, string>; made: string }
 export interface Piece {
   formatVersion: number;
   id: string;
@@ -51,6 +65,11 @@ export interface Piece {
   retired: boolean;
   requestId: string | null;
   versions: PieceVersion[];
+  category: Category | null;
+  tags: string[];
+  /** Plain words, for example "Your own work" or "MIT". Shown on the piece; never used to fetch anything. */
+  licence: string;
+  variants: Variant[];
 }
 export interface Request {
   formatVersion: number;
@@ -68,6 +87,7 @@ export type LogEntry = { time: string; who: Who; action: string; id: string; kin
 export class LibraryRefused extends Error {}
 
 const ID_RE = /^[a-z]-[0-9a-f]{12}$/;
+const VARIANT_ID_RE = /^v-[0-9a-f]{8}$/;
 const now = () => new Date().toISOString();
 const newId = (prefix: 'p' | 'r') => `${prefix}-${randomBytes(6).toString('hex')}`;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -134,6 +154,44 @@ function kindOf(v: unknown): Kind {
   return v as Kind;
 }
 
+/** A category id, or null for none. */
+export function categoryOf(v: unknown): Category | null {
+  if (v === null || v === '') return null;
+  if (typeof v !== 'string' || !CATEGORIES.some((c) => c.id === v)) throw new LibraryRefused(`category must be one of ${CATEGORIES.map((c) => c.id).join(', ')}`);
+  return v as Category;
+}
+
+/** Tags: short lower-case words, letters, digits, spaces and hyphens; duplicates dropped. */
+export function tagsOf(v: unknown): string[] {
+  if (v === undefined || v === null) return [];
+  const list = typeof v === 'string' ? v.split(',') : v;
+  if (!Array.isArray(list)) throw new LibraryRefused('tags must be a list of words');
+  const out: string[] = [];
+  for (const t of list) {
+    if (typeof t !== 'string') throw new LibraryRefused('tags must be text');
+    const s = t.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!s) continue;
+    if (s.length > LIMITS.tag || !/^[\p{L}\p{N}][\p{L}\p{N} -]*$/u.test(s)) throw new LibraryRefused(`"${s.slice(0, 40)}" is not a tag Studio keeps (letters, digits, spaces and hyphens, at most ${LIMITS.tag})`);
+    if (!out.includes(s)) out.push(s);
+  }
+  if (out.length > LIMITS.tags) throw new LibraryRefused(`At most ${LIMITS.tags} tags`);
+  return out;
+}
+
+/** One parameter value in a variant: a plain CSS value, as for other library styles (no rules, URLs or escapes). */
+export function parameterValue(name: string, v: unknown): string {
+  if (!/^--[a-z][a-z0-9-]{0,39}$/.test(name)) throw new LibraryRefused(`${name.slice(0, 50)} is not a parameter name (like --radius)`);
+  const s = text(v, name, 200);
+  if (/[;{}<>\\]|\/\*|url\s*\(|expression\s*\(|@import|var\s*\(/i.test(s) || !/^[\w\s"',.%#()+\-/]+$/.test(s)) throw new LibraryRefused(`${name}: "${s.slice(0, 60)}" is not a plain value`);
+  return s;
+}
+
+/** Fills in the fields format 2 added, for a piece saved by format 1. */
+function migrate(p: Piece): Piece {
+  if (p.formatVersion >= 2) return p;
+  return { ...p, category: defaultCategory(p.kind), tags: [], licence: defaultLicence(p.by), variants: [] };
+}
+
 export class Library {
   readonly dir: string;
   constructor(dir: string) {
@@ -170,7 +228,7 @@ export class Library {
     const p = this.read<Piece>(join(this.pieceDir(id), 'piece.json'));
     if (!p || p.id !== id) throw new LibraryRefused('Unknown piece');
     if (p.formatVersion > FORMAT_VERSION) throw new LibraryRefused('This piece was saved by a newer Studio');
-    return p;
+    return migrate(p);
   }
 
   // ------------------------------------------------------------------ reading
@@ -213,6 +271,9 @@ export class Library {
   }
 
   // ------------------------------------------------------------------ writing
+  /** Saves piece.json in the current format. */
+  private savePiece(p: Piece) { p.formatVersion = FORMAT_VERSION; this.put(join(this.pieceDir(p.id), 'piece.json'), p); }
+
   private writeVersion(p: Piece, content: Content, by: Who, note: string): PieceVersion {
     const n = (p.versions.at(-1)?.n ?? 0) + 1;
     const body = JSON.stringify(content, null, 2) + '\n';
@@ -224,17 +285,23 @@ export class Library {
   }
 
   /** Adds a new piece with its first version. */
-  add(input: { name: unknown; kind: unknown; content: unknown; madeFrom?: unknown; note?: unknown }, by: Who, requestId: string | null = null): Piece {
+  add(input: { name: unknown; kind: unknown; content: unknown; madeFrom?: unknown; note?: unknown; category?: unknown; tags?: unknown; licence?: unknown }, by: Who, requestId: string | null = null): Piece {
     const kind = kindOf(input.kind);
     const content = checkContent(kind, input.content);
+    const category = input.category === undefined ? defaultCategory(kind) : categoryOf(input.category);
+    const tags = tagsOf(input.tags);
+    const licence = text(input.licence, 'Licence', LIMITS.licence, false) || defaultLicence(by);
     if (readdirSync(join(this.dir, 'pieces')).length >= LIMITS.pieces) throw new LibraryRefused('The library is full');
     const p: Piece = {
       formatVersion: FORMAT_VERSION, id: newId('p'), name: text(input.name, 'Name', LIMITS.name), kind, origin: 'original',
       madeFrom: text(input.madeFrom, 'Made from', LIMITS.reference, false) || null, by, made: now(), favourite: false, retired: false, requestId, versions: [],
+      category, tags, licence, variants: [],
     };
+    const secret = secretIn(`${p.name}\n${p.madeFrom ?? ''}\n${tags.join(' ')}\n${licence}`);
+    if (secret) throw new LibraryRefused(`It looks like it holds a secret (${secret}), so it was not saved`);
     mkdirSync(this.pieceDir(p.id), { recursive: false });
     this.writeVersion(p, content, by, text(input.note, 'Note', LIMITS.note, false));
-    this.put(join(this.pieceDir(p.id), 'piece.json'), p);
+    this.savePiece(p);
     this.log(by, 'add', p.id, kind, 1);
     return p;
   }
@@ -246,19 +313,59 @@ export class Library {
     if (p.retired) throw new LibraryRefused('This piece was removed from the library');
     const c = checkContent(p.kind, content);
     const v = this.writeVersion(p, c, by, text(note, 'Note', LIMITS.note, false));
-    this.put(join(this.pieceDir(id), 'piece.json'), p);
+    this.savePiece(p);
     this.log(by, 'version', id, p.kind, v.n);
     return p;
   }
 
-  /** Owner only: rename, favourite, or remove from the library (kept on disk with its history; can be restored). */
-  update(id: string, change: { name?: unknown; favourite?: unknown; retired?: unknown }): Piece {
+  /** Owner only: rename, favourite, file under a category, tag, set the licence, or remove from the library (kept on disk with its history; can be restored). */
+  update(id: string, change: { name?: unknown; favourite?: unknown; retired?: unknown; category?: unknown; tags?: unknown; licence?: unknown; madeFrom?: unknown }): Piece {
     const p = this.loadPiece(id);
     if (change.name !== undefined) p.name = text(change.name, 'Name', LIMITS.name);
     if (change.favourite !== undefined) p.favourite = change.favourite === true;
     if (change.retired !== undefined) p.retired = change.retired === true;
-    this.put(join(this.pieceDir(id), 'piece.json'), p);
+    if (change.category !== undefined) p.category = categoryOf(change.category);
+    if (change.tags !== undefined) p.tags = tagsOf(change.tags);
+    if (change.licence !== undefined) p.licence = text(change.licence, 'Licence', LIMITS.licence, false) || defaultLicence(p.by);
+    if (change.madeFrom !== undefined) p.madeFrom = text(change.madeFrom, 'Source', LIMITS.reference, false) || null;
+    const secret = secretIn(`${p.name}\n${p.madeFrom ?? ''}\n${p.tags.join(' ')}\n${p.licence}`);
+    if (secret) throw new LibraryRefused(`It looks like it holds a secret (${secret}), so it was not saved`);
+    this.savePiece(p);
     this.log('owner', change.retired === true ? 'remove' : change.retired === false ? 'restore' : 'update', id, p.kind);
+    return p;
+  }
+
+  /** Owner only: saves a named set of parameter values for one version of a piece. */
+  addVariant(id: string, input: { name: unknown; version: unknown; values: unknown }): Piece {
+    const p = this.loadPiece(id);
+    if (p.retired) throw new LibraryRefused('This piece was removed from the library');
+    const version = typeof input.version === 'number' ? input.version : Number.NaN;
+    if (!p.versions.some((v) => v.n === version)) throw new LibraryRefused('Unknown version');
+    const raw = input.values;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new LibraryRefused('values must be a list of parameters');
+    const entries = Object.entries(raw as Record<string, unknown>);
+    if (!entries.length) throw new LibraryRefused('A variant needs at least one value');
+    if (entries.length > LIMITS.variantValues) throw new LibraryRefused(`At most ${LIMITS.variantValues} values in a variant`);
+    const values = Object.fromEntries(entries.map(([k, v]) => [k, parameterValue(k, v)]));
+    const name = text(input.name, 'Variant name', LIMITS.name);
+    if (p.variants.some((v) => v.name.toLowerCase() === name.toLowerCase() && v.version === version)) throw new LibraryRefused(`There is already a variant called "${name}" for v${version}`);
+    if (p.variants.length >= LIMITS.variants) throw new LibraryRefused(`At most ${LIMITS.variants} variants for a piece`);
+    const secret = secretIn(`${name}\n${JSON.stringify(values)}`);
+    if (secret) throw new LibraryRefused(`It looks like it holds a secret (${secret}), so it was not saved`);
+    p.variants.push({ id: `v-${randomBytes(4).toString('hex')}`, name, version, values, made: now() });
+    this.savePiece(p);
+    this.log('owner', 'variant', id, p.kind, version);
+    return p;
+  }
+
+  /** Owner only: deletes a variant. Variants are settings, not versions, so they are not kept once removed. */
+  removeVariant(id: string, variantId: string): Piece {
+    const p = this.loadPiece(id);
+    if (!VARIANT_ID_RE.test(variantId) || !p.variants.some((v) => v.id === variantId)) throw new LibraryRefused('Unknown variant');
+    const gone = p.variants.find((v) => v.id === variantId)!;
+    p.variants = p.variants.filter((v) => v.id !== variantId);
+    this.savePiece(p);
+    this.log('owner', 'variant-remove', id, p.kind, gone.version);
     return p;
   }
 

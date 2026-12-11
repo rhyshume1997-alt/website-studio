@@ -1366,3 +1366,44 @@ Linux, Node 22.23.5, Playwright 1.63.0 (Chromium 158.0.8127.36). UI e2e viewport
   - reverted byte-for-byte, with no dev server error overlay afterwards.
 
 GitHub CI and Windows: NOT RUN for this branch, because CI runs only on pull requests to `main`.
+
+## Stage 4, references and imports, branch `claude/stage4-references`, 11 Dec 2026
+
+Linux, Node 22.23.5, Playwright 1.63.0 (Chromium 158.0.8127.36). UI e2e viewport 1600 × 1000 at scale 2.
+
+**Full chain on `29be258`** (Stage 4 merged with Stage 3c):
+
+| Check | Result |
+| --- | --- |
+| typecheck, licences, build:ui | pass. Licences: the only exception is the existing indirect `tslib@2.9.1` (0BSD) |
+| unit | 221/221, including `stage4.test.ts` 4/4 |
+| Phase 0 | 16/16 |
+| e2e | **31/40** |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+**The 9 e2e failures came from one real interface fault:**
+- The new "Also keep it in my library" checkbox had a label that mentioned "its licence", so the Licence field's label lookup matched two fields.
+- The first test to fill in the Licence field stopped and left the add-component window open. The 8 tests after it could not click the page.
+- **Fixed in `fafe66d`:** the checkbox now has a short accessible name, "Also keep it in my library", and the details are its description.
+
+**e2e re-run on `fafe66d`:**
+- Command: `npm run build:ui && npm run test:e2e`. Only `ui/src/AddComponent.tsx` changed since `29be258`.
+- Result: **40/40**.
+- Evidence: `test-artifacts/e2e-2026-12-11T01-04-43-179Z` (git-ignored); screenshot `19-request-screenshots.png`.
+
+What the new e2e test checks:
+- **Screenshots on a request:**
+  - A request with a PNG and a JPEG screenshot stores both as WebP: at most 1600 px, `RIFF…WEBP` with no EXIF chunk, in `library/request-shots/<request>/` only.
+  - Both are shown on the request; one is removed.
+  - A bad data URL is refused with 400.
+  - The agent hand-off mentions the screenshots.
+- **Pasted code with "Personal use only. All rights reserved."** is refused, and nothing is written.
+- **Pasted code with no licence and a `/pro/` source:**
+  - the review lists the reasons and **Approve** stays off until the rights box is ticked;
+  - applying through the API without `confirmRights` is refused with `rights_needed`;
+  - with the tick, the component is added and found in the preview;
+  - the library keeps it with its source and author ("Jo Example");
+  - the revert is byte-for-byte.
+
+GitHub CI and Windows: NOT RUN for this branch, because CI runs only on pull requests to `main`.

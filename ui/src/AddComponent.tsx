@@ -134,7 +134,7 @@ export function AddComponent({ projectId, target, initial, prefill, piece, onClo
                 <label className="stack">Licence <small>(optional)</small><input value={licence} onChange={(e) => setLicence(e.target.value)} aria-label="Licence" /></label>
                 <label className="stack">Author <small>(optional)</small><input value={author} onChange={(e) => setAuthor(e.target.value)} aria-label="Author" /></label>
               </div>
-              <label className="ack"><input type="checkbox" checked={saveToLibrary} onChange={(e) => setSaveToLibrary(e.target.checked)} /> Also keep it in my library, with where it came from, its licence, author and the packages it needs.</label>
+              <label className="ack"><input type="checkbox" checked={saveToLibrary} onChange={(e) => setSaveToLibrary(e.target.checked)} aria-label="Also keep it in my library" aria-describedby="keep-details" /> Also keep it in my library <small id="keep-details">(with where it came from, its licence, author and the packages it needs)</small></label>
             </>)}
             <fieldset className="row-fields">
               <legend>Put it {target ? <>next to <code>{target.label}</code></> : ''}</legend>

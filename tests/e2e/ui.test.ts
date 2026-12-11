@@ -785,7 +785,7 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
 
   // Studio's own starter pieces: added once, as Studio originals, shown in script-free previews.
   await lib.getByRole('button', { name: 'Add Studio starter pieces' }).click();
-  await lib.getByText(/^Added 33 Studio pieces: Soft card, Pill button, Simple nav bar, Pulse badge, Feature card, .*, Colour drift, Wave lines, Glow and grain\.?$/).waitFor({ timeout: 15_000 })
+  await lib.getByText(/^Added 33 Studio pieces: Soft card, Pill button, Simple nav bar, Pulse badge, Feature card, .*, Colour drift, Wave lines, Glow and grain\./).waitFor({ timeout: 15_000 })
     .catch(async (e: Error) => assert.fail(`${e.message.split('\n')[0]}; the Library window says: ${(await lib.locator('[role=status], .error-text').allTextContents()).join(' | ').slice(0, 600)}`));
   await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 33);
   // Stage 2b (D-038) and 3c (D-039): three or more in every category; React pieces are deferred (D-039).

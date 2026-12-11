@@ -1329,3 +1329,40 @@ No piece needed changing.
 - Fixed in `f9a2cd9`, where the page changes first.
 
 GitHub CI and Windows: NOT RUN for this branch, because CI runs only on pull requests to `main`.
+
+## Stage 3c, shader pieces, branch `claude/stage3c-shaders`, 11 Dec 2026
+
+Linux, Node 22.23.5, Playwright 1.63.0 (Chromium 158.0.8127.36). UI e2e viewport 1600 × 1000 at scale 2.
+
+**Full chain on `2fb009a`** (`npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e && npm run test:isolation && npm run test:platform`).
+
+| Check | Result |
+| --- | --- |
+| typecheck, licences, build:ui | pass. Licences: the only exception is the existing indirect `tslib@2.9.1` (0BSD) |
+| unit | 217/217 |
+| Phase 0 | 16/16 |
+| e2e | **34/39** |
+| isolation | 4/4 |
+| platform | 6/6 |
+
+**The 5 e2e failures were in the tests, not in Studio:**
+1. The workshop test waited for the "Added 33 Studio pieces…" message with a pattern anchored at the end. The message is followed by its dismiss button "×", so it never matched; the panel showed the correct message.
+2. The 4 tests after it then failed because the Library window was still open over the page.
+- Fixed in `c19dbfa`. An e2e re-run gave 38/39.
+- **The last failure:** the shader insertion test compared the canvas's pixel size with its CSS size. The page runs at scale 2, and the runner sizes the canvas for the pixel ratio (2784 px for a 1392 px box), which is right. Fixed in `76f4b69`.
+
+**e2e re-run on `76f4b69`:**
+- Command: `npm run test:e2e`. Only test files changed since `2fb009a`.
+- Result: **39/39**.
+- Evidence: `test-artifacts/e2e-2026-12-11T00-47-56-910Z` (git-ignored).
+- Workshop: 425 of 425 controls on 33 pieces change a painted style of the preview (custom properties left out).
+- Each shader piece draws in its preview: shown, not hidden, and the still frame is drawn.
+  - Wave lines: 622 × 640.
+  - Glow and grain: 620 × 640.
+  - Colour drift: 692 × 640.
+- **Wave lines added to the page:**
+  - one `<script is:inline>`, flagged in the review;
+  - the runner set the canvas up, at 2784 × 640;
+  - reverted byte-for-byte, with no dev server error overlay afterwards.
+
+GitHub CI and Windows: NOT RUN for this branch, because CI runs only on pull requests to `main`.

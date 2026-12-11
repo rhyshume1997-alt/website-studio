@@ -6,6 +6,8 @@
 // Plain functions with no Node or browser APIs: the service checks pieces with them and the interface
 // builds previews with them.
 
+import { shaderScript, uniformName, type ShaderUniform } from './shader-runtime.ts';
+
 export class PieceRefused extends Error {}
 
 export const PARAM_TYPES = ['length', 'colour', 'number', 'time', 'easing', 'select', 'shadow'] as const;
@@ -16,6 +18,7 @@ export const PARAM_GROUPS = [
   { id: 'colour', label: 'Colours' }, { id: 'border', label: 'Border' }, { id: 'shadow', label: 'Shadow' },
   { id: 'typography', label: 'Text' }, { id: 'opacity', label: 'Opacity' }, { id: 'states', label: 'Hover and press' },
   { id: 'motion', label: 'Motion' }, { id: 'animation', label: 'Animation' },
+  { id: 'shader', label: 'Shader' },
 ] as const;
 export type ParamGroup = (typeof PARAM_GROUPS)[number]['id'];
 export const LENGTH_UNITS = ['px', 'rem', 'em', '%', 'vw', 'vh'] as const;
@@ -35,9 +38,14 @@ export interface Param {
   /** For select. */
   options?: string[];
 }
-export interface StudioPieceContent { kind: 'piece'; html: string; css: string; params: Param[] }
+/**
+ * Stage 3c (D-039): a shader piece also has a GLSL fragment shader body. Studio's fixed WebGL2 runner
+ * (shader-runtime.ts) is the only JavaScript; the piece supplies no script of its own.
+ */
+export interface PieceShader { fragment: string }
+export interface StudioPieceContent { kind: 'piece'; html: string; css: string; params: Param[]; shader?: PieceShader }
 
-export const PIECE_LIMITS = { html: 20_000, css: 30_000, params: 40, label: 60, options: 20, option: 60 };
+export const PIECE_LIMITS = { html: 20_000, css: 30_000, params: 40, label: 60, options: 20, option: 60, shader: 8000 };
 
 /** The page's Content Security Policy: inline styles only. No scripts, connections, frames, fonts or remote images. */
 export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
@@ -96,7 +104,7 @@ export function checkParamValue(p: Param, raw: unknown): string {
   }
 }
 
-function checkParam(raw: unknown, css: string): Param {
+function checkParam(raw: unknown, css: string, shader: string | null): Param {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const name = typeof r.name === 'string' ? r.name : '';
   if (!/^--[a-z][a-z0-9-]{0,39}$/.test(name)) throw new PieceRefused(`"${String(r.name).slice(0, 40)}" is not a parameter name (like --radius)`);
@@ -119,8 +127,11 @@ function checkParam(raw: unknown, css: string): Param {
     p.options = o as string[];
   }
   p.default = checkParamValue(p, r.default);
-  // No decorative controls: the CSS must use the parameter.
-  if (!new RegExp(`var\\(\\s*${name}\\s*[,)]`).test(css)) throw new PieceRefused(`${name} is declared but the CSS never uses var(${name}), so its control would change nothing`);
+  // No decorative controls: the CSS must use the parameter, or the shader must read it as a uniform.
+  const uniform = `u_${name.slice(2).replace(/-/g, '_')}`;
+  const inShader = !!shader && new RegExp(`\\b${uniform}\\b`).test(shader);
+  if (inShader && !['number', 'colour', 'length', 'time'].includes(p.type)) throw new PieceRefused(`${name}: a shader can read numbers, colours, lengths and times, not ${p.type}`);
+  if (!inShader && !new RegExp(`var\\(\\s*${name}\\s*[,)]`).test(css)) throw new PieceRefused(`${name} is declared but the CSS never uses var(${name})${shader ? ` and the shader never reads ${uniform}` : ''}, so its control would change nothing`);
   return p;
 }
 
@@ -156,10 +167,28 @@ export function checkStudioPiece(raw: unknown): StudioPieceContent {
   const css = checkPieceCss(c.css);
   if (!Array.isArray(c.params)) throw new PieceRefused('params must be a list');
   if (c.params.length > PIECE_LIMITS.params) throw new PieceRefused(`At most ${PIECE_LIMITS.params} parameters`);
-  const params = c.params.map((p) => checkParam(p, css));
+  const shader = c.shader === undefined ? undefined : checkPieceShader(c.shader, html);
+  const params = c.params.map((p) => checkParam(p, css, shader?.fragment ?? null));
   const names = new Set<string>();
   for (const p of params) { if (names.has(p.name)) throw new PieceRefused(`${p.name} is declared twice`); names.add(p.name); }
-  return { kind: 'piece', html, css, params };
+  return shader ? { kind: 'piece', html, css, params, shader } : { kind: 'piece', html, css, params };
+}
+
+/**
+ * A shader piece's fragment shader body (GLSL ES 3.00, after Studio's own header: u_time, u_resolution,
+ * the declared uniforms and fragColor). It is data for Studio's runner, never script: no preprocessor
+ * lines, and the markup must hold a <canvas> to draw into.
+ */
+export function checkPieceShader(raw: unknown, html: string): PieceShader {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const f = r.fragment;
+  if (typeof f !== 'string' || !f.trim()) throw new PieceRefused('The shader is missing');
+  if (f.length > PIECE_LIMITS.shader) throw new PieceRefused(`The shader is too long (at most ${PIECE_LIMITS.shader} characters)`);
+  if (/[^\x09\x0a\x0d\x20-\x7e]/.test(f)) throw new PieceRefused('The shader may only hold plain ASCII text');
+  if (/^\s*#/m.test(f)) throw new PieceRefused('The shader may not hold # lines (Studio writes the version and precision itself)');
+  if (!/\bvoid\s+main\s*\(\s*\)/.test(f)) throw new PieceRefused('The shader needs a void main()');
+  if (!/<canvas\b/i.test(html)) throw new PieceRefused('A shader piece needs a <canvas> in its markup to draw into');
+  return { fragment: f };
 }
 
 /** Checks a full set of values against the declared parameters; missing ones take the default. */
@@ -249,4 +278,40 @@ export function pieceLook(piece: Pick<StudioPieceContent, 'html' | 'css' | 'para
     }
   }
   return { styles, notApplied: [...notApplied] };
+}
+
+
+/** The piece's outer class: the first class of its first element (where values and the shader runner attach). */
+export function pieceRootClass(html: string): string | null {
+  return /^\s*<[a-z][a-z0-9-]*\b[^>]*?\bclass\s*=\s*"([^"]*)"/i.exec(html)?.[1].trim().split(/\s+/)[0] || null;
+}
+
+/** The uniforms a shader piece's runner sets, from the parameters its shader reads. */
+export function shaderUniforms(piece: Pick<StudioPieceContent, 'params' | 'shader'>): ShaderUniform[] {
+  if (!piece.shader) return [];
+  return piece.params
+    .filter((p) => new RegExp(`\\b${uniformName(p.name)}\\b`).test(piece.shader!.fragment))
+    .map((p) => ({ param: p.name, uniform: uniformName(p.name), kind: p.type === 'colour' ? 'colour' : p.type === 'time' ? 'seconds' : 'float' }));
+}
+
+/**
+ * Stage 3c (D-039): the CSP for a preview that runs Studio's shader runner. Only the script carrying this
+ * page's nonce runs; nothing can be fetched or connected to; the page is sandboxed to an opaque origin
+ * by the CSP itself as well as by the iframe.
+ */
+export const scriptPreviewCsp = (nonce: string) => `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts`;
+
+/**
+ * The preview page for a shader piece: the same page as previewDocument, plus Studio's fixed runner with
+ * a nonce. Served by Studio's own preview route (a srcdoc frame would inherit Studio's CSP, which blocks
+ * inline scripts), shown in an iframe with sandbox="allow-scripts" and no same-origin access.
+ */
+export function scriptPreviewDocument(piece: StudioPieceContent, values: Record<string, unknown>, nonce: string): string {
+  if (!piece.shader) throw new PieceRefused('This piece has no shader');
+  if (!/^[A-Za-z0-9]{16,64}$/.test(nonce)) throw new PieceRefused('Bad nonce');
+  const root = pieceRootClass(piece.html);
+  if (!root) throw new PieceRefused('The piece has no outer class');
+  const page = previewDocument(piece, values).replace(`<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">\n`, '');
+  const script = `<script nonce="${nonce}">${shaderScript(root, piece.shader.fragment, shaderUniforms(piece), { previewHook: true })}</script>`;
+  return page.replace('</body></html>', `${script}</body></html>`);
 }

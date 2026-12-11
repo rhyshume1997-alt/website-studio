@@ -632,3 +632,42 @@ Chromium-rendered images can still be added later if the live previews prove too
 - **Correction (11 Dec 2026).** The first version of this note, PR #21 to #23 and the owner's updates 10 and 11 said this was proven. It was not: the check also counted custom properties (`--name`), which Chrome lists in `getComputedStyle` and which every element inherits, so changing any control always "changed" the snapshot. The check now leaves custom properties out. With that fixed, 9 controls changed nothing at their top value: the widths and maximum widths of Name strip, Snap card row, Column footer, Sign-off band, Split hero, Simple footer, Centred hero, Underline nav and Simple nav bar, whose top values (960 to 1440 px) are wider than the preview frame. Each does change the preview at the bottom of its range, so the test now tries the other end of a numeric range before calling a control decorative, and records which value it used.
 - **Also fixed:** reverting an insertion changes the page **before** deleting the component file. Before, the dev server could briefly see an import of a missing file, and Vite's error overlay could stay over the preview and block later clicks (seen in the Stage 2b full e2e run on `ce95f00`).
 - Each script-free category shows three pieces with live previews.
+
+## D-039 Stage 3c: shader pieces
+
+**What (11 Dec 2026, continuing the owner's "Go do these for me, and do this overnight until fully complete").** Studio pieces can now carry a shader. Studio adds three original shader starters, so every category except React has at least three pieces (33 in all).
+
+| Piece | What it draws | Shader controls |
+| --- | --- | --- |
+| Colour drift | Two colours drifting over a base | first colour, second colour, base, speed, softness |
+| Wave lines | Moving wave lines | background, lines, number of lines, waves across, wave height, line thickness, speed |
+| Glow and grain | A drifting, pulsing glow with film grain | glow, background, glow size, grain, drift speed, pulse length |
+
+**How it works:**
+- A shader piece is a normal Studio piece (markup, scoped CSS, declared parameters). It also has a GLSL ES 3.00 fragment shader body, at most 8,000 characters.
+- **The piece supplies no JavaScript.** Studio's fixed WebGL2 runner (`src/core/shader-runtime.ts`, about 3.6 KB) is the only script. It does four things:
+  - draws a full-screen triangle into each `<canvas>` inside the piece;
+  - reads the uniform values from the piece's CSS custom properties, so the workshop controls, variants and "Add to my page" work as they do for static pieces;
+  - makes no requests and loads nothing;
+  - with reduced motion, draws one still frame. Without WebGL2, it hides the canvas so the piece's CSS background shows.
+- A parameter counts as used if the CSS has `var(--name)` **or** the shader reads `u_name` (`--wave-speed` becomes `u_wave_speed`). A shader can read numbers, colours, lengths and times. Times are sent in seconds.
+- **The shader is checked:** plain ASCII, no `#` lines (Studio writes the version and precision), a `void main()`, and a `<canvas>` in the markup.
+
+**Previews:**
+- A `srcdoc` frame inherits Studio's own CSP, which blocks inline scripts. So shader previews are served by Studio at `/piece-frame/<32 hex key>`.
+- The page's header CSP is `default-src 'none'; script-src 'nonce-…'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts`.
+- It is shown in an iframe with `sandbox="allow-scripts"`, so it has an opaque origin: no access to Studio, its storage or its session key.
+- Only the owner can create one (`POST /api/piece-frames`). Keys are random, kept in memory, expire after 15 minutes, and at most 200 are kept.
+- Previews keep the drawing buffer and expose the runner's draw function as `wsShaderStill`, so tests can compare pixels. Neither is written into projects.
+
+**Adding a shader piece to a page (D-037 path):**
+- The component gets the runner as one `<script is:inline>`, pointed at the piece's outer class.
+- The review shows a warning on that line: it runs a small script in visitors' browsers, with what it does and doesn't do, and that a site with a strict CSP may need to allow it. The owner approves it like any other insertion.
+- The runner sets up each canvas once, even if the piece is used twice on a page.
+
+**Agents:** agents cannot save shader pieces yet (`library.add`, `addVersion` and `fulfil` refuse them). Only the owner and Studio's own starters can. This keeps D4's "first-party only" until A4.
+
+**Deferred, with reasons:**
+- **React pieces.** They need a TSX compiler and a hydration path in the preview. Pasted React components already go through C3.
+- **Scripted carousels.** The three CSS carousels (D-038) cover scrolling, snapping and a moving strip. A scripted one would need a general script sandbox, which Studio does not have (T15).
+

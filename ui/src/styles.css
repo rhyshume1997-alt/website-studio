@@ -264,6 +264,7 @@ pre.code.new-file { max-height: 280px; overflow: auto; white-space: pre; margin:
 .build-tag { font-size: 11px; color: var(--muted); font-family: var(--mono, ui-monospace, monospace); }
 
 /* Studio pieces and the visual workshop (Stage 3a, D-036). Previews are sandboxed iframes. */
+.piece-frame-wait { background: repeating-linear-gradient(135deg, #f3f4f6 0 12px, #e5e7eb 12px 24px); }
 .piece-frame { display: block; box-sizing: content-box; width: 100%; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
 /* Thumbnails show the whole piece: drawn at twice the size, then scaled to half (Stage 2b). */
 .lib-preview.lib-piece { padding: 0; height: 200px; overflow: hidden; }

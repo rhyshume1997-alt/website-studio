@@ -18,17 +18,19 @@ test('starter pieces: each is valid, original, in a real category, and every con
   for (const s of STARTER_PIECES) {
     assert.ok(!names.has(s.name), `duplicate name ${s.name}`); names.add(s.name);
     assert.ok(CATEGORIES.some((c) => c.id === s.category), s.name);
-    const c = checkStudioPiece({ html: s.html, css: s.css, params: s.params });
+    const c = checkStudioPiece({ html: s.html, css: s.css, params: s.params, ...(s.shader ? { shader: s.shader } : {}) });
     assert.equal(c.params.length, s.params.length, s.name);
-    for (const p of c.params) assert.match(s.css, new RegExp(`var\\(\\s*${p.name}\\s*[,)]`), `${s.name}: ${p.name} is used`);
+    // Shader pieces' parameters may be read by the shader instead (tests/unit/shader-piece.test.ts).
+    if (!s.shader) for (const p of c.params) assert.match(s.css, new RegExp(`var\\(\\s*${p.name}\\s*[,)]`), `${s.name}: ${p.name} is used`);
     // Respect reduced motion whenever something moves.
-    if (s.params.some((p) => p.group === 'motion' || p.group === 'animation')) assert.match(s.css, /prefers-reduced-motion/, s.name);
+    // Shader pieces' motion is drawn by Studio's runner, which shows one still frame under reduced motion.
+    if (!s.shader && s.params.some((p) => p.group === 'motion' || p.group === 'animation')) assert.match(s.css, /prefers-reduced-motion/, s.name);
     assert.doesNotMatch(s.html + s.css, /https?:|@import|<script/i, s.name);
   }
   // At least the groups the plan names have a control somewhere in the starters.
   const used = new Set(STARTER_PIECES.flatMap((s) => s.params.map((p) => p.group)));
   for (const g of ['radius', 'spacing', 'size', 'colour', 'border', 'shadow', 'typography', 'states', 'motion', 'animation']) assert.ok(used.has(g as Param['group']), `group ${g}`);
-  assert.equal(PARAM_GROUPS.length, 11);
+  assert.equal(PARAM_GROUPS.length, 12);
 });
 
 test('a declared parameter the CSS never uses is refused: no decorative controls', () => {

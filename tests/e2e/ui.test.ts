@@ -785,22 +785,25 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
 
   // Studio's own starter pieces: added once, as Studio originals, shown in script-free previews.
   await lib.getByRole('button', { name: 'Add Studio starter pieces' }).click();
-  await lib.getByText(/^Added 30 Studio pieces: Soft card, Pill button, Simple nav bar, Pulse badge, Feature card, /).waitFor();
-  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 30);
-  // Stage 2b (D-038): three or more in every category that needs no script; React and shaders come with Stage 3c.
+  await lib.getByText(/^Added 33 Studio pieces: Soft card, Pill button, Simple nav bar, Pulse badge, Feature card, .*, Colour drift, Wave lines, Glow and grain\./).waitFor({ timeout: 15_000 })
+    .catch(async (e: Error) => assert.fail(`${e.message.split('\n')[0]}; the Library window says: ${(await lib.locator('[role=status], .error-text').allTextContents()).join(' | ').slice(0, 600)}`));
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 33);
+  // Stage 2b (D-038) and 3c (D-039): three or more in every category; React pieces are deferred (D-039).
   const perCategory: Record<string, number> = {};
   for (const label of ['Cards and boxes', 'Buttons', 'Navigation bars', 'Menus', 'Headers and heroes', 'Footers', 'Forms', 'Carousels', 'Typography', 'Animations', 'React components', 'Shaders and backgrounds']) {
     await lib.getByLabel('Category filter').selectOption({ label });
     await page.waitForTimeout(100);
     perCategory[label] = await lib.locator('.lib-card').count();
-    if (!/React|Shaders/.test(label)) assert.ok(perCategory[label] >= 3, `${label}: ${perCategory[label]} pieces`);
-    if (perCategory[label]) assert.equal(await lib.locator('.lib-card iframe.piece-frame').count(), perCategory[label], `${label}: every card has a live preview`);
+    if (!/React/.test(label)) assert.ok(perCategory[label] >= 3, `${label}: ${perCategory[label]} pieces`);
+    // Shader cards fetch their preview page from Studio first, so wait for every frame.
+    if (perCategory[label]) await page.waitForFunction((n) => document.querySelectorAll('.library-panel .lib-card iframe.piece-frame').length === n, perCategory[label], { timeout: 10_000 })
+      .catch(() => assert.fail(`${label}: every card has a live preview`));
   }
   evidence.piecesPerCategory = perCategory;
   await lib.getByLabel('Category filter').selectOption({ label: 'Cards and boxes' });
   await page.screenshot({ path: join(RUN, '17-collection-cards.png') });
   await lib.getByLabel('Category filter').selectOption({ index: 0 });
-  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 30);
+  await page.waitForFunction(() => document.querySelectorAll('.library-panel .lib-card').length === 33);
   await lib.getByRole('button', { name: 'Add Studio starter pieces' }).click();
   await lib.getByText('You already have all the Studio starter pieces.').waitFor();
   const card = lib.getByRole('article', { name: 'Soft card' });
@@ -844,7 +847,11 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
       for (const a of document.getAnimations()) { if (a instanceof CSSTransition) a.finish(); else { a.pause(); a.currentTime = 700; } }
       // Custom properties (--name) are left out: Chrome lists them in computed styles and every element
       // inherits them, so counting them would make every control look as if it changed something.
-      return [...document.body.querySelectorAll('*')].flatMap((el) => [null, '::before', '::after'].map((ps) => { const s = getComputedStyle(el, ps); return [...s].filter((k) => !k.startsWith('--')).map((k) => `${k}=${s.getPropertyValue(k)}`).join(';'); })).join('\n');
+      const styles = [...document.body.querySelectorAll('*')].flatMap((el) => [null, '::before', '::after'].map((ps) => { const s = getComputedStyle(el, ps); return [...s].filter((k) => !k.startsWith('--')).map((k) => `${k}=${s.getPropertyValue(k)}`).join(';'); }));
+      // Stage 3c (D-039): a shader piece's controls also count when they change the drawn pixels (the
+      // runner's still frame at 0.7 s, kept in the drawing buffer for this check).
+      const pixels = [...document.querySelectorAll('canvas')].map((c) => { const d = c.toDataURL(); let h = 0; for (let i = 0; i < d.length; i++) h = (h * 31 + d.charCodeAt(i)) | 0; return `canvas=${c.width}x${c.height}:${h}`; });
+      return [...styles, ...pixels].join('\n');
     });
     await page.mouse.move(1, 1);
     const rest = await snap();
@@ -868,28 +875,48 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
   };
   const desktopFrame = async (name: string) => (await (await wk.getByTitle(`${name} at desktop width`).elementHandle())!.contentFrame())!;
   // Each change rebuilds the preview page; a read that lands while the old page goes away counts as "not yet".
-  const rootValue = (frame: import('playwright').Frame, name: string) => frame.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name).catch(() => '');
+  // A shader page also has to have finished loading, so its runner has drawn the still frame.
+  const rootValue = (frame: import('playwright').Frame, name: string) => frame.evaluate((n) => document.readyState === 'complete' ? getComputedStyle(document.documentElement).getPropertyValue(n).trim() : '', name).catch(() => '');
 
   const pieces = (await (await fetch(`${studio.origin}/api/library`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()).pieces as { id: string; name: string; kind: string }[];
   const proof: Record<string, Record<string, string[]>> = {};
-  const studioPieces = pieces.filter((x) => x.kind === 'piece').map((x) => x.name);
   const decorative: string[] = [];
-  assert.equal(studioPieces.length, 30, 'every Studio starter piece is checked');
+  const studioPieces = pieces.filter((x) => x.kind === 'piece').map((x) => x.name);
+  assert.equal(studioPieces.length, 33, 'every Studio starter piece is checked');
+  const shaderDrawn: Record<string, string> = {};
   for (const name of studioPieces) {
     const id = pieces.find((x) => x.name === name)!.id;
-    const content = (await (await fetch(`${studio.origin}/api/library/pieces/${id}/versions/1`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()).content as { params: P[] };
+    const content = (await (await fetch(`${studio.origin}/api/library/pieces/${id}/versions/1`, { headers: { Authorization: `Bearer ${studio.token}` } })).json()).content as { params: P[]; shader?: { fragment: string } };
     await lib.getByRole('article', { name }).getByRole('button', { name: 'Open in workshop' }).click();
     await wk.waitFor();
     // One control per declared parameter, in the plan's groups.
     assert.equal(await wk.locator('.wk-control').count(), content.params.length, `${name}: one control per parameter`);
+    if (content.shader) await wk.locator(`iframe[title="${name} at desktop width"]`).waitFor();
     const frame = await desktopFrame(name);
     await frame.waitForSelector('body > *');
+    if (content.shader) {
+      // The shader compiled and drew: WebGL2 is there, the canvas is not hidden and the still frame exists.
+      await frame.waitForFunction(() => document.readyState === 'complete');
+      shaderDrawn[name] = await frame.evaluate(() => { const c = document.querySelector('canvas')!; const w = window as unknown as { wsShaderStill?: unknown[] }; return `${c.hidden ? 'hidden' : 'shown'}, ${w.wsShaderStill?.length ?? 0} drawn, ${c.width}x${c.height}`; });
+      assert.match(shaderDrawn[name], /^shown, [1-9]\d* drawn, [1-9]\d*x[1-9]\d*$/, `${name}: the shader runs`);
+      assert.match(frame.url(), /\/piece-frame\/[0-9a-f]{32}$/, `${name}: served by Studio's preview route`);
+      // The page's own headers: one nonce script, no connections, sandboxed, never cached or sniffed.
+      const res = await fetch(`${studio.origin}${new URL(frame.url()).pathname}`);
+      assert.equal(res.status, 200);
+      assert.match(res.headers.get('content-security-policy') ?? '', /^default-src 'none'; script-src 'nonce-[0-9a-f]{32}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts$/);
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.equal((await fetch(`${studio.origin}/piece-frame/${'0'.repeat(32)}`)).status, 404, 'an unknown preview key is not found');
+      const anon = (await fetch(`${studio.origin}/api/piece-frames`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status;
+      assert.ok(anon === 401 || anon === 403, `making a preview page needs the session key (${anon})`);
+    }
     // Hover, press and focus the first link or button (the part with states), or else the piece itself.
     const inFrame = wk.frameLocator(`iframe[title="${name} at desktop width"]`);
     const target = (await inFrame.locator('a, button').count()) ? inFrame.locator('a, button').first() : inFrame.locator('body > *').first();
     const base = await look(frame, target);
     assert.deepEqual(await look(frame, target), base, `${name}: the check is repeatable`);
-    assert.equal(frame.url(), 'about:srcdoc', `${name}: hovering, pressing and focusing never navigates the preview`);
+    if (!content.shader) assert.equal(frame.url(), 'about:srcdoc', `${name}: hovering, pressing and focusing never navigates the preview`);
+    else assert.match(frame.url(), /\/piece-frame\/[0-9a-f]{32}$/, `${name}: hovering, pressing and focusing never navigates the preview`);
     proof[name] = {};
     for (const p of content.params) {
       const tryValue = async (v: string) => {
@@ -912,6 +939,7 @@ test('workshop (Stage 3a, D-036): Studio starter pieces, every control changes t
     await lib.waitFor();
   }
   evidence.workshopControls = proof;
+  evidence.shaderDrawn = shaderDrawn;
   assert.deepEqual(decorative, [], `controls that changed nothing painted in the preview (custom properties not counted):\n${decorative.join('\n')}`);
 
   // Sliders and colour pickers drive the same values as the boxes.
@@ -1102,6 +1130,62 @@ test('use a Studio piece\'s look (Stage 3b, D-037): its outer styles become ordi
   await page.getByRole('button', { name: /Discard all/ }).click();
   await waitPending(0).catch(() => {});
   assert.equal(srcHash(), before, 'the project files are unchanged');
+});
+
+test('add a shader piece (Stage 3c, D-039): the review flags its one script, it draws in the real page, reverted byte-for-byte', async () => {
+  const frame = page.frameLocator('iframe[title="Live site preview"]');
+  const lib = page.locator('.library-panel');
+  const wk = page.locator('.workshop');
+  const pageFile = join(WORK, 'src/pages/index.astro');
+  const pageBefore = readFileSync(pageFile, 'utf8');
+  const compDir = join(WORK, 'src/components');
+  const compsBefore = readdirSync(compDir).sort();
+  if (await frame.locator('vite-error-overlay').count()) assert.fail(`Vite error overlay in the preview: ${(await frame.locator('vite-error-overlay').evaluate((e) => (e.shadowRoot ?? e).textContent ?? '').catch((x: Error) => x.message)).replace(/\s+/g, ' ').slice(0, 800)}`);
+  await pickInPreview(frame.locator('a.btn'), '<a>');
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await lib.getByRole('button', { name: 'Studio pieces' }).click();
+  await lib.getByRole('article', { name: 'Wave lines' }).getByRole('button', { name: 'Open in workshop' }).click();
+  await wk.locator('#wk-amplitude').fill('0.5');
+  await wk.getByRole('button', { name: 'Add to my page' }).click();
+  await page.getByRole('heading', { name: 'Add Wave lines to the page' }).waitFor();
+  await page.getByRole('radio', { name: 'Below' }).check();
+  await page.getByRole('button', { name: 'Check' }).click();
+  await page.waitForSelector('.insert-review', { timeout: 30_000 });
+  // The review says plainly that this piece runs a script in visitors' browsers.
+  const warn = await page.locator('.insert-review .warn-box').textContent() ?? '';
+  assert.match(warn, /src\/components\/WaveLines\.astro:\d+ runs a small script in visitors' browsers: Studio's WebGL2 shader runner/);
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'nothing written before approval');
+  assert.deepEqual(readdirSync(compDir).sort(), compsBefore, 'no component file before approval');
+  await page.getByLabel(/I have read every new file/).check();
+  await page.getByRole('button', { name: 'Approve and add' }).click();
+  await page.waitForFunction(() => /WaveLines was added and Studio found it in the preview/.test(document.body.textContent ?? ''), null, { timeout: 60_000 });
+  const file = readFileSync(join(compDir, 'WaveLines.astro'), 'utf8');
+  assert.equal(file.match(/<script\b/g)?.length, 1, 'one script');
+  assert.match(file, /<script is:inline>\n\(function \(rootSelector/);
+  assert.match(file, /--amplitude: 0\.5;/);
+  assert.doesNotMatch(file, /wsShaderStill|data-ws|studio-/i, 'no Studio preview hook or attributes');
+  // The runner ran in the real page: it set up the canvas, sized it and WebGL2 linked the shader (not hidden).
+  const canvas = frame.locator('section.ws-waves canvas');
+  await canvas.waitFor();
+  const drawn = await canvas.evaluate(async (c: HTMLCanvasElement) => {
+    for (let i = 0; i < 50 && !(c as unknown as Record<symbol, unknown>)[Symbol.for('shader-runner')]; i++) await new Promise((r) => setTimeout(r, 100));
+    return { setUp: (c as unknown as Record<symbol, unknown>)[Symbol.for('shader-runner')] === true, hidden: c.hidden, size: [c.width, c.height], box: [c.clientWidth, c.clientHeight], dpr: window.devicePixelRatio || 1 };
+  });
+  assert.deepEqual({ setUp: drawn.setUp, hidden: drawn.hidden }, { setUp: true, hidden: false }, JSON.stringify(drawn));
+  assert.ok(drawn.size[0] > 0 && drawn.size[0] === Math.round(drawn.box[0] * drawn.dpr), `the runner sized the canvas for the screen's pixel ratio: ${JSON.stringify(drawn)}`);
+  await canvas.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(RUN, '18-shader-added.png') });
+  evidence.shaderAdded = { component: 'WaveLines', ...drawn, lines: file.split('\n').length };
+  // Revert: the page first, then the component; byte-for-byte as before.
+  await page.getByRole('button', { name: 'Revert' }).first().click();
+  await page.waitForSelector('.insert-review');
+  await page.getByLabel(/I have read every file change/).check();
+  await page.getByRole('button', { name: 'Approve revert' }).click();
+  await page.waitForFunction(() => /Revert saved: WaveLines was removed/.test(document.body.textContent ?? ''), null, { timeout: 60_000 });
+  assert.equal(readFileSync(pageFile, 'utf8'), pageBefore, 'page byte-for-byte as before');
+  assert.deepEqual(readdirSync(compDir).sort(), compsBefore, 'the new component file is gone');
+  await page.waitForTimeout(1500);
+  assert.equal(await frame.locator('vite-error-overlay').count(), 0, 'no dev-server error after the revert');
 });
 
 test('emergency stop stops the dev server', async () => {

@@ -3,19 +3,41 @@
 // press, motion, animation), and shows the result live at desktop width and at 390 px. Every control
 // sets a CSS custom property the piece's CSS uses, so every control changes something you can see.
 // Variants are saved through the library's own variants API; nothing is written into a site here.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from './api.ts';
 import { EASINGS, PARAM_GROUPS, checkParamValue, pieceLook, previewDocument, type Param, type StudioPieceContent } from '../../src/core/studio-piece.ts';
 
 export interface WorkshopVariant { id: string; name: string; version: number; values: Record<string, string>; made: string }
 export interface WorkshopPiece { id: string; name: string; versions: { n: number }[]; variants: WorkshopVariant[] }
 
-/** A live, script-free preview: sandbox="" (no scripts, no same-origin) plus the piece's own CSP. */
+/** A live preview. Script-free pieces: sandbox="" (no scripts, no same-origin) plus the piece's own CSP. */
 export function PiecePreview({ content, values, title, width, height }: { content: StudioPieceContent; values?: Record<string, string>; title: string; width?: number; height?: number }) {
   const doc = useMemo(() => {
     try { return previewDocument(content, values ?? {}); } catch { return previewDocument(content, {}); }
   }, [content, values]);
+  if (content.shader) return <ShaderPreview content={content} values={values} title={title} width={width} height={height} />;
   return <iframe className="piece-frame" sandbox="" title={title} srcDoc={doc} style={width ? { width, height } : { height }} />;
+}
+
+/**
+ * Stage 3c (D-039): a shader piece needs Studio's runner script, so Studio's service builds the page and
+ * serves it with its own CSP (one nonce script, no connections). The frame is sandboxed with scripts only:
+ * an opaque origin with no access to Studio, its storage or its session key.
+ */
+function ShaderPreview({ content, values, title, width, height }: { content: StudioPieceContent; values?: Record<string, string>; title: string; width?: number; height?: number }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const key = JSON.stringify([content, values ?? {}]);
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      api.post<{ url: string }>('/api/piece-frames', { content, values: values ?? {} }).then((r) => { if (live) setSrc(r.url); }).catch(() => { if (live) setSrc(null); });
+    }, 120);
+    return () => { live = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return src
+    ? <iframe className="piece-frame" sandbox="allow-scripts" title={title} src={src} style={width ? { width, height } : { height }} />
+    : <div className="piece-frame piece-frame-wait" role="img" aria-label={`${title}: preparing`} style={width ? { width, height } : { height }} />;
 }
 
 const EASING_PRESETS = [...EASINGS, 'cubic-bezier(0.2, 0.8, 0.2, 1)', 'cubic-bezier(0.34, 1.56, 0.64, 1)'];

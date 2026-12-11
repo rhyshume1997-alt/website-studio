@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: shader pieces, Stage 3c (D-039)
+
+- **Shader pieces.** Three new Studio starters draw moving backgrounds with WebGL2: Colour drift, Wave lines, and Glow and grain. The library now has 33 starter pieces.
+- Their controls work like any other: colours, speed, size and so on, with variants, and **Add to my page**.
+- Previews run in a locked-down frame that can run Studio's small drawing script and nothing else.
+- Adding one to a page adds that one small script to the component. The review says so before you approve.
+- With reduced motion they show a still frame. Without WebGL2 their CSS background shows instead.
+- React pieces are not included yet: they need a compiler in the preview.
+
 ## Unreleased: starter collection, Stage 2b (D-038)
 
 - **Add Studio starter pieces** now adds 30 original pieces: three each for cards, buttons, navigation bars, menus, headers and heroes, footers, forms, carousels, typography and animations.

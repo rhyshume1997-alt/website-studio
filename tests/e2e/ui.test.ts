@@ -1169,10 +1169,10 @@ test('add a shader piece (Stage 3c, D-039): the review flags its one script, it 
   await canvas.waitFor();
   const drawn = await canvas.evaluate(async (c: HTMLCanvasElement) => {
     for (let i = 0; i < 50 && !(c as unknown as Record<symbol, unknown>)[Symbol.for('shader-runner')]; i++) await new Promise((r) => setTimeout(r, 100));
-    return { setUp: (c as unknown as Record<symbol, unknown>)[Symbol.for('shader-runner')] === true, hidden: c.hidden, size: [c.width, c.height], box: [c.clientWidth, c.clientHeight] };
+    return { setUp: (c as unknown as Record<symbol, unknown>)[Symbol.for('shader-runner')] === true, hidden: c.hidden, size: [c.width, c.height], box: [c.clientWidth, c.clientHeight], dpr: window.devicePixelRatio || 1 };
   });
   assert.deepEqual({ setUp: drawn.setUp, hidden: drawn.hidden }, { setUp: true, hidden: false }, JSON.stringify(drawn));
-  assert.ok(drawn.size[0] > 0 && drawn.size[0] === Math.round(drawn.box[0]), `the runner sized the canvas: ${JSON.stringify(drawn)}`);
+  assert.ok(drawn.size[0] > 0 && drawn.size[0] === Math.round(drawn.box[0] * drawn.dpr), `the runner sized the canvas for the screen's pixel ratio: ${JSON.stringify(drawn)}`);
   await canvas.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(RUN, '18-shader-added.png') });
   evidence.shaderAdded = { component: 'WaveLines', ...drawn, lines: file.split('\n').length };

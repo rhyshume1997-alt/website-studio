@@ -444,15 +444,20 @@ test('Tailwind classes (C2): swap utilities on an element and on a component usa
   const heading = await page.locator('.group h3', { hasText: 'Tailwind classes' }).textContent();
   evidence.tailwindHeading = heading;
   assert.match(heading ?? '', /class, Tailwind 4\.3\.5/);
+  // Wait until the inspector shows this element's classes, so its refresh cannot overwrite what is typed.
+  await page.waitForFunction(() => (document.querySelector('[aria-label="Tailwind classes"]') as HTMLInputElement | null)?.value.includes('rounded-md'));
   await page.getByLabel('Tailwind classes', { exact: true }).fill('inline-block rounded-none bg-sky-700 px-8 py-2 text-white');
   await page.getByLabel('Tailwind classes', { exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Diff (1 pending)' }).waitFor();
 
   // Component usage: the className passed to Badge.
   await frame.locator('section.tw span.badge').click();
   await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<Badge>');
   assert.equal(await page.getByLabel('Prop className', { exact: true }).count(), 0, 'className is edited in the Tailwind field, not twice');
+  await page.waitForFunction(() => (document.querySelector('[aria-label="Tailwind classes"]') as HTMLInputElement | null)?.value.includes('rounded-full'));
   await page.getByLabel('Tailwind classes', { exact: true }).fill('rounded-md px-3');
   await page.getByLabel('Tailwind classes', { exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Diff (2 pending)' }).waitFor();
   assert.equal(readFileSync(twFile, 'utf8'), before, 'nothing written before approval');
 
   await page.getByRole('button', { name: 'Review diff' }).click();

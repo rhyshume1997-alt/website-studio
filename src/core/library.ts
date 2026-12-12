@@ -415,14 +415,26 @@ export class Library {
 
   /**
    * Adds Studio's own starter pieces (Stage 3a) that are not in the library yet, matched by name, so
-   * pressing it twice adds nothing. Pieces the owner removed stay removed.
+   * pressing it twice adds nothing. Pieces the owner removed stay removed. An untouched starter
+   * (no saved variants) is brought up to date when its source changes; a piece with variants is left alone.
    */
   addStarters(): Piece[] {
-    const have = new Set(this.pieces({ includeRetired: true }).map((p) => p.name));
     const added: Piece[] = [];
+    const known = new Map(this.pieces({ includeRetired: true }).map((p) => [p.name, p]));
     for (const s of STARTER_PIECES) {
-      if (have.has(s.name)) continue;
-      added.push(this.add({ name: s.name, kind: 'piece', category: s.category, tags: s.tags, licence: 'Studio original (written for Website Studio)', madeFrom: 'Website Studio starter piece', content: { html: s.html, css: s.css, params: s.params, ...(s.shader ? { shader: s.shader } : {}) } }, 'owner'));
+      const content = checkStudioPiece({ html: s.html, css: s.css, params: s.params, ...(s.shader ? { shader: s.shader } : {}) });
+      const existing = known.get(s.name);
+      if (!existing) {
+        const p = this.add({ name: s.name, kind: 'piece', category: s.category, tags: s.tags, licence: 'Studio original (written for Website Studio)', madeFrom: 'Website Studio starter piece', content }, 'owner');
+        added.push(p);
+        known.set(s.name, p);
+        continue;
+      }
+      if (existing.retired || existing.variants.length || existing.madeFrom !== 'Website Studio starter piece') continue;
+      const latest = existing.versions.at(-1);
+      if (!latest) continue;
+      if (JSON.stringify(this.version(existing.id, latest.n)) === JSON.stringify(content)) continue;
+      known.set(s.name, this.addVersion(existing.id, content, 'owner', 'Starter piece brought up to date'));
     }
     return added;
   }

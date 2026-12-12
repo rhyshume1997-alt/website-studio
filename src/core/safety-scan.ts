@@ -7,7 +7,7 @@
 //   code that runs in dev, install scripts, data files, git remotes.
 // The scan is a safety net, not a guarantee: it uses patterns and can miss things.
 import { readdirSync, readFileSync, lstatSync, existsSync, statSync } from 'node:fs';
-import { join, dirname, basename } from 'node:path';
+import { join, dirname, basename, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { toRel } from './paths.ts';
 
@@ -108,6 +108,29 @@ function lineOf(text: string, idx: number): number {
   return n;
 }
 
+/** The text of a git config, following a worktree `gitdir:` pointer to the common config. Reads that file only. */
+function readGitConfig(dotGit: string): string | null {
+  try {
+    const st = statSync(dotGit);
+    if (st.isDirectory()) {
+      const cfg = join(dotGit, 'config');
+      return existsSync(cfg) && statSync(cfg).isFile() ? readFileSync(cfg, 'utf8') : null;
+    }
+    if (!st.isFile() || st.size > 1000) return null;
+    const m = /^gitdir:\s*(.+?)\s*$/im.exec(readFileSync(dotGit, 'utf8'));
+    if (!m) return null;
+    const gitdir = resolve(dirname(dotGit), m[1]);
+    let base = gitdir;
+    const commonFile = join(gitdir, 'commondir');
+    if (existsSync(commonFile) && statSync(commonFile).isFile() && statSync(commonFile).size < 500) {
+      const rel = readFileSync(commonFile, 'utf8').trim();
+      if (rel && !rel.includes('\0')) base = resolve(gitdir, rel);
+    }
+    const cfg = join(base, 'config');
+    return existsSync(cfg) && statSync(cfg).isFile() && statSync(cfg).size < 1_000_000 ? readFileSync(cfg, 'utf8') : null;
+  } catch { return null; }
+}
+
 export function scanProject(root: string): SafetyReport {
   const findings: Finding[] = [];
   let scannedFiles = 0;
@@ -156,12 +179,16 @@ export function scanProject(root: string): SafetyReport {
   walk(root);
 
   // A git remote in this folder or any folder above it means some tool could push this copy.
+  // A worktree's .git is a file that points at the real git directory; the remote still counts.
   for (let d = root, i = 0; i < 40; i++) {
-    const cfg = join(d, '.git', 'config');
-    if (existsSync(cfg) && statSync(cfg).isFile()) {
-      const m = /\[remote "([^"]+)"\][^[]*url\s*=\s*(\S+)/.exec(readFileSync(cfg, 'utf8'));
-      if (m) add('warn', 'git-remote', join(d, '.git'), null, `${d === root ? 'This folder is' : `This folder is inside ${basename(d)}, which is`} a git repository with remote "${m[1]}". Studio never pushes, but use an isolated copy without remotes so nothing can be pushed by mistake.`);
-      break;
+    const dot = join(d, '.git');
+    if (existsSync(dot)) {
+      const cfg = readGitConfig(dot);
+      if (cfg !== null) {
+        const m = /\[remote "([^"]+)"\][^[]*url\s*=\s*(\S+)/.exec(cfg);
+        if (m) add('warn', 'git-remote', dot, null, `${d === root ? 'This folder is' : `This folder is inside ${basename(d)}, which is`} a git repository with remote "${m[1]}". Studio never pushes, but use an isolated copy without remotes so nothing can be pushed by mistake.`);
+        break;
+      }
     }
     const up = dirname(d);
     if (up === d) break;

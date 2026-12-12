@@ -5,8 +5,9 @@
 import { screenshotFromDataUrl, ScreenshotRefused, MIME as SHOT_MIME } from '../core/screenshots.ts';
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, rmSync } from 'node:fs';
-import { join, extname, resolve, relative, sep } from 'node:path';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, rmSync, cpSync } from 'node:fs';
+import { join, extname, resolve, relative, sep, basename } from 'node:path';
+import { conceptSkipped } from '../core/concept-copy.ts';
 import { fileURLToPath } from 'node:url';
 import type { BuildInfo } from './build-info.ts';
 import { canonicalRoot, isInside, resolveInside, defaultUserLibraryDir, pathsOverlap, validateLibraryDir, PathRefused } from '../core/paths.ts';
@@ -360,6 +361,40 @@ export async function startStudio(opts: StudioOptions) {
   route('GET', '/api/session', ({ who }) => ({ csrf, version: '0.1.0', node: process.version, platform: process.platform, sandbox: SANDBOX_STATUS, role: who, workFolder: who === 'agent' ? importer.parent : null, agents: !!agentToken, libraryDir: promptLibrary.root, build: who === 'owner' ? (opts.build ?? null) : null }));
 
   route('GET', '/api/projects', ({ who }) => ({ projects: loadProjects().filter((p) => who === 'owner' || inAgentScope(p.root)).map(({ astroBin: _b, ...p }) => p) }));
+
+  const thumbnailFile = (id: string) => join(dataDir, 'thumbnails', `${id}.png`);
+  route('GET', '/api/projects/:id/thumbnail', ({ params }) => {
+    const p = project(params[0]);
+    const file = thumbnailFile(p.id);
+    if (!existsSync(file)) return { dataUrl: null };
+    return { dataUrl: `data:image/png;base64,${readFileSync(file).toString('base64')}` };
+  });
+  route('POST', '/api/projects/:id/thumbnail', async ({ params }) => {
+    const p = project(params[0]);
+    const d = devServers.get(p.id);
+    if (!d || d.status !== 'running') throw new HttpError(409, 'preview_needed', 'Open the site first, then save a thumbnail.');
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await page.goto(`${d.origin}/`, { waitUntil: 'domcontentloaded', timeout: 20_000 });
+      mkdirSync(join(dataDir, 'thumbnails'), { recursive: true });
+      await page.screenshot({ path: thumbnailFile(p.id), type: 'png' });
+    } catch (e) {
+      throw new HttpError(409, 'thumbnail', `Could not save a thumbnail: ${(e as Error).message.split('\n')[0].slice(0, 180)}`);
+    } finally { await browser.close(); }
+    return { ok: true };
+  });
+  route('POST', '/api/projects/:id/concept', ({ params }) => {
+    const p = project(params[0]);
+    const parent = join(importer.parent, 'concepts');
+    mkdirSync(parent, { recursive: true });
+    const slug = p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'site';
+    const dest = join(parent, `${slug}-${randomBytes(3).toString('hex')}`);
+    if (pathsOverlap(p.root, dest) || pathsOverlap(dataDir, dest)) throw new HttpError(400, 'bad_path', 'That concept would overlap the original project or Studio\'s data.');
+    cpSync(p.root, dest, { recursive: true, filter: (src) => src === p.root || !conceptSkipped(basename(src)) });
+    return { path: dest, note: 'Separate copy in StudioWork. Installed packages were not copied. The original project was not changed.' };
+  });
 
   route('POST', '/api/projects/inspect', ({ body }) => {
     let root: string;

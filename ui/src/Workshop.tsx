@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './api.ts';
 import { EASINGS, PARAM_GROUPS, checkParamValue, pieceLook, previewDocument, type Param, type StudioPieceContent } from '../../src/core/studio-piece.ts';
+import { APPLY_SCOPE_LABEL, type ApplyScope } from '../../src/core/apply-scope.ts';
 
 export interface WorkshopVariant { id: string; name: string; version: number; values: Record<string, string>; made: string }
 export interface WorkshopPiece { id: string; name: string; versions: { n: number }[]; variants: WorkshopVariant[] }
@@ -113,9 +114,12 @@ interface Props {
   onInsert: ((p: { variantId: string | null; values: Record<string, string> }) => void) | null;
   /** Uses the piece's look on the selected element as ordinary pending edits (Stage 3b). Null when nothing is selected. */
   onUseLook: ((styles: Record<string, string>, what: string) => Promise<string>) | null;
+  /** Beside the canvas: the same controls, with Apply choosing an existing edit scope. */
+  dock?: boolean;
+  onApplyLook?: (scope: ApplyScope, values: Record<string, string>, variantId: string | null) => void;
 }
 
-export function Workshop({ piece, version, content, onClose, onChanged, onInsert, onUseLook }: Props) {
+export function Workshop({ piece, version, content, onClose, onChanged, onInsert, onUseLook, dock, onApplyLook }: Props) {
   const defaults = useMemo(() => Object.fromEntries(content.params.map((p) => [p.name, p.default])), [content]);
   const [values, setValues] = useState<Record<string, string>>(defaults);
   const [variants, setVariants] = useState(piece.variants);
@@ -148,10 +152,61 @@ export function Workshop({ piece, version, content, onClose, onChanged, onInsert
     try {
       const look = pieceLook(content, Object.fromEntries(changed));
       const said = await onUseLook!(look.styles, `the look of ${piece.name}${loaded ? ` (${loaded})` : ''}`);
-      setMessage(`${said}${look.notApplied.length ? ` Not used from the piece (Studio does not change these on an existing element yet): ${look.notApplied.join(', ')}.` : ''}`);
+      setMessage(`${said}${look.notApplied.length ? ` Not used from the piece: ${look.notApplied.join(', ')}. Add the piece to keep its hover, press and reduced-motion rule.` : ''}`);
     } catch (e) { setMessage((e as Error).message); }
   };
   const load = (v: WorkshopVariant) => { setValues({ ...defaults, ...v.values }); setLoaded(v.name); setMessage(`Loaded "${v.name}".`); };
+  const [scope, setScope] = useState<ApplyScope>('element');
+
+  const DOCK_GROUPS = new Set(['radius', 'spacing', 'size', 'colour', 'typography', 'shadow', 'opacity', 'motion']);
+  const controls = (dock ? PARAM_GROUPS.filter((g) => DOCK_GROUPS.has(g.id)) : PARAM_GROUPS).map((g) => {
+    const ps = content.params.filter((p) => p.group === g.id);
+    if (!ps.length) return null;
+    return (
+      <fieldset key={g.id} className="wk-group">
+        <legend>{g.label}</legend>
+        {ps.map((p) => <Control key={p.name} p={p} value={values[p.name] ?? p.default} onChange={(v) => set(p.name, v)} />)}
+      </fieldset>
+    );
+  });
+
+  if (dock) {
+    const variant = loaded ? mine.find((x) => x.name === loaded) : undefined;
+    return (
+      <div className="design-dock">
+        <div className="design-dock-head">
+          <strong>{piece.name}</strong>
+          <button type="button" onClick={onClose}>Back</button>
+        </div>
+        {message && <p className="hint" role="status">{message}</p>}
+        <PiecePreview content={content} values={shown ?? undefined} title={`${piece.name} preview`} height={150} />
+        <div className="design-dock-controls">{controls}</div>
+        <fieldset className="design-scope">
+          <legend>Apply to</legend>
+          {(['element', 'page', 'site'] as const).map((s) => (
+            <label key={s}><input type="radio" name="apply-scope" checked={scope === s} onChange={() => setScope(s)} /> {APPLY_SCOPE_LABEL[s]}</label>
+          ))}
+        </fieldset>
+        <p className="hint">Apply writes colour, type, spacing, corners, shadow and opacity onto what you clicked. Its words, link and name stay. Hover, press, transition and movement stay with Add here, which keeps the reduced-motion rule and does not replace the element's own states.</p>
+        <div className="row-actions">
+          <button type="button" className="primary" disabled={!onApplyLook || !valid} onClick={() => onApplyLook?.(scope, values, variant?.id ?? null)}>{scope === 'page' ? 'Apply to matching' : scope === 'site' ? 'Apply across the site' : 'Apply style'}</button>
+          <button type="button" disabled={!onInsert || !valid} onClick={() => onInsert?.(variant ? { variantId: variant.id, values: {} } : { variantId: null, values: Object.fromEntries(changed) })}>Add here</button>
+        </div>
+        <div className="wk-variants">
+          <div className="wk-row">
+            <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Variant name" placeholder="Name this variant" />
+            <button type="button" className="primary" disabled={!name.trim() || !changed.length || !valid} onClick={() => void save()}>Save variant</button>
+          </div>
+          <ul className="lib-list">
+            {mine.map((v) => (
+              <li key={v.id}><button type="button" onClick={() => load(v)}>{v.name}</button></li>
+            ))}
+          </ul>
+          <small className="hint">Variants stay in your library, so they are here in every project.</small>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-labelledby="workshop-title">
@@ -168,16 +223,7 @@ export function Workshop({ piece, version, content, onClose, onChanged, onInsert
         {message && <div className="notice notice-info" role="status">{message}<button type="button" className="link" onClick={() => setMessage('')} aria-label="Dismiss">×</button></div>}
         <div className="wk-layout">
           <section className="wk-controls" aria-label="Controls">
-            {PARAM_GROUPS.map((g) => {
-              const ps = content.params.filter((p) => p.group === g.id);
-              if (!ps.length) return null;
-              return (
-                <fieldset key={g.id} className="wk-group">
-                  <legend>{g.label}</legend>
-                  {ps.map((p) => <Control key={p.name} p={p} value={values[p.name] ?? p.default} onChange={(v) => set(p.name, v)} />)}
-                </fieldset>
-              );
-            })}
+            {controls}
           </section>
           <section className="wk-previews" aria-label="Previews">
             {!valid && <p className="wk-error" role="alert">Fix the values marked above; the previews show the last valid version.</p>}

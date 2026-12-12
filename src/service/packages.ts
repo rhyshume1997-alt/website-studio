@@ -39,7 +39,9 @@ export function npmEnv(): Record<string, string> {
   const env = cleanEnv('');
   delete env.WS_NETGUARD_LOG;
   delete env.WS_NETGUARD_MODE;
-  return { ...env, npm_config_ignore_scripts: 'true', npm_config_audit: 'false', npm_config_fund: 'false', npm_config_update_notifier: 'false', npm_config_loglevel: 'error' };
+  // A fixed flag, not the parent's NODE_OPTIONS. On Windows, Node otherwise does not use the
+  // machine's certificate store, so the registry lookup hangs instead of answering.
+  return { ...env, NODE_OPTIONS: '--use-system-ca', npm_config_ignore_scripts: 'true', npm_config_audit: 'false', npm_config_fund: 'false', npm_config_update_notifier: 'false', npm_config_loglevel: 'error' };
 }
 
 export function runNpm(root: string, args: string[], timeoutMs = 180_000): Promise<{ code: number; stdout: string; stderr: string }> {

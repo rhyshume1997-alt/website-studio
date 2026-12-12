@@ -230,10 +230,11 @@ export function previewDocument(piece: StudioPieceContent, values: Record<string
  * Stage 3b, "use its look" (D-037): the styles of the piece's outer element, with the values filled
  * in, limited to what Studio's inspector edits on an existing element. They become ordinary pending
  * edits on the selected element (token first, then the scoped style block), reviewed and approved as
- * usual. Everything else (borders, shadows, motion, hover and press, inner elements) is listed as not
- * applied, never written another way.
+ * usual. Shadow and opacity on the element itself are included. Hover, press, transition and
+ * movement are listed and not written here: they belong with the piece's reduced-motion rule, so
+ * they go on the page only by inserting the piece.
  */
-export const LOOK_PROPERTIES = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'border-radius'] as const;
+export const LOOK_PROPERTIES = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'border-radius', 'box-shadow', 'opacity'] as const;
 
 export function pieceLook(piece: Pick<StudioPieceContent, 'html' | 'css' | 'params'>, values: Record<string, unknown> = {}): { styles: Record<string, string>; notApplied: string[] } {
   const resolved = resolveValues(piece, values);

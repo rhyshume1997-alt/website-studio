@@ -1534,3 +1534,45 @@ Clean LF clone of `92efa63`, Windows 11, Node 22.23.5, Playwright 1.63.0, Chromi
 | `npm run typecheck && npm run licences && npm run build:ui && npm test && npm run test:phase0 && npm run test:e2e` | typecheck, licences and UI build passed; unit 222 of 222; Phase 0 16 of 16; e2e 38 passed, 1 skipped (the designed Windows skip), 1 failed: `confirm.test.ts` "changed order" timed out selecting an element (not touched by this change) |
 | `node --test tests/e2e/confirm.test.ts`, same commit | 9 of 9 passed |
 | `npm run test:isolation && npm run test:platform && npm run test:workflow`, same commit | isolation 4 of 4; platform 6 of 6; workflow 13 of 13 |
+
+## Design homepage, apply effects and local fonts (12 Dec 2026)
+
+Branch `design/home-and-apply`, parent `e7d5143`. The runs below are the working tree before this section was committed. The e2e results file records that parent and 24 dirty files, which are the product changes in this commit. No new dependencies.
+
+Windows 11 (10.0.26300), win32 x64. Node v22.23.5, npm 10.9.9, Playwright 1.63.0, Chromium 153.0.8010.12. E2e viewport 1600×1000 at 2×, preview 1440 wide, and 390×844 where a test says so. Workflow viewport 1440×900, preview checked at 1440 and 390. Manual checks at 1440×900.
+
+| Check | Result |
+| --- | --- |
+| `npm run typecheck` | pass |
+| `npm run licences` | pass. Same indirect exceptions already listed in DECISIONS (`lightningcss*` MPL-2.0, `tslib` 0BSD, fixture `@img/sharp-*` LGPL-3.0-or-later, BlueOak and CC0 indirect packages). No new packages |
+| `npm test` | 228/228 |
+| `npm run build:ui` | pass |
+| `npm run test:phase0` | 16/16 |
+| `npm run test:e2e` | 39 pass, 0 fail, 1 skipped. Evidence `test-artifacts/e2e-2026-12-12T17-29-04-276Z` (and the confirm, import, launch and verify folders from the same command). The skip is the existing launch test that Windows cannot run without a shell |
+| `npm run test:isolation` | 4/4 |
+| `npm run test:platform` | 6/6 |
+| `npm run test:workflow` | 13/13. Evidence `test-artifacts/workflow-2026-12-12T17-21-37-849Z` |
+
+**The 22 browser failures.** They came from this worktree. Its `.git` is a file that points at the main checkout, so the safety scan never read the remote and the warning checkbox never appeared. The scan now follows that link. The checkbox assertion is unchanged. An earlier full run in this session still failed the Tailwind test: after a save, the test looked for the unknown-class refusal before the diff was opened, and the inspector can still be showing the old classes. The test now waits until the field shows the saved classes, waits until the change is pending, then opens Review diff. It still requires the refusal `Not a Tailwind utility Studio knows: evil-class` and that `px-8` stays in the file. The run in the table above is the one after that test change.
+
+**External component.** `https://21st.dev/r/shadcn/badge` returned 403 while signed out. Studio did not sign in. The public shadcn badge (`https://ui.shadcn.com/r/styles/new-york/badge.json`, MIT) was read, but the disposable site already has its own `Badge` component, so Studio refused the insert because the name collides. The public shadcn separator from the same registry (`separator.json`, MIT, author shadcn) was pasted, the licence and source were filled in, and the review installed `@radix-ui/react-separator@1.2.3`, `clsx@2.1.1` and `tailwind-merge@3.7.3`, all MIT. React was already present. The component was found in the preview and saved in the library with its source, licence, author and dependencies. That site is outside this repository.
+
+**Apply and type.** Shadow and opacity on the selected element go through the existing review. Hover, press, transition and movement stay listed and are not written, because copying them would drop the piece's reduced-motion rule. Adding the piece is how those effects go on the page. Font family is a local stack already on the computer (system, Georgia, Consolas). No font was downloaded. On the disposable site, a heading took the display style and a button took the shadow; both were saved through review.
+
+**Manual Windows checks** on `C:\Studio Test\astro basic` (a copy of the synthetic fixture, spaces in the path), Studio bound to 127.0.0.1.
+
+| Check | Result |
+| --- | --- |
+| W1 | Pass. The approval shows the exact command with `--host 127.0.0.1` |
+| W2 | Pass. The command that starts is the approved one and binds 127.0.0.1. No firewall prompt was observed |
+| W3 | Pass. Padding saved and verified after reload |
+| W4 | Pass. A further edit saved and verified while Notepad had the file open |
+| W5 | Pass. An exclusive lock was refused: "locked by another program. Nothing was written." The file was unchanged. After the lock was released, Review diff and Approve saved and verified |
+| W6 | Pass. A change made outside Studio between review and approve was refused and kept |
+| W7 | Pass. With the dev server running on 127.0.0.1:4322, Emergency stop said "Emergency stop: every dev server Studio started has been stopped." The port stopped listening. Studio stayed on 127.0.0.1:4477 |
+| W8 | Pass. After a restart, both projects were still listed and the change log still showed verified edits. A revert then reported "Revert saved; the preview shows the restored files." An earlier revert, made while the dev server was stopped, was saved and marked not verified |
+| W9 | **NOT RUN.** The only other drive is a Google Drive mount. Creating a folder at its root fails, so it cannot hold Studio's data |
+
+**Offline.** Dispatching the browser's offline event showed: "Offline. Local projects, the library and edits on this computer still work. Importing from the web needs a connection." The local API still answered. This was not a network adapter being unplugged. Turning the browser context offline was not used, because that also blocks 127.0.0.1.
+
+The desktop app was left running at 127.0.0.1:4477, with the disposable site's dev server started again after W7.

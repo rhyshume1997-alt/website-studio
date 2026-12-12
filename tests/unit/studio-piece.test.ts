@@ -132,11 +132,34 @@ test('library: Studio pieces are a kind; starters add once, as originals; varian
   assert.deepEqual(lib.pieces({ includeRetired: true }).map((p) => p.name).filter((n) => n === 'Bad' || n === 'Decor'), [], 'nothing refused was saved');
 });
 
+test('an untouched starter is brought up to date once; a variant keeps the owner\'s copy', () => {
+  const lib = fresh();
+  const s = STARTER_PIECES[0];
+  const stale = lib.add({
+    name: s.name, kind: 'piece', category: s.category, tags: ['studio'],
+    licence: 'Studio original (written for Website Studio)', madeFrom: 'Website Studio starter piece',
+    content: { html: s.html.replace('Morning', 'Old'), css: s.css, params: s.params, ...(s.shader ? { shader: s.shader } : {}) },
+  }, 'owner');
+  const added = lib.addStarters();
+  assert.equal(added.length, STARTER_PIECES.length - 1);
+  assert.equal(lib.piece(stale.id).versions.length, 2);
+  assert.match((lib.version(stale.id, 2) as { html: string }).html, /Morning/);
+  lib.addStarters();
+  assert.equal(lib.piece(stale.id).versions.length, 2, 'a second press adds no version');
+  lib.addVariant(stale.id, { name: 'Mine', version: 2, values: { '--radius': '20px' } });
+  lib.addVersion(stale.id, { html: s.html.replace('Morning', 'Old'), css: s.css, params: s.params, ...(s.shader ? { shader: s.shader } : {}) }, 'owner', 'owner edit');
+  const n = lib.piece(stale.id).versions.length;
+  lib.addStarters();
+  assert.equal(lib.piece(stale.id).versions.length, n, 'a variant stops the starter from replacing the piece');
+  assert.match((lib.version(stale.id, n) as { html: string }).html, /Old/);
+});
+
 test('use its look (D-037): the outer element\'s styles with values filled in, only what the inspector edits; the rest listed', () => {
   const card = STARTER_PIECES.find((p) => p.name === 'Soft card')!;
   const look = pieceLook(card, { '--radius': '30px', '--bg': '#fde68a' });
-  assert.deepEqual(look.styles, { padding: '24px', 'background-color': '#fde68a', color: '#1f2937', 'border-radius': '30px', 'font-size': '16px' });
-  for (const n of ['border', 'box-shadow', 'transition', 'width', 'hover and press effects', 'styles of the inner parts']) assert.ok(look.notApplied.includes(n), n);
+  assert.deepEqual(look.styles, { padding: '24px', 'background-color': '#fde68a', color: '#1f2937', 'border-radius': '30px', 'font-size': '16px', 'box-shadow': '0 2px 8px rgb(0 0 0 / 0.08)' });
+  for (const n of ['border', 'transition', 'width', 'hover and press effects', 'styles of the inner parts']) assert.ok(look.notApplied.includes(n), n);
+  assert.ok(!look.notApplied.includes('box-shadow'));
   for (const p of Object.keys(look.styles)) assert.ok((LOOK_PROPERTIES as readonly string[]).includes(p));
   // Values are checked as everywhere else; unknown parameters are refused.
   assert.throws(() => pieceLook(card, { '--radius': '1px; color: red' }), PieceRefused);

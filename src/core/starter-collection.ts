@@ -16,7 +16,7 @@ const sel = (name: string, label: string, group: Param['group'], d: string, opti
 const shadow = (name: string, label: string, d: string, group: Param['group'] = 'shadow'): Param => ({ name, label, type: 'shadow', group, default: d });
 const time = (name: string, label: string, group: Param['group'], d: number, min: number, max: number, step = 10): Param => ({ name, label, type: 'time', group, default: `${d}ms`, min, max, step });
 const WEIGHTS = ['400', '500', '600', '700', '800'];
-const FAMILIES = ['system-ui', 'sans-serif', 'serif', 'monospace'];
+const FAMILIES = ['system-ui', 'serif', 'sans-serif', 'monospace'];
 const calm = (s: string) => `@media (prefers-reduced-motion: reduce) { ${s} { transition: none; animation: none; } }`;
 
 export const STARTER_COLLECTION: StarterPiece[] = [
@@ -88,7 +88,7 @@ ${calm('.ws-feature')} @media (prefers-reduced-motion: reduce) { .ws-feature:hov
     tags: ['studio', 'outline', 'fills on hover'],
     html: '<a class="ws-ghost" href="#learn">Learn more</a>',
     css: `.ws-ghost { display: inline-block; padding: var(--pad-y) var(--pad-x); border: var(--border-width) solid var(--colour); border-radius: var(--radius);
-  color: var(--colour); background: transparent; font-weight: var(--weight); font-size: var(--font-size); text-decoration: none;
+  color: var(--colour); background: transparent; font-family: var(--font); font-weight: var(--weight); font-size: var(--font-size); text-decoration: none;
   transition: background-color var(--duration) var(--easing), color var(--duration) var(--easing), transform var(--duration) var(--easing); }
 .ws-ghost:hover { background: var(--colour); color: var(--hover-text); }
 .ws-ghost:active { transform: scale(var(--press-scale)); }
@@ -103,6 +103,7 @@ ${calm('.ws-ghost')} @media (prefers-reduced-motion: reduce) { .ws-ghost:active 
       col('--focus', 'Focus ring', '#93c5fd', 'states'),
       len('--border-width', 'Border width', 'border', 2, 1, 6),
       len('--font-size', 'Text size', 'typography', 16, 12, 24),
+      sel('--font', 'Font', 'typography', 'system-ui', FAMILIES),
       sel('--weight', 'Weight', 'typography', '600', WEIGHTS),
       num('--press-scale', 'Press scale', 'states', 0.97, 0.85, 1),
       ...motion(160),
@@ -636,11 +637,13 @@ ${calm('.ws-strip__track')}`,
     category: 'typography',
     tags: ['studio', 'heading', 'eyebrow'],
     html: '<div class="ws-display">\n  <p class="ws-display__eyebrow">Our story</p>\n  <h2 class="ws-display__title">Made slowly, on purpose</h2>\n  <span class="ws-display__rule" aria-hidden="true"></span>\n</div>',
-    css: `.ws-display { display: grid; justify-items: var(--align); text-align: var(--align); gap: var(--gap); color: var(--text); }
+    css: `.ws-display { display: grid; justify-items: var(--align); text-align: var(--align); gap: var(--gap); color: var(--text);
+  font-family: var(--font); font-size: var(--size); font-weight: var(--weight); line-height: var(--line-height); }
 .ws-display__eyebrow { margin: 0; font-size: var(--eyebrow-size); letter-spacing: var(--eyebrow-tracking); text-transform: uppercase; font-weight: 700; color: var(--accent); }
 .ws-display__title { margin: 0; font-size: var(--size); line-height: var(--line-height); font-weight: var(--weight); letter-spacing: var(--tracking); max-width: 16ch; }
 .ws-display__rule { width: var(--rule-width); height: var(--rule-height); background: var(--accent); border-radius: 999px; }`,
     params: [
+      sel('--font', 'Font', 'typography', 'serif', FAMILIES),
       sel('--align', 'Alignment', 'typography', 'start', ['start', 'center', 'end']),
       len('--gap', 'Gap between lines', 'spacing', 12, 0, 40),
       col('--text', 'Heading colour', '#1e293b'),

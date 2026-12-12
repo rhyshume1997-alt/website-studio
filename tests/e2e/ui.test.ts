@@ -512,10 +512,13 @@ test('Tailwind classes (C2): swap utilities on an element and on a component usa
   // A class Studio does not know is refused before anything is proposed.
   await frame.locator('section.tw a').click();
   await page.waitForFunction(() => document.querySelector('.insp-head .tag')?.textContent === '<a>');
+  await page.waitForFunction(() => (document.querySelector('[aria-label="Tailwind classes"]') as HTMLInputElement | null)?.value.includes('px-8'));
   await page.getByLabel('Tailwind classes', { exact: true }).fill('inline-block evil-class');
   await page.getByLabel('Tailwind classes', { exact: true }).press('Enter');
+  // The class is noted first. The unknown utility is refused when the diff is prepared, and the file stays as it was.
+  await waitPending(1);
   await page.getByRole('button', { name: 'Review diff' }).click();
-  await page.waitForFunction(() => /Not a Tailwind utility Studio knows: evil-class/.test(document.body.textContent ?? ''), null, { timeout: 15_000 });
+  await page.getByText(/Not a Tailwind utility Studio knows: evil-class/).waitFor({ timeout: 15_000 });
   await page.getByRole('button', { name: /Discard all/ }).click();
   assert.ok(readFileSync(twFile, 'utf8').includes('px-8'), 'the refused edit wrote nothing');
 });
@@ -1122,8 +1125,10 @@ test('use a Studio piece\'s look (Stage 3b, D-037): its outer styles become ordi
   const said = await status.textContent() ?? '';
   evidence.pieceLook = said;
   const used = /\(([^)]*)\)/.exec(said)![1].split(', ');
-  assert.ok(used.includes('border-radius') && used.includes('color'), `radius and colour used: ${used.join(', ')}`);
-  for (const n of ['border', 'box-shadow', 'hover and press effects']) assert.ok(said.includes(n), `${n} listed as not used`);
+  assert.ok(used.includes('border-radius') && used.includes('color') && used.includes('box-shadow'), `radius, colour and shadow used: ${used.join(', ')}`);
+  const unused = said.split('Not used from the piece:')[1] ?? '';
+  for (const n of ['border', 'hover and press effects']) assert.ok(unused.includes(n), `${n} listed as not used: ${unused}`);
+  assert.ok(!unused.includes('box-shadow'), `shadow is applied, not listed as unused: ${unused}`);
   await wk.getByRole('button', { name: 'Close' }).click();
   await lib.getByRole('button', { name: 'Close' }).click();
   // The preview shows them as temporary edits, listed like any other, and nothing is written.

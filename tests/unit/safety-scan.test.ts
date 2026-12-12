@@ -87,3 +87,23 @@ test('findings never repeat secret-looking values or full outside URLs', () => {
   for (const host of ['forms.example.net', 'cdn.example.org', 'api.example.net']) assert.ok(text.includes(host), `${host} is kept so the warning stays useful`);
   assert.match(text, /\[redacted\]/);
 });
+
+test('a worktree .git file still warns about the repository remote', () => {
+  const git = mkdtempSync(join(tmpdir(), 'ws-git-'));
+  mkdirSync(join(git, 'worktrees', 'wt'), { recursive: true });
+  writeFileSync(join(git, 'config'), '[remote "origin"]\n\turl = https://example.invalid/studio.git\n');
+  writeFileSync(join(git, 'worktrees', 'wt', 'commondir'), '../..\n');
+  const copy = site({ 'src/pages/index.astro': '<h1>Hello</h1>' });
+  writeFileSync(join(copy, '.git'), `gitdir: ${join(git, 'worktrees', 'wt')}\n`);
+  const hit = scanProject(copy).findings.find((f) => f.kind === 'git-remote');
+  assert.ok(hit, 'the remote is still a warning');
+  assert.equal(hit.severity, 'warn');
+  assert.match(hit.detail, /remote "origin"/);
+});
+
+test('a .git directory remote is still a warning', () => {
+  const copy = site({ 'src/pages/index.astro': '<h1>Hello</h1>' });
+  mkdirSync(join(copy, '.git'));
+  writeFileSync(join(copy, '.git', 'config'), '[remote "origin"]\n\turl = https://example.invalid/studio.git\n');
+  assert.ok(scanProject(copy).findings.some((f) => f.kind === 'git-remote' && f.severity === 'warn'));
+});

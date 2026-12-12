@@ -587,8 +587,10 @@ Chromium-rendered images can still be added later if the live previews prove too
 **Use its look on an existing element (second part of 3b).** In the workshop, **Use its look on the selected element** takes the styles of the piece's outer element, with the values filled in, and hands them to the same path as the Library's "Use as background" (D-034):
 - They become ordinary pending edits on the selected element. Each one goes through the impact check, the browser's confirmation, the destination rule (token first, then the scoped style block, then a named CSS file), the diff review and approval.
 - Only what Studio's inspector edits on an existing element is used: colour, background colour, font family, size and weight, line height, padding and corner radius (`pieceLook()` in `studio-piece.ts`). A `background` shorthand that is a plain colour counts as background colour.
-- Everything else is listed in the workshop as not used, never written another way: borders, shadows, opacity, motion, hover and press rules, styles of inner parts, and layout (display, width, gap).
+- Everything else is listed in the workshop as not used, never written another way: borders, motion, hover and press rules, styles of inner parts, and layout (display, width, gap).
 - `@media` blocks in the piece are left out.
+
+**Extended 12 Dec 2026 (owner: finish apply effects and type, keep the same screen).** Shadow and opacity on the outer element are included in `pieceLook()`, because the inspector already edits them and they do not replace the element's states. Hover, press, transition and movement stay listed and are not written onto the existing element: copying them would drop the piece's `prefers-reduced-motion` rule. Adding the piece is how those effects go on the page. Font family is chosen from faces already on the computer (`system-ui`, `sans-serif`, `serif`, `monospace`, Georgia, Consolas). No font is downloaded.
 
 **Not in 3b:**
 - pieces with scripts (3c);

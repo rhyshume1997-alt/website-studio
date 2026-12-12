@@ -11,6 +11,13 @@ import { OpenLink } from './OpenLink.tsx';
 import { AgentsPanel } from './AgentsPanel.tsx';
 import { LibraryPanel } from './LibraryPanel.tsx';
 import { PromptLibraryView } from './PromptLibraryView.tsx';
+import { Home } from './Home.tsx';
+import { DesignLibrary, type OpenPiece } from './DesignLibrary.tsx';
+import { Workshop } from './Workshop.tsx';
+import { ImportDesign } from './ImportDesign.tsx';
+import { initialFace } from './studio-face.ts';
+import { pickLevel, type ApplyScope } from '../../src/core/apply-scope.ts';
+import { pieceLook } from '../../src/core/studio-piece.ts';
 import type { Inspection, ResolvedProp, EditLevel } from '../../src/core/styles.ts';
 import type { Impact } from '../../src/core/impact.ts';
 
@@ -60,6 +67,15 @@ function toHex(rgb: string): string {
 export function App() {
   const [ready, setReady] = useState<'loading' | 'ok' | string>('loading');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  const [face, setFace] = useState<'home' | 'studio' | 'editor'>(() => initialFace(navigator.webdriver === true));
+  const [presenting, setPresenting] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [dock, setDock] = useState<OpenPiece | null>(null);
+  const [conceptPath, setConceptPath] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const openOnSelect = useRef<string | null>(null);
+  const thumbDone = useRef(new Set<string>());
   const [workspace, setWorkspace] = useState<Workspace>('editor');
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState('');
@@ -143,15 +159,29 @@ export function App() {
     signIn().then(async (problem) => {
       if (problem) { setReady(problem); return; }
       const s = await session();
-      if (s.role === 'agent') setAgentFolder(s.workFolder ?? '');
+      if (s.role === 'agent') { setAgentFolder(s.workFolder ?? ''); setFace('editor'); }
       else { setAgentsOn(s.agents); setBuild(s.build ?? null); }
       const list = await loadProjects();
-      if (list.length) setProjectId(list[0].id); else setAdding(true);
+      if (list.length) setProjectId(list[0].id);
+      else if (s.role === 'agent' || navigator.webdriver === true) setAdding(true);
       setReady('ok');
     }).catch((e) => setReady(e instanceof ApiError && e.status === 401 ? SESSION_LOST_MESSAGE : String(e.message)));
   }, [loadProjects]);
   // A window left open while Studio restarts: say so plainly instead of failing every click.
   useEffect(() => onSessionLost(() => setReady(SESSION_LOST_MESSAGE)), []);
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    addEventListener('online', on);
+    addEventListener('offline', off);
+    return () => { removeEventListener('online', on); removeEventListener('offline', off); };
+  }, []);
+  useEffect(() => {
+    if (face !== 'studio' || navigator.webdriver === true || dev.status !== 'running' || !projectId || thumbDone.current.has(projectId)) return;
+    thumbDone.current.add(projectId);
+    const id = projectId;
+    void api.post(`/api/projects/${id}/thumbnail`).catch(() => { thumbDone.current.delete(id); });
+  }, [face, dev.status, projectId]);
 
   const refreshChanges = useCallback(async (signal?: AbortSignal) => {
     const captured = projectId;
@@ -183,7 +213,26 @@ export function App() {
     const ctrl = new AbortController();
     projectSwitchAbortRef.current = ctrl;
     void api.get<DevState>(`/api/projects/${captured}/dev`, { signal: ctrl.signal })
-      .then((d) => { if (activeProjectRef.current === captured) setDev(d); })
+      .then(async (d) => {
+        if (activeProjectRef.current !== captured) return;
+        if (openOnSelect.current === captured && d.status !== 'running' && d.status !== 'starting') {
+          openOnSelect.current = null;
+          setDevBusy(true);
+          try {
+            const started = await api.post<DevState>(`/api/projects/${captured}/dev/start`, {}, { signal: ctrl.signal });
+            if (activeProjectRef.current === captured) setDev(started);
+          } catch (e) {
+            if (e instanceof Error && e.name === 'AbortError') return;
+            if (activeProjectRef.current === captured) {
+              setNotice({ kind: 'error', text: `Could not open the site: ${(e as Error).message}` });
+              setDev(d);
+            }
+          } finally { if (activeProjectRef.current === captured) setDevBusy(false); }
+          return;
+        }
+        if (openOnSelect.current === captured) openOnSelect.current = null;
+        setDev(d);
+      })
       .catch(() => undefined);
     void api.get<{ pages: { route: string; file: string }[] }>(`/api/projects/${captured}/pages`, { signal: ctrl.signal })
       .then((r) => { if (activeProjectRef.current === captured) setPages(r.pages); })
@@ -293,7 +342,7 @@ export function App() {
     };
     iframe.src = dev.previewOrigin + route;
     return () => c.dispose();
-  }, [projectId, dev.status, dev.previewOrigin, dev.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectId, dev.status, dev.previewOrigin, dev.nonce, face]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const waitReady = async (after: number, timeout: number) => {
     const start = Date.now();
@@ -393,13 +442,14 @@ export function App() {
   }, [workspace, undo, redo]);
 
   // ---------------------------------------------------------------- review, approve, verify
-  const review = async () => {
-    if (!project || !pending.length) return;
+  const review = async (): Promise<boolean> => {
+    if (!project || !edits.effective().length) return false;
     setBusy('Preparing diff...'); setVerify(null);
     try {
       const r = await api.post<{ proposals: ProposalView[] }>(`/api/projects/${project.id}/propose`, { edits: edits.toRequests() });
       setProposals(r.proposals); setAckPartial(false); setTab('changes'); setNotice(null);
-    } catch (e) { setNotice({ kind: 'error', text: (e as Error).message }); }
+      return true;
+    } catch (e) { setNotice({ kind: 'error', text: (e as Error).message }); return false; }
     finally { setBusy(''); }
   };
 
@@ -581,10 +631,10 @@ export function App() {
     const r = inspection?.styles[prop];
     return !!(r && r.editable && !unconfirmed && (media || levelFor(prop)));
   };
-  const commitStyle = (prop: string, v: string) => {
+  const commitStyle = (prop: string, v: string, forced?: EditLevel) => {
     if (!selected?.id || !inspection?.styles[prop]) return;
     const r = inspection.styles[prop];
-    const level = levelFor(prop);
+    const level = forced ?? levelFor(prop);
     return addEdit({ kind: 'style', id: selected.id, property: prop, value: v, media, token: level?.key === 'token' ? level.prop : null, level: level?.key, previewProp: level?.key === 'variant' ? level.prop : undefined, observed: observedRef.current ?? undefined, label: `${prop}${media ? ` @${media}` : ''}${level && level.key !== r.defaultLevel ? ` (${level.key})` : ''} on <${selected.tag}>`, domPath: selected.domPath });
   };
 
@@ -616,6 +666,32 @@ export function App() {
     if (!used.length) return `Not changed: ${skipped.join(', ')} can't be changed on this element here. See the inspector for why.`;
     return `Showing ${what} on <${selected.tag}> (${used.join(', ')}). Approve it like any other change, or undo it.${skipped.length ? ` Not changed here: ${skipped.join(', ')}.` : ''}`;
   };
+  const applyLook = async (scope: ApplyScope, values: Record<string, string>) => {
+    if (!dock || !selected?.id || !inspection) {
+      setNotice({ kind: 'info', text: 'Click the button or card on the page first, then Apply.' });
+      return;
+    }
+    const look = pieceLook(dock.content, values);
+    const used: string[] = [];
+    const missed: string[] = [];
+    for (const [prop, value] of Object.entries(look.styles)) {
+      const style = inspection.styles[prop];
+      const level = style ? pickLevel(style.levels, scope) : null;
+      if (!style?.editable || unconfirmed || !level) { missed.push(prop); continue; }
+      await commitStyle(prop, value, level);
+      used.push(prop);
+    }
+    if (!used.length) {
+      setNotice({ kind: 'error', text: missed.length
+        ? `Nothing applied at this scope. ${missed.join(', ')} ${missed.length === 1 ? 'is' : 'are'} not a ${scope === 'site' ? 'shared token' : scope === 'page' ? 'shared rule on this page' : 'change that stays on this element alone'}. Choose another scope, or use the handoff if Studio cannot keep the behaviour.`
+        : 'This piece has no colours, type, padding or corners that Studio can put on an existing element.' });
+      return;
+    }
+    const held = look.notApplied.length ? ` Left as they are: ${look.notApplied.join(', ')}.` : '';
+    const motion = look.notApplied.some((n) => /hover|transition|transform|animation/.test(n));
+    const said = `The words and the link stay.${held}${motion ? ' Add the piece if you want its hover, press, transition or movement: that keeps the reduced-motion rule.' : ''} Review what will change, then approve it.`;
+    if (await review()) setNotice({ kind: 'info', text: said });
+  };
   const libraryTarget = selected?.id && inspection && dev.status === 'running' ? { id: selected.id, label: `<${selected.kind === 'component' ? inspection.tag : selected.tag}>` } : null;
 
   const makeHandoff = async () => {
@@ -633,11 +709,98 @@ export function App() {
   // ---------------------------------------------------------------- render
   if (ready !== 'ok') return <div className="splash">{ready === 'loading' ? 'Connecting to Website Studio...' : ready}</div>;
 
+  const human = navigator.webdriver !== true && agentFolder === null;
+  const studio = face === 'studio' && human;
+  const openDesign = (id: string) => {
+    setFace('studio');
+    setPresenting(false);
+    setMode('edit');
+    if (id === projectId) {
+      if (dev.status !== 'running' && dev.status !== 'starting') void startDev();
+      return;
+    }
+    openOnSelect.current = id;
+    setProjectId(id);
+  };
+  const makeConcept = async (id: string) => {
+    try {
+      const r = await api.post<{ path: string; note: string }>(`/api/projects/${id}/concept`);
+      setConceptPath(r.path);
+      setAdding(true);
+      setNotice({ kind: 'info', text: r.note });
+    } catch (e) { setNotice({ kind: 'error', text: (e as Error).message }); }
+  };
+  const addedProject = async (p: Project) => {
+    await loadProjects();
+    setAdding(false);
+    setConceptPath('');
+    if (human) openDesign(p.id);
+    else setProjectId(p.id);
+  };
+
+  if (human && face === 'home') {
+    return (
+      <>
+        <Home
+          projects={projects}
+          agentsOn={agentsOn}
+          online={online}
+          onOpen={openDesign}
+          onImport={() => setAdding(true)}
+          onConcept={(id) => void makeConcept(id)}
+          onEditor={() => setFace('editor')}
+          onOpenPiece={(piece) => { setDock(piece); if (project) openDesign(project.id); else setNotice({ kind: 'info', text: 'Import a website first, then this piece is ready to use.' }); }}
+          projectId={project?.id ?? ''}
+          projectName={project?.name ?? null}
+          projectContext={project?.context ?? null}
+          onProjectUpdated={loadProjects}
+          onNotice={setNotice}
+        />
+        {notice && <div className={`notice notice-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.text}<button type="button" className="link" onClick={() => setNotice(null)} aria-label="Dismiss">×</button></div>}
+        {adding && (
+          <AddProject
+            agent={false}
+            initialPath={conceptPath}
+            onClose={() => { setAdding(false); setConceptPath(''); }}
+            onAdded={(p) => void addedProject(p)}
+            onOpenPrompts={() => { setAdding(false); setFace('editor'); setWorkspace('prompts'); }}
+            canClose
+          />
+        )}
+      </>
+    );
+  }
+
   const presetWidth = PRESETS.includes(width);
   const editableStyles = inspection && !inspection.island;
   return (
-    <div className={workspace === 'prompts' ? 'app app-prompts' : 'app'}>
+    <div className={`${workspace === 'prompts' ? 'app app-prompts' : 'app'}${studio ? ' app-studio' : ''}${presenting ? ' app-present' : ''}${studio && !detailsOpen ? ' details-closed' : ''}`}>
       <header className="top">
+        {presenting ? (
+          <>
+            <strong className="brand">Presentation</strong>
+            <div className="seg" role="group" aria-label="Device width">
+              <button type="button" aria-pressed={width === 1440} onClick={() => setWidth(1440)}>Desktop</button>
+              <button type="button" aria-pressed={width === 390} onClick={() => setWidth(390)}>Mobile</button>
+            </div>
+            <span className="spacer" />
+            <button type="button" onClick={() => setPresenting(false)}>Exit</button>
+          </>
+        ) : studio ? (
+          <>
+            <strong className="brand">Website Studio</strong>
+            <button type="button" onClick={() => { setFace('home'); setPresenting(false); }}>Home</button>
+            <button type="button" onClick={() => setAdding(true)}>Import</button>
+            <button type="button" className="primary" onClick={() => setImportOpen(true)}>Import design</button>
+            <button type="button" onClick={() => void undo()} disabled={!edits.edits.length}>Undo</button>
+            <button type="button" onClick={() => void redo()} disabled={!edits.undone.length}>Redo</button>
+            <button type="button" className="primary" onClick={() => { if (proposals.length) void approve(); else void review(); }} disabled={!proposals.length && !pending.length}>{proposals.length ? 'Approve' : 'Apply'}</button>
+            <button type="button" onClick={() => { setPresenting(true); setWidth(1440); }}>Present</button>
+            <span className="spacer" />
+            <button type="button" onClick={() => setDetailsOpen((v) => !v)}>{detailsOpen ? 'Hide details' : 'Details'}</button>
+          </>
+        ) : (
+        <>
         <strong className="brand" title={build ? `Running from ${build.folder}` : undefined}>Website Studio</strong>
         {build && <span className="build-tag" aria-label="Running version" title={`Running from ${build.folder}`}>{build.branch} · {build.commit.slice(0, 7)}{build.changedFiles ? ` · ${build.changedFiles} changed` : ''}</span>}
         <div className="seg" role="group" aria-label="Workspace">
@@ -660,12 +823,22 @@ export function App() {
         {agentsOn && <button type="button" onClick={() => setAgentsPanel(true)}>Agents</button>}
         <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Switch light or dark theme">{theme === 'dark' ? 'Light' : 'Dark'}</button>
         <button type="button" className="danger" onClick={emergencyStop} title="Stops every dev server Studio started">Emergency stop</button>
+        </>
+        )}
       </header>
 
       {agentFolder !== null && <div className="notice notice-info agent-banner" role="status">Agent session: works only on copies in {agentFolder}. Every change it approves is logged.</div>}
       {notice && <div className={`notice notice-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.text}<button type="button" className="link" onClick={() => setNotice(null)} aria-label="Dismiss">×</button></div>}
 
-      <aside className="left" aria-label="Pages and elements">
+      <aside className="left" aria-label={studio ? 'Component library' : 'Pages and elements'}>
+        {studio && !presenting ? (
+          <DesignLibrary activeId={dock?.id ?? null} onOpen={setDock} pages={pages} route={route} onGoto={goto} onUseStyle={async (styles, what) => {
+            const said = await useLibraryStyles(styles, what);
+            if (said.startsWith('Showing')) await review();
+            setNotice({ kind: said.startsWith('Showing') ? 'info' : 'error', text: said });
+          }} />
+        ) : (
+        <>
         <section>
           <h2>Pages</h2>
           <ul className="list">
@@ -686,6 +859,8 @@ export function App() {
             </ul>
           )}
         </section>
+        </>
+        )}
       </aside>
 
       <main className="centre">
@@ -703,6 +878,25 @@ export function App() {
           <button type="button" aria-pressed={showBefore} disabled={!pending.length} onClick={toggleBefore} title="Compare the saved source with your temporary changes">{showBefore ? 'Showing: before' : 'Showing: after'}</button>
           <button type="button" onClick={() => void reloadPreview()} disabled={dev.status !== 'running'}>Reload</button>
         </div>
+        {studio && proposals.length > 0 && (
+          <div className="apply-bar" role="region" aria-label="What will change">
+            {proposals.flatMap((p) => p.impacts).map((imp, i) => (
+              <div key={i}>
+                <strong>{imp.summary}</strong>
+                <ul>{imp.elements.slice(0, 12).map((el) => <li key={el.id}><code>{el.tag}</code> {el.file}:{el.line}</li>)}</ul>
+                {imp.unknowns.length > 0 && <p className="hint">{imp.unknowns.join(' ')}</p>}
+              </div>
+            ))}
+            <div className="row-actions">
+              {proposals.some((p) => p.impacts.some((i) => i.certainty === 'partial')) && (
+                <label className="ack"><input type="checkbox" checked={ackPartial} onChange={(e) => setAckPartial(e.target.checked)} /> I have reviewed the parts Studio could not fully list.</label>
+              )}
+              <button type="button" className="primary" onClick={() => void approve()} disabled={!!busy || (proposals.some((p) => p.impacts.some((i) => i.certainty === 'partial')) && !ackPartial)}>Approve</button>
+              <button type="button" onClick={() => void discardAll()}>Discard</button>
+              <button type="button" onClick={() => setDetailsOpen(true)}>Show the file change</button>
+            </div>
+          </div>
+        )}
         <div className="stage">
           {dev.status === 'running'
             ? <iframe ref={iframeRef} title="Live site preview" style={{ width }} sandbox="allow-scripts allow-same-origin allow-forms allow-modals" />
@@ -710,7 +904,23 @@ export function App() {
         </div>
       </main>
 
-      <aside className="right" aria-label="Inspector">
+      <aside className="right" aria-label={studio && dock ? 'Design controls' : 'Inspector'}>
+        {studio && dock && !presenting ? (
+          <Workshop
+            dock
+            piece={{ id: dock.id, name: dock.name, versions: [{ n: dock.version }], variants: dock.variants }}
+            version={dock.version}
+            content={dock.content}
+            onClose={() => setDock(null)}
+            onChanged={() => undefined}
+            onInsert={libraryTarget ? (p) => setAddComp({ target: libraryTarget, initial: null, piece: { pieceId: dock.id, name: dock.name, version: dock.version, variantId: p.variantId, values: p.values } }) : null}
+            onUseLook={null}
+            onApplyLook={(scope, values) => void applyLook(scope, values)}
+          />
+        ) : studio && !detailsOpen && !presenting ? (
+          <p className="hint">Choose a button or card on the left, then click the matching part of the website.</p>
+        ) : (
+        <>
         {!selected && <p className="hint">{mode === 'edit' ? 'Click an element in the preview, or pick one from the Elements list.' : 'Browse mode: the site behaves normally. Press E to switch to Edit and select elements.'}</p>}
         {selected && (
           <div className="inspector">
@@ -832,6 +1042,8 @@ export function App() {
               </section>
             )}
           </div>
+        )}
+        </>
         )}
       </aside>
 
@@ -959,8 +1171,9 @@ export function App() {
       {adding && (
         <AddProject
           agent={agentFolder !== null}
-          onClose={() => setAdding(false)}
-          onAdded={async (p) => { await loadProjects(); setProjectId(p.id); setAdding(false); }}
+          initialPath={conceptPath}
+          onClose={() => { setAdding(false); setConceptPath(''); }}
+          onAdded={(p) => void addedProject(p)}
           onOpenPrompts={() => { setAdding(false); setWorkspace('prompts'); }}
           canClose={projects.length > 0}
         />
@@ -970,6 +1183,14 @@ export function App() {
       {libraryOpen && <LibraryPanel selection={selected?.id ? { label: `<${selected.tag}>`, computed: selected.computed, text: selected.text } : null} canUseCode={!!libraryTarget} onClose={() => setLibraryOpen(false)} onOpenPrompts={() => { setLibraryOpen(false); setWorkspace('prompts'); }} onUseStyles={useLibraryStyles} onUseCode={(code, source) => { if (!libraryTarget) return; setLibraryOpen(false); setAddComp({ target: libraryTarget, initial: null, prefill: { code, source, licence: 'Original (yours)' } }); }}
         onUsePiece={(piece) => { if (!libraryTarget) return; setLibraryOpen(false); setAddComp({ target: libraryTarget, initial: null, piece }); }} />}
       {addComp && project && <AddComponent projectId={project.id} target={addComp.target} initial={addComp.initial} prefill={addComp.prefill} piece={addComp.piece} onClose={() => setAddComp(null)} onApplied={onInserted} />}
+      {importOpen && (
+        <ImportDesign
+          agentsOn={agentsOn}
+          canInsert={!!libraryTarget}
+          onClose={() => setImportOpen(false)}
+          onUseCode={(code) => { if (!libraryTarget) return; setImportOpen(false); setAddComp({ target: libraryTarget, initial: null, prefill: { code, source: 'Pasted design', licence: 'Original (yours)' } }); }}
+        />
+      )}
 
       {handoff.open && (
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="handoff-title">
@@ -1017,8 +1238,8 @@ function TextEditor({ initial, onCommit }: { initial: string; onCommit: (v: stri
   return <textarea className="value" rows={2} value={v} aria-label="Text" onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); } if (e.key === 'Escape') setV(initial); }} />;
 }
 
-function AddProject({ onClose, onAdded, onOpenPrompts, canClose, agent }: { onClose: () => void; onAdded: (p: Project) => void; onOpenPrompts: () => void; canClose: boolean; agent: boolean }) {
-  const [path, setPath] = useState('');
+function AddProject({ onClose, onAdded, onOpenPrompts, canClose, agent, initialPath = '' }: { onClose: () => void; onAdded: (p: Project) => void; onOpenPrompts: () => void; canClose: boolean; agent: boolean; initialPath?: string }) {
+  const [path, setPath] = useState(initialPath);
   const [check, setCheck] = useState<null | { ok: boolean; root: string; reason?: string; name?: string; astroVersion?: string; proposedCommand?: string; notes?: string[]; safety?: { findings: { severity: string; kind: string; file: string; line: number | null; detail: string }[]; blocking: number; warnings: number; scannedFiles: number; warningsHash: string; limits: string } }>(null);
   const [ack, setAck] = useState(false);
   const [error, setError] = useState('');
@@ -1028,6 +1249,7 @@ function AddProject({ onClose, onAdded, onOpenPrompts, canClose, agent }: { onCl
     setError(''); setCheck(null); setAck(false);
     try { const r = await api.post<typeof check & object>('/api/projects/inspect', { path: folder }); setCheck(r); setName(r.name ?? ''); } catch (e) { setError((e as Error).message); }
   };
+  useEffect(() => { if (initialPath.trim()) void inspectFolder(initialPath); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const approve = async () => {
     if (!check?.proposedCommand) return;
     try { const r = await api.post<{ project: Project }>('/api/projects/approve', { path, command: check.proposedCommand, name, acknowledgedWarnings: check.safety?.warnings ? check.safety.warningsHash : undefined }); onAdded(r.project); } catch (e) { setError((e as Error).message); }

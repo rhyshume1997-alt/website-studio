@@ -1,6 +1,6 @@
 # Windows test procedure (synthetic fixture only)
 
-**Status: Windows support is NOT verified.** Everything below has been run on Linux only. Windows support counts as verified only once you have run this procedure on Windows and the results are recorded in TESTING.md.
+**Status: this procedure was run on Windows 11 (10.0.26300) on 12 Dec 2026.** The results are in [TESTING.md](TESTING.md). W9 was not run. Windows support is not marked verified: the only other drive on this machine is a Google Drive mount, which cannot hold the data folder, and this record is for review.
 
 Use the synthetic fixture only. No client sites.
 
@@ -93,9 +93,9 @@ Start Studio with `npm start`, open the printed address in Edge or Chrome, then:
 | --- | --- | --- |
 | Path handling | Approved roots are real paths; comparison is case-insensitive on Windows; backslashes and slashes both accepted; drive letters, UNC paths, `..`, `name:stream`, reserved device names (`CON`, `NUL`, `COM1`...) and trailing dots or spaces are refused | Unit-tested (`windows-paths.test.ts`) |
 | Element IDs | Project-relative, forward slashes, accented and spaced names allowed; quotes, `< > &` and `:` never written into the page | Unit- and platform-tested |
-| File locking | Saves retry up to 6 times when Windows reports EPERM, EBUSY or EACCES, re-checking the file before each retry; a lock that never clears is reported and nothing is written; temp files are always removed | Unit-tested with simulated locks; real Windows locks NOT RUN (W5) |
-| Process termination | `taskkill.exe /T /F` by absolute path from `%SystemRoot%`, no shell; falls back to killing the process directly | Code review only; NOT RUN on Windows (W7) |
-| Different drives | Wrapper config falls back to the project's `.astro\website-studio\` folder when no relative path exists | Decision logic unit-tested with Windows path rules; NOT RUN on Windows (W9) |
+| File locking | Saves retry up to 6 times when Windows reports EPERM, EBUSY or EACCES, re-checking the file before each retry; a lock that never clears is reported and nothing is written; temp files are always removed | Unit-tested with simulated locks. A real exclusive lock was refused on 12 Dec 2026 (W5 in TESTING.md): the file was unchanged while locked, then saved after the lock was released |
+| Process termination | `taskkill.exe /T /F` by absolute path from `%SystemRoot%`, no shell; falls back to killing the process directly | Run on 12 Dec 2026 (W7 in TESTING.md): Emergency stop closed a dev server that was listening on 127.0.0.1. Studio itself stayed up |
+| Different drives | Wrapper config falls back to the project's `.astro\website-studio\` folder when no relative path exists | Decision logic unit-tested with Windows path rules; NOT RUN on Windows (W9). The only other drive here is a Google Drive mount |
 | Line endings | CRLF preserved by edits, inserted blocks and revert | Unit- and platform-tested on Linux with CRLF files |
 | Long paths | Node's file APIs handle paths over 260 characters | Not tested |
 | Symbolic links | Tests use directory junctions on Windows, which need no admin rights | Not run on Windows |

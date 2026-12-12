@@ -311,7 +311,7 @@ test('npmEnv: no network guard, scripts off, nothing inherited beyond the clean 
   const env = npmEnv();
   assert.equal(env.npm_config_ignore_scripts, 'true');
   assert.equal(env.WS_NETGUARD_MODE, undefined);
-  assert.equal(env.NODE_OPTIONS, undefined);
+  assert.equal(env.NODE_OPTIONS, '--use-system-ca');
   for (const k of Object.keys(env)) assert.ok(!/token|secret|password/i.test(k), k);
 });
 

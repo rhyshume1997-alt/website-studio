@@ -72,7 +72,7 @@ export interface Inspection {
   tailwind: null | { version: string | null; attr: string; value: string | null; editable: boolean; reason: string };
 }
 
-export const INSPECTED_PROPERTIES = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'margin', 'gap', 'display', 'width', 'max-width', 'border-radius', 'box-shadow'];
+export const INSPECTED_PROPERTIES = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'margin', 'gap', 'display', 'width', 'max-width', 'border-radius', 'box-shadow', 'opacity'];
 
 export function loadElement(files: ProjectFiles, id: unknown): { file: SourceFile; index: AstroIndex; el: ElementInfo } {
   const parsed = parseId(id);

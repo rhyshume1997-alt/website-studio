@@ -1,5 +1,6 @@
 node_modules/
 ui/dist/
 .studio-data/
+.studio-data-demo/
 test-artifacts/
 *.log
